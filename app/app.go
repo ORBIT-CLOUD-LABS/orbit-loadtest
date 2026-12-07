@@ -395,8 +395,17 @@ func (a *App) ExportReport(batch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	var vehicles []fleet.VehicleStatus
+	for _, v := range snap.Vehicles {
+		if v.Batch == batch {
+			vehicles = append(vehicles, v)
+		}
+	}
 	now := time.Now()
-	md := report.Markdown(report.Input{Batch: batch, Spec: spec, Summary: summary, Updates: updates, Generated: now})
+	md := report.Markdown(report.Input{
+		Batch: batch, Spec: spec, Summary: summary, Vehicles: vehicles, Host: snap.Host,
+		Updates: updates, GrafanaURL: a.config().GrafanaURL, Generated: now,
+	})
 
 	dir := a.config().ReportDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
