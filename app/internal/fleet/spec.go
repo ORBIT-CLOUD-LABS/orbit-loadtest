@@ -39,6 +39,9 @@ type MixEntry struct {
 	Percent   int    `json:"percent"`
 }
 
+// MaxPhases는 띄우기를 나눌 수 있는 최대 단계 수다.
+const MaxPhases = 20
+
 // Spec은 묶음 하나를 띄우는 부하 값이다.
 type Spec struct {
 	Title           string     `json:"title"`
@@ -54,9 +57,14 @@ type Spec struct {
 	RouteSpeedKMH   string     `json:"routeSpeedKmh"`
 	RoamSpeedKMH    string     `json:"roamSpeedKmh"`
 	RatePerSecond   int        `json:"ratePerSecond"`
-	DurationMinutes int        `json:"durationMinutes"`
-	MemoryMB        int        `json:"memoryMb"`
-	CPUs            float64    `json:"cpus"`
+	// Phases는 띄우기를 나눌 단계 수다. 0과 1은 나누지 않는다.
+	Phases int `json:"phases"`
+	// PhaseLoadPercent는 다음 단계를 시작하는 io CPU 부하(1분, 코어당 %)다.
+	// 0이면 기다리지 않고 바로 다음 단계를 띄운다.
+	PhaseLoadPercent int     `json:"phaseLoadPercent"`
+	DurationMinutes  int     `json:"durationMinutes"`
+	MemoryMB         int     `json:"memoryMb"`
+	CPUs             float64 `json:"cpus"`
 }
 
 // Validate는 Spec이 에이전트와 Docker에 넘길 수 있는 값인지 확인한다.
@@ -78,6 +86,12 @@ func (s Spec) Validate() error {
 	}
 	if s.RatePerSecond <= 0 {
 		return fmt.Errorf("띄우는 속도는 초당 1대 이상이어야 한다")
+	}
+	if s.Phases < 0 || s.Phases > MaxPhases {
+		return fmt.Errorf("단계는 1~%d이어야 한다", MaxPhases)
+	}
+	if s.PhaseLoadPercent < 0 || s.PhaseLoadPercent > 100 {
+		return fmt.Errorf("다음 단계 CPU 부하 기준은 0~100%%이어야 한다")
 	}
 	if s.DurationMinutes < 0 {
 		return fmt.Errorf("유지 시간은 0(끝없음) 이상이어야 한다")

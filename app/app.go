@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,6 +40,8 @@ type App struct {
 	cfg        store.Config
 	stopLogs   context.CancelFunc
 	lastStatus fleet.Snapshot
+	// launches는 진행 중인 띄우기를 묶음 이름으로 찾아 멈추는 함수다. mu로 지킨다.
+	launches map[string]context.CancelFunc
 }
 
 func newApp(st store.Store) *App { return &App{store: st} }
@@ -270,15 +273,36 @@ func (a *App) Launch(spec fleet.Spec) (string, error) {
 		}
 		annotationID = id
 	}
+	lctx, lcancel := context.WithCancel(a.ctx)
+	a.mu.Lock()
+	if a.launches == nil {
+		a.launches = map[string]context.CancelFunc{}
+	}
+	a.launches[p.Batch] = lcancel
+	a.mu.Unlock()
 	go func() {
-		err := m.Launch(a.ctx, p, spec, annotationID, func(pr fleet.Progress) {
+		defer a.CancelLaunch(p.Batch)
+		err := m.Launch(lctx, p, spec, annotationID, func(pr fleet.Progress) {
 			runtime.EventsEmit(a.ctx, eventLaunch, pr)
 		})
-		if err != nil {
+		// 중단은 Launch가 Canceled로 이미 알렸다.
+		if err != nil && !errors.Is(err, context.Canceled) {
 			runtime.EventsEmit(a.ctx, eventLaunch, fleet.Progress{Batch: p.Batch, Done: true, Errors: []string{err.Error()}})
 		}
 	}()
 	return p.Batch, nil
+}
+
+// CancelLaunch는 묶음의 진행 중인 띄우기를 멈춘다. 이미 뜬 차량은 그대로 둔다.
+// 진행 중인 띄우기가 없으면 아무것도 하지 않는다.
+func (a *App) CancelLaunch(batch string) {
+	a.mu.Lock()
+	cancel := a.launches[batch]
+	delete(a.launches, batch)
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // ---- 현황 ----
@@ -306,6 +330,8 @@ func (a *App) Status() (fleet.Snapshot, error) {
 
 // StopBatch는 묶음을 멈추고, Grafana 구간 끝을 지금으로 바꾼다.
 func (a *App) StopBatch(batch string) error {
+	// 띄우기가 아직 돌면 멈춘 뒤에도 새 차량이 뜨므로 먼저 멈춘다.
+	a.CancelLaunch(batch)
 	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
 	defer cancel()
 	if err := a.manager().StopBatch(ctx, batch); err != nil {
@@ -326,6 +352,7 @@ func (a *App) StartBatch(batch string) error {
 // DB에서도 지운다. 컨테이너를 먼저 지워 지운 차량이 다시 체크인·등록하지 않게
 // 한다. 반환값은 서버 삭제 결과 한 줄이다.
 func (a *App) DeleteBatch(batch string) (string, error) {
+	a.CancelLaunch(batch)
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	a.endAnnotation(batch)

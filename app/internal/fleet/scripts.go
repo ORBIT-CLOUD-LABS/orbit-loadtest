@@ -255,6 +255,10 @@ const (
 	sectionHost       = "#host"
 )
 
+// LoadScript는 1분 부하와 코어 수를 "<부하> <코어>"로 찍는다. 단계 사이에
+// 부하를 볼 때 쓰며, 현황(StatusScript)보다 훨씬 가볍다.
+const LoadScript = "echo $(cut -d' ' -f1 /proc/loadavg) $(nproc)\n"
+
 // readTemp는 CPU 패키지 온도를 "temp <밀리도> <위험 밀리도>"로 찍는다. Intel
 // coretemp의 "Package id 0"을 먼저 보고, 없으면 x86_pkg_temp 열 영역을 본다
 // (위험 온도 0 = 모름). 둘 다 없으면 아무것도 찍지 않는다.

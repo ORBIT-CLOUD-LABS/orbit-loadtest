@@ -395,3 +395,86 @@ func TestBatchVehicleIDs(t *testing.T) {
 	assert.Equal(t, []string{"1207-1-LoadTest-0002", "1207-1-LoadTest-0001"}, ids)
 	assert.Contains(t, r.scripts[0], "--filter 'label=orbit.loadtest.batch=1207-1-LoadTest'")
 }
+
+func TestPhaseBounds(t *testing.T) {
+	assert.Equal(t, [][2]int{{0, 10}}, PhaseBounds(10, 0))
+	assert.Equal(t, [][2]int{{0, 4}, {4, 7}, {7, 10}}, PhaseBounds(10, 3))
+	assert.Equal(t, [][2]int{{0, 1}, {1, 2}}, PhaseBounds(2, 5), "단계가 대수보다 많으면 대수만큼")
+}
+
+func TestLaunchPhasesWaitForLoad(t *testing.T) {
+	loads := []string{"20.0 12", "9.0 12"} // 167% → 75%
+	r := &fakeRunner{outputs: func(script string) string {
+		switch {
+		case script == LoadScript:
+			out := loads[0]
+			if len(loads) > 1 {
+				loads = loads[1:]
+			}
+			return out
+		case strings.Contains(script, "docker run -d --name"):
+			return "ok x"
+		}
+		return ""
+	}}
+	m := &Manager{Runner: r, Images: Images{Agent: "a", DockerCLI: "d"}, SettleDelay: time.Millisecond, LoadPoll: time.Millisecond}
+	spec := validSpec()
+	spec.Count = 4
+	spec.RatePerSecond = 2
+	spec.Phases = 2
+	spec.PhaseLoadPercent = 80
+	p := Prepared{Batch: "b", Vehicles: make([]Vehicle, 4)}
+	for i := range p.Vehicles {
+		p.Vehicles[i] = Vehicle{ID: fmt.Sprintf("b-%04d", i+1), Network: "fleet-0", Mix: spec.Mix[0]}
+	}
+
+	var seen []Progress
+	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { seen = append(seen, pr) }))
+
+	var kinds []string
+	for _, s := range r.scripts {
+		switch {
+		case s == LoadScript:
+			kinds = append(kinds, "load")
+		case strings.Contains(s, "docker run -d --name"):
+			kinds = append(kinds, fmt.Sprintf("run%d", strings.Count(s, "docker run -d --name")))
+		}
+	}
+	assert.Equal(t, []string{"run2", "load", "load", "run2"}, kinds, "1단계 → 부하가 80% 이하가 될 때까지 → 2단계")
+	last := seen[len(seen)-1]
+	assert.True(t, last.Done)
+	assert.Equal(t, 2, last.Phase)
+	assert.Equal(t, 2, last.Phases)
+	assert.InDelta(t, 75.0, last.LoadPercent, 0.01)
+	waited := false
+	for _, s := range seen {
+		waited = waited || (s.Waiting && s.Phase == 1)
+	}
+	assert.True(t, waited)
+}
+
+func TestLaunchCanceledWhileWaiting(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &fakeRunner{outputs: func(script string) string {
+		if script == LoadScript {
+			cancel()
+			return "99 1"
+		}
+		return ""
+	}}
+	m := &Manager{Runner: r, Images: Images{Agent: "a", DockerCLI: "d"}, SettleDelay: time.Millisecond, LoadPoll: time.Millisecond}
+	spec := validSpec()
+	spec.Count = 2
+	spec.Phases = 2
+	spec.PhaseLoadPercent = 50
+	p := Prepared{Batch: "b", Vehicles: []Vehicle{{ID: "b-0001", Mix: spec.Mix[0]}, {ID: "b-0002", Mix: spec.Mix[0]}}}
+
+	var last Progress
+	err := m.Launch(ctx, p, spec, "", func(pr Progress) { last = pr })
+	require.ErrorIs(t, err, context.Canceled)
+	assert.True(t, last.Canceled)
+	assert.True(t, last.Done)
+	for _, s := range r.scripts {
+		assert.NotContains(t, s, "b-0002", "중단 뒤 2단계를 띄우지 않는다")
+	}
+}
