@@ -1,0 +1,327 @@
+package fleet
+
+import (
+	"context"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func validSpec() Spec {
+	return Spec{
+		Title:           "LoadTest",
+		Count:           10,
+		AgentVersion:    "1.0.0",
+		Mix:             []MixEntry{{Model: "M1", HWVersion: "hw1", Region: "kr", Factory: "ulsan", Percent: 100}},
+		InitialVersion:  "1.0.0",
+		CheckInInterval: 30,
+		LocationMode:    "fixed",
+		RatePerSecond:   5,
+		MemoryMB:        64,
+		CPUs:            0.2,
+	}
+}
+
+func TestSpecValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		change  func(*Spec)
+		wantErr string
+	}{
+		{name: "ok", change: func(*Spec) {}},
+		{name: "title with hyphen", change: func(s *Spec) { s.Title = "Load-Test" }, wantErr: "제목"},
+		{name: "title korean", change: func(s *Spec) { s.Title = "부하" }, wantErr: "제목"},
+		{name: "zero count", change: func(s *Spec) { s.Count = 0 }, wantErr: "대수"},
+		{name: "mix sum", change: func(s *Spec) { s.Mix[0].Percent = 90 }, wantErr: "합이 100"},
+		{name: "mix empty field", change: func(s *Spec) { s.Mix[0].Factory = "" }, wantErr: "공장"},
+		{name: "wander needs coords", change: func(s *Spec) { s.LocationMode = "wander" }, wantErr: "wander"},
+		{name: "bad mode", change: func(s *Spec) { s.LocationMode = "fly" }, wantErr: "위치 모드"},
+		{name: "lat only", change: func(s *Spec) { s.Latitude = "37.5" }, wantErr: "함께"},
+		{name: "bad number", change: func(s *Spec) { s.Latitude, s.Longitude = "x", "127" }, wantErr: "숫자"},
+		{name: "small memory", change: func(s *Spec) { s.MemoryMB = 8 }, wantErr: "메모리"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := validSpec()
+			tt.change(&s)
+			err := s.Validate()
+			if tt.wantErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+		})
+	}
+}
+
+func TestBatchNameUsesKST(t *testing.T) {
+	// 12/6 23:30 UTC는 KST로 12/7이다.
+	now := time.Date(2026, 12, 6, 23, 30, 0, 0, time.UTC)
+	assert.Equal(t, "1207-2-LoadTest", BatchName(now, 2, "LoadTest"))
+}
+
+func TestNextSeq(t *testing.T) {
+	existing := []string{"1207-1-LoadTest", "1207-3-Other", "1206-9-Old", "bad"}
+	assert.Equal(t, 4, NextSeq(existing, "1207"))
+	assert.Equal(t, 1, NextSeq(existing, "1208"))
+}
+
+func TestVehicleIDs(t *testing.T) {
+	ids, err := VehicleIDs("1207-1-LoadTest", 3)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1207-1-LoadTest-0001", "1207-1-LoadTest-0002", "1207-1-LoadTest-0003"}, ids)
+
+	ids, err = VehicleIDs("1207-1-Big", 12000)
+	require.NoError(t, err)
+	assert.Equal(t, "1207-1-Big-00001", ids[0])
+	assert.Equal(t, "1207-1-Big-12000", ids[len(ids)-1])
+
+	_, err = VehicleIDs("1207-1-"+strings.Repeat("A", 60), 1)
+	assert.Error(t, err)
+}
+
+func TestAssignMix(t *testing.T) {
+	mix := []MixEntry{{Percent: 70}, {Percent: 30}}
+	got := AssignMix(mix, 10)
+	require.Len(t, got, 10)
+	counts := map[int]int{}
+	for _, i := range got {
+		counts[i]++
+	}
+	assert.Equal(t, 7, counts[0])
+	assert.Equal(t, 3, counts[1])
+	// 앞 절반에도 두 번째 조합이 섞여 있어야 한다.
+	assert.Contains(t, got[:5], 1)
+
+	got = AssignMix([]MixEntry{{Percent: 33}, {Percent: 33}, {Percent: 34}}, 10)
+	counts = map[int]int{}
+	for _, i := range got {
+		counts[i]++
+	}
+	assert.Equal(t, 10, counts[0]+counts[1]+counts[2])
+	assert.Equal(t, 4, counts[2])
+}
+
+func TestPlanNetworks(t *testing.T) {
+	assign, create, err := PlanNetworks(map[int]int{0: 998}, 5)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0, 0, 1, 1, 1}, assign)
+	assert.Equal(t, []int{1}, create)
+
+	assign, create, err = PlanNetworks(map[int]int{}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, []int{0, 0, 0}, assign)
+	assert.Equal(t, []int{0}, create)
+
+	_, _, err = PlanNetworks(map[int]int{}, VehiclesPerNetwork*maxNetworks+1)
+	assert.Error(t, err)
+}
+
+func TestNetworkSubnet(t *testing.T) {
+	assert.Equal(t, "172.30.0.0/22", NetworkSubnet(0))
+	assert.Equal(t, "172.30.4.0/22", NetworkSubnet(1))
+	assert.Equal(t, "172.30.252.0/22", NetworkSubnet(63))
+}
+
+func TestRunScript(t *testing.T) {
+	spec := validSpec()
+	spec.LocationMode = "route"
+	spec.RouteSpeedKMH = "60"
+	v := Vehicle{ID: "1207-1-LoadTest-0001", Network: "fleet-0", Mix: spec.Mix[0]}
+	s := RunScript(v, RunOptions{Batch: "1207-1-LoadTest", Spec: spec, SpecJSON: `{"title":"it's"}`, AnnotationID: "42", Image: "ghcr.io/x/agent:1.0.0", EnvFile: "/etc/orbit-loadtest/agent.env"})
+	for _, want := range []string{
+		"docker volume create --label 'orbit.loadtest=1' --label 'orbit.loadtest.batch=1207-1-LoadTest' 'orbit-lt-1207-1-LoadTest-0001'",
+		"--name '1207-1-LoadTest-0001'",
+		"--network 'fleet-0'",
+		"--env-file '/etc/orbit-loadtest/agent.env'",
+		"-e 'VEHICLE_ID=1207-1-LoadTest-0001'",
+		"-e 'FACTORY=ulsan'",
+		"-e 'LOCATION_MODE=route'",
+		"-e 'ROUTE_SPEED_KMH=60'",
+		"--mount 'type=volume,src=orbit-lt-1207-1-LoadTest-0001,dst=/data'",
+		"--memory '64m'",
+		"--cpus '0.2'",
+		"--restart on-failure",
+		"--log-opt max-size=10m --log-opt max-file=3",
+		`'orbit.loadtest.spec={"title":"it'"'"'s"}'`,
+		"'orbit.loadtest.network=fleet-0'",
+		"'ghcr.io/x/agent:1.0.0'",
+	} {
+		assert.Contains(t, s, want)
+	}
+	assert.NotContains(t, s, "LATITUDE")
+	shellSyntaxOK(t, s)
+}
+
+func TestScriptsAreValidShell(t *testing.T) {
+	for name, s := range map[string]string{
+		"status":  StatusScript("docker:29-cli"),
+		"timer":   TimerScript("1207-1-LoadTest", 600, "docker:29-cli"),
+		"stop":    StopBatchScript("1207-1-LoadTest"),
+		"start":   StartBatchScript("1207-1-LoadTest"),
+		"delete":  DeleteBatchScript("1207-1-LoadTest"),
+		"vstop":   VehiclesScript("stop", []string{"a", "b"}),
+		"vdelete": VehiclesScript("delete", []string{"a"}),
+		"logs":    LogsFollowScript("a", 200),
+		"blog":    BatchLogScript("1207-1-LoadTest", `"level":"(warn|error)"`, "30m"),
+		"network": CreateNetworkScript(3),
+	} {
+		t.Run(name, func(t *testing.T) { shellSyntaxOK(t, s) })
+	}
+	assert.Empty(t, VehiclesScript("explode", []string{"a"}))
+	// sh에서 따옴표 없는 #은 주석이라 구획 표시가 사라진다.
+	assert.Contains(t, StatusScript("x"), "echo '#containers'")
+}
+
+func shellSyntaxOK(t *testing.T, script string) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh 없음")
+	}
+	cmd := exec.Command("sh", "-n")
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, "sh -n: %s\n%s", out, script)
+}
+
+const statusOutput = `#containers
+1207-1-LoadTest-0001	running	1207-1-LoadTest	fleet-0	42
+1207-1-LoadTest-0002	exited	1207-1-LoadTest	fleet-0	42
+1207-2-Other-0001	running	1207-2-Other	fleet-1
+orbit-lt-timer-1207-1-LoadTest	running
+#restarts
+/1207-1-LoadTest-0001 0
+/1207-1-LoadTest-0002 3
+/1207-2-Other-0001 0
+#states
+1207-1-LoadTest-0001	{"vehicle_id":"1207-1-LoadTest-0001","status":"IDLE","current_version":"1.1.0","last_update":{"campaign_id":7,"result":"SUCCEEDED","edge_id":"edge-seoul","finished_at":"2026-12-07T01:00:00Z"}}
+1207-1-LoadTest-0002	{"vehicle_id":"1207-1-LoadTest-0002","status":"IDLE","current_version":"1.0.0","last_update":{"campaign_id":7,"result":"FAILED","failure_reason":"DOWNLOAD_FAILED","finished_at":"2026-12-07T01:00:00Z"}}
+1207-2-Other-0001	{"vehicle_id":"1207-2-Other-0001","status":"DOWNLOADING","current_version":"1.0.0","pending_update":{"campaign_id":8,"target_version":"2.0.0","edge_id":"edge-busan"}}
+#networks
+fleet-0
+fleet-1
+fleet-2
+#host
+0.52 0.40 0.30 1/300 12345
+12
+MemTotal:       32768000 kB
+MemAvailable:   30000000 kB
+/dev/nvme0n1p2 500000000000 120000000000 380000000000 24% /
+net 1000 2000
+1796605200
+`
+
+func TestParseStatus(t *testing.T) {
+	s := ParseStatus(statusOutput)
+	require.Len(t, s.Vehicles, 3)
+
+	v := s.Vehicles[1]
+	assert.Equal(t, "1207-1-LoadTest-0002", v.ID)
+	assert.Equal(t, "exited", v.Container)
+	assert.Equal(t, 3, v.Restarts)
+	assert.Equal(t, "FAILED", v.LastResult)
+	assert.Equal(t, "DOWNLOAD_FAILED", v.FailureReason)
+
+	o := s.Vehicles[2]
+	assert.Equal(t, "DOWNLOADING", o.Status)
+	assert.Equal(t, "2.0.0", o.TargetVersion)
+	assert.Equal(t, "edge-busan", o.EdgeID)
+	assert.Equal(t, int64(8), o.CampaignID)
+
+	require.Len(t, s.Batches, 2)
+	b := s.Batches[0]
+	assert.Equal(t, "1207-1-LoadTest", b.Name)
+	assert.Equal(t, "42", b.AnnotationID)
+	assert.Equal(t, 2, b.Total)
+	assert.Equal(t, 1, b.Running)
+	assert.Equal(t, 3, b.Restarts)
+	assert.Equal(t, 1, b.Succeeded)
+	assert.Equal(t, 1, b.Failed)
+	assert.Equal(t, map[string]int{"DOWNLOAD_FAILED": 1}, b.ByFailure)
+	assert.Equal(t, map[string]int{"1.1.0": 1, "1.0.0": 1}, b.ByVersion)
+	assert.Equal(t, map[string]int{"IDLE": 2}, b.ByStatus)
+
+	h := s.Host
+	assert.InDelta(t, 0.52, h.Load1, 0.001)
+	assert.Equal(t, 12, h.CPUs)
+	assert.Equal(t, int64(32768000*1024), h.MemTotalBytes)
+	assert.Equal(t, int64(500000000000), h.DiskTotalBytes)
+	assert.Equal(t, int64(120000000000), h.DiskUsedBytes)
+	assert.Equal(t, int64(1000), h.NetRxBytes)
+	assert.Equal(t, int64(2000), h.NetTxBytes)
+	assert.Equal(t, int64(1796605200), h.Time)
+
+	assert.Equal(t, map[int]int{0: 2, 1: 1, 2: 0}, NetworkUsage(s))
+	assert.Equal(t, []string{"1207-1-LoadTest", "1207-2-Other"}, BatchNames(s))
+}
+
+// fakeRunner는 실행한 스크립트를 모으고, 차례대로 출력을 돌려준다.
+type fakeRunner struct {
+	scripts []string
+	outputs func(script string) string
+}
+
+func (f *fakeRunner) Run(_ context.Context, script string) (string, error) {
+	f.scripts = append(f.scripts, script)
+	if f.outputs != nil {
+		return f.outputs(script), nil
+	}
+	return "", nil
+}
+
+func (f *fakeRunner) Stream(context.Context, string, func(string)) error { return nil }
+
+func TestManagerPrepareAndLaunch(t *testing.T) {
+	r := &fakeRunner{outputs: func(script string) string {
+		switch {
+		case strings.Contains(script, sectionContainers):
+			return statusOutput
+		case strings.Contains(script, "docker run -d --name"):
+			var out []string
+			for _, l := range strings.Split(script, "\n") {
+				if i := strings.Index(l, "--name '"); i >= 0 {
+					id := l[i+8:]
+					out = append(out, "ok "+id[:strings.Index(id, "'")])
+				}
+			}
+			return strings.Join(out, "\n")
+		}
+		return ""
+	}}
+	m := &Manager{
+		Runner:  r,
+		Images:  Images{Agent: "ghcr.io/x/agent", DockerCLI: "docker:29-cli"},
+		EnvFile: "/etc/orbit-loadtest/agent.env",
+		Now:     func() time.Time { return time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC) },
+	}
+	spec := validSpec()
+	spec.Count = 3
+	spec.RatePerSecond = 2
+	spec.DurationMinutes = 10
+
+	p, err := m.Prepare(context.Background(), spec)
+	require.NoError(t, err)
+	assert.Equal(t, "1207-3-LoadTest", p.Batch)
+	require.Len(t, p.Vehicles, 3)
+	assert.Equal(t, "1207-3-LoadTest-0001", p.Vehicles[0].ID)
+	assert.Equal(t, "fleet-0", p.Vehicles[0].Network)
+	assert.Empty(t, p.networks, "fleet-0은 이미 있다")
+
+	var last Progress
+	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { last = pr }))
+	assert.True(t, last.Done)
+	assert.Equal(t, 3, last.Started)
+	assert.Equal(t, 0, last.Failed)
+
+	// 준비(pull), 2대, 1대, 타이머
+	require.Len(t, r.scripts, 5)
+	assert.Contains(t, r.scripts[1], "docker pull -q 'ghcr.io/x/agent:1.0.0'")
+	assert.Equal(t, 2, strings.Count(r.scripts[2], "docker run -d --name"))
+	assert.Equal(t, 1, strings.Count(r.scripts[3], "docker run -d --name"))
+	assert.Contains(t, r.scripts[4], "sleep 600")
+}
