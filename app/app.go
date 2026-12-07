@@ -395,17 +395,20 @@ func (a *App) ExportReport(batch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	md := report.Markdown(report.Input{Batch: batch, Spec: spec, Summary: summary, Updates: updates, Generated: time.Now()})
+	now := time.Now()
+	md := report.Markdown(report.Input{Batch: batch, Spec: spec, Summary: summary, Updates: updates, Generated: now})
 
 	dir := a.config().ReportDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	mdPath := filepath.Join(dir, batch+".md")
+	// 같은 묶음을 여러 번 요약해도 앞의 파일을 덮어쓰지 않도록 작성 시각을 붙인다
+	name := batch + "-" + now.Format("20060102-150405")
+	mdPath := filepath.Join(dir, name+".md")
 	if err := os.WriteFile(mdPath, []byte(md), 0o644); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(dir, batch+".csv"), []byte(csvText), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, name+".csv"), []byte(csvText), 0o644); err != nil {
 		return "", err
 	}
 	return mdPath, nil
