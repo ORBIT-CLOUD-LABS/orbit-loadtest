@@ -180,6 +180,8 @@ window.runtime.EventsOn("launch:progress", (p) => {
 
 // ---- 현황 ----
 async function refresh() {
+  if (state.refreshing) return;
+  state.refreshing = true;
   try {
     const s = await api().Status();
     state.snapshot = s;
@@ -193,6 +195,8 @@ async function refresh() {
   } catch (e) {
     $("#conn").textContent = `io 연결 실패: ${errText(e)}`;
     $("#conn").classList.add("error");
+  } finally {
+    state.refreshing = false;
   }
 }
 

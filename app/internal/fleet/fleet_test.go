@@ -2,7 +2,9 @@ package fleet
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +40,7 @@ func TestSpecValidate(t *testing.T) {
 		{name: "zero count", change: func(s *Spec) { s.Count = 0 }, wantErr: "대수"},
 		{name: "mix sum", change: func(s *Spec) { s.Mix[0].Percent = 90 }, wantErr: "합이 100"},
 		{name: "mix empty field", change: func(s *Spec) { s.Mix[0].Factory = "" }, wantErr: "공장"},
-		{name: "wander needs coords", change: func(s *Spec) { s.LocationMode = "wander" }, wantErr: "wander"},
+		{name: "wander needs both coords", change: func(s *Spec) { s.LocationMode = "wander"; s.Latitude = "37.5"; s.Longitude = "" }, wantErr: "함께"},
 		{name: "bad mode", change: func(s *Spec) { s.LocationMode = "fly" }, wantErr: "위치 모드"},
 		{name: "lat only", change: func(s *Spec) { s.Latitude = "37.5" }, wantErr: "함께"},
 		{name: "bad number", change: func(s *Spec) { s.Latitude, s.Longitude = "x", "127" }, wantErr: "숫자"},
@@ -324,4 +326,36 @@ func TestManagerPrepareAndLaunch(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(r.scripts[2], "docker run -d --name"))
 	assert.Equal(t, 1, strings.Count(r.scripts[3], "docker run -d --name"))
 	assert.Contains(t, r.scripts[4], "sleep 600")
+}
+
+func TestSpreadLocation(t *testing.T) {
+	cities := map[string]int{}
+	for i := 1; i <= 6; i++ {
+		id := fmt.Sprintf("1207-1-LoadTest-%04d", i)
+		lat, lon := SpreadLocation(id)
+		la, _ := strconv.ParseFloat(lat, 64)
+		lo, _ := strconv.ParseFloat(lon, 64)
+		c := spreadCities[(i-1)%3]
+		assert.InDelta(t, c.Lat, la, 0.051, id)
+		assert.InDelta(t, c.Lon, lo, 0.061, id)
+		cities[c.Name]++
+		la2, lo2 := SpreadLocation(id)
+		assert.Equal(t, lat, la2)
+		assert.Equal(t, lon, lo2)
+	}
+	assert.Equal(t, map[string]int{"seoul": 2, "daejeon": 2, "busan": 2}, cities)
+}
+
+func TestRunScriptSpreadsLocationWhenEmpty(t *testing.T) {
+	spec := validSpec()
+	spec.Latitude, spec.Longitude = "", ""
+	v := Vehicle{ID: "1207-1-LoadTest-0002", Network: "fleet-0", Mix: spec.Mix[0]}
+	lat, lon := SpreadLocation(v.ID)
+	s := RunScript(v, RunOptions{Batch: "1207-1-LoadTest", Spec: spec, Image: "x", EnvFile: "/e"})
+	assert.Contains(t, s, "-e 'LATITUDE="+lat+"'")
+	assert.Contains(t, s, "-e 'LONGITUDE="+lon+"'")
+
+	spec.Latitude, spec.Longitude = "37.1", "127.1"
+	s = RunScript(v, RunOptions{Batch: "1207-1-LoadTest", Spec: spec, Image: "x", EnvFile: "/e"})
+	assert.Contains(t, s, "-e 'LATITUDE=37.1'")
 }

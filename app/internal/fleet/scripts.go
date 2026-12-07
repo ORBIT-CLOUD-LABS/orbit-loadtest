@@ -141,9 +141,14 @@ func agentEnv(v Vehicle, s Spec) []string {
 		mode = LocationFixed
 	}
 	env = append(env, "LOCATION_MODE="+mode)
+	lat, lon := s.Latitude, s.Longitude
+	if lat == "" && lon == "" && mode != LocationRoute {
+		// 위치를 비우면 차량마다 서울·대전·부산 근처로 나눠 지도와 Edge 선택에 보이게 한다.
+		lat, lon = SpreadLocation(v.ID)
+	}
 	for k, val := range map[string]string{
-		"LATITUDE":         s.Latitude,
-		"LONGITUDE":        s.Longitude,
+		"LATITUDE":         lat,
+		"LONGITUDE":        lon,
 		"WANDER_RADIUS_KM": s.WanderRadiusKM,
 		"ROUTE_SPEED_KMH":  s.RouteSpeedKMH,
 	} {

@@ -31,7 +31,7 @@ type Config struct {
 func DefaultConfig() Config {
 	home, _ := os.UserHomeDir()
 	return Config{
-		SSHHost:        "orbit@io",
+		SSHHost:        "orbit@io.orbit-labs.space",
 		GrafanaURL:     "https://grafana.orbit-labs.space",
 		AgentImage:     "ghcr.io/orbit-cloud-labs/orbit-vehicle-agent",
 		DockerCLIImage: "docker:29-cli",
