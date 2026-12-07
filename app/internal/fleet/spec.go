@@ -121,8 +121,8 @@ func (s Spec) validateLocation() error {
 			return fmt.Errorf("위도와 경도는 함께 넣는다")
 		}
 	case LocationWander:
-		if s.Latitude == "" || s.Longitude == "" {
-			return fmt.Errorf("wander는 위도와 경도가 필요하다")
+		if (s.Latitude == "") != (s.Longitude == "") {
+			return fmt.Errorf("위도와 경도는 함께 넣는다")
 		}
 	case LocationRoute:
 	default:
