@@ -71,3 +71,7 @@ summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 .help code { background: var(--bg-soft); padding: 1px 4px; border-radius: 4px; }
 .help th { width: 90px; }
 .help td, .help th { white-space: normal; }
+.modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .35); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.modal[hidden] { display: none; }
+.modal-box { background: #fff; border-radius: 10px; padding: 16px 18px; min-width: 320px; max-width: 520px; box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+.modal-box p { margin: 0 0 6px; color: var(--fg); line-height: 1.5; }

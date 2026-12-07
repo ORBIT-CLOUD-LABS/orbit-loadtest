@@ -27,6 +27,20 @@ function bytes(n) {
   return `${n.toFixed(1)}${u[i]}`;
 }
 
+// Mac WKWebView(Wails)는 confirm()을 띄우지 않고 false를 돌려준다. 화면 안 확인 창을 쓴다.
+function ask(text, okLabel = "확인") {
+  return new Promise((resolve) => {
+    const box = $("#ask");
+    $("#ask-text").textContent = text;
+    $("#ask-ok").textContent = okLabel;
+    box.hidden = false;
+    const done = (v) => { box.hidden = true; $("#ask-ok").onclick = null; $("#ask-cancel").onclick = null; resolve(v); };
+    $("#ask-ok").onclick = () => done(true);
+    $("#ask-cancel").onclick = () => done(false);
+    $("#ask-ok").focus();
+  });
+}
+
 // ---- 탭 ----
 $$("nav button").forEach((b) => b.addEventListener("click", () => {
   $$("nav button").forEach((x) => x.classList.toggle("active", x === b));
@@ -129,7 +143,7 @@ $("#preset-save").addEventListener("click", async () => {
 });
 $("#preset-delete").addEventListener("click", async () => {
   const name = $("#preset").value;
-  if (!name || !confirm(`프리셋 ${name}을 지울까요?`)) return;
+  if (!name || !(await ask(`프리셋 ${name}을 지울까요?`, "지우기"))) return;
   await api().DeletePreset(name);
   await loadPresets();
 });
@@ -144,7 +158,7 @@ function alertMsg(sel, text, isErr = false) {
 $("#launch").addEventListener("click", async () => {
   const spec = readSpec();
   const ver = spec.agentVersion || "최신";
-  if (!confirm(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`)) return;
+  if (!(await ask(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`, "띄우기"))) return;
   $("#launch").disabled = true;
   try {
     const batch = await api().Launch(spec);
@@ -229,7 +243,7 @@ async function batchAction(batch, act) {
     if (act === "stop") await api().StopBatch(batch);
     if (act === "start") await api().StartBatch(batch);
     if (act === "delete") {
-      if (!confirm(`${batch}의 컨테이너와 상태를 모두 지울까요? 되돌릴 수 없다.`)) return;
+      if (!(await ask(`${batch}의 컨테이너와 상태를 모두 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
       await api().DeleteBatch(batch);
     }
     if (act === "report") {
@@ -285,7 +299,7 @@ $("#sel-all").addEventListener("change", (e) => {
 async function vehicleAction(action) {
   const ids = [...state.selected];
   if (!ids.length) return alertMsg("#status-msg", "차량을 고른다", true);
-  if (action === "delete" && !confirm(`${ids.length}대를 지울까요? 되돌릴 수 없다.`)) return;
+  if (action === "delete" && !(await ask(`${ids.length}대를 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
   try {
     await api().VehicleAction(action, ids);
     alertMsg("#status-msg", `${ids.length}대 ${action} 완료`);
