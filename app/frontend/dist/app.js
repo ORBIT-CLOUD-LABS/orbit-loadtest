@@ -247,8 +247,11 @@ async function batchAction(batch, act) {
     if (act === "stop") await api().StopBatch(batch);
     if (act === "start") await api().StartBatch(batch);
     if (act === "delete") {
-      if (!(await ask(`${batch}의 컨테이너와 상태를 모두 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
-      await api().DeleteBatch(batch);
+      if (!(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
+      const server = await api().DeleteBatch(batch);
+      alertMsg("#status-msg", `${batch} 지움. ${server}`);
+      refresh();
+      return;
     }
     if (act === "report") {
       const path = await api().ExportReport(batch);
@@ -303,10 +306,10 @@ $("#sel-all").addEventListener("change", (e) => {
 async function vehicleAction(action) {
   const ids = [...state.selected];
   if (!ids.length) return alertMsg("#status-msg", "차량을 고른다", true);
-  if (action === "delete" && !(await ask(`${ids.length}대를 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
+  if (action === "delete" && !(await ask(`${ids.length}대의 컨테이너를 지우고, 서버 DB에서도 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
   try {
-    await api().VehicleAction(action, ids);
-    alertMsg("#status-msg", `${ids.length}대 ${action} 완료`);
+    const server = await api().VehicleAction(action, ids);
+    alertMsg("#status-msg", `${ids.length}대 ${action} 완료${server ? ". " + server : ""}`);
     if (action === "delete") state.selected.clear();
     refresh();
   } catch (e) { alertMsg("#status-msg", errText(e), true); }
@@ -376,6 +379,7 @@ async function loadSettings() {
   const m = c.defaultMix?.[0] || {};
   $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
   await showTokenState();
+  await showAdminTokenState();
 }
 $("#settings-save").addEventListener("click", async () => {
   const c = { ...state.config };
@@ -410,6 +414,27 @@ async function showTokenState(note = "") {
     el.classList.add("error");
   }
 }
+async function showAdminTokenState(note = "") {
+  const el = $("#admin-token-state");
+  try {
+    const has = await api().HasAdminToken();
+    el.textContent = has ? `저장됨${note}` : "없음 (지우기 때 서버 차량은 남음)";
+    el.classList.toggle("ok", has);
+    el.classList.remove("error");
+  } catch (e) {
+    el.textContent = `키체인 확인 실패: ${errText(e)}`;
+    el.classList.add("error");
+  }
+}
+$("#admin-token-save").addEventListener("click", async () => {
+  const t = $("#admin-token").value.trim();
+  if (!t) return alertMsg("#admin-token-state", "토큰을 넣는다", true);
+  try {
+    await api().SetAdminToken(t);
+    $("#admin-token").value = "";
+    await showAdminTokenState(` (${new Date().toLocaleTimeString()}에 저장)`);
+  } catch (e) { alertMsg("#admin-token-state", `키체인 저장 실패: ${errText(e)}`, true); }
+});
 $("#token-save").addEventListener("click", async () => {
   const t = $("#token").value.trim();
   if (!t) return alertMsg("#token-state", "토큰을 넣는다", true);

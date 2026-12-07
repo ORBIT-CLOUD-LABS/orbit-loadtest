@@ -15,6 +15,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ghcr"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/keychain"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/report"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
@@ -68,7 +69,7 @@ func (a *App) manager() *fleet.Manager {
 }
 
 func (a *App) grafana() (grafana.Client, bool) {
-	token, err := keychain.Get()
+	token, err := keychain.Grafana.Get()
 	if err != nil || token == "" {
 		return grafana.Client{}, false
 	}
@@ -93,7 +94,7 @@ func (a *App) SaveConfig(c store.Config) error {
 
 // HasGrafanaToken은 키체인에 토큰이 있는지 알려 준다. 키체인을 읽지 못하면 오류를 돌려준다.
 func (a *App) HasGrafanaToken() (bool, error) {
-	t, err := keychain.Get()
+	t, err := keychain.Grafana.Get()
 	if err != nil {
 		return false, err
 	}
@@ -101,7 +102,33 @@ func (a *App) HasGrafanaToken() (bool, error) {
 }
 
 // SetGrafanaToken은 Grafana 서비스 계정 토큰을 키체인에 저장한다.
-func (a *App) SetGrafanaToken(token string) error { return keychain.Set(token) }
+func (a *App) SetGrafanaToken(token string) error { return keychain.Grafana.Set(token) }
+
+// HasAdminToken은 키체인에 OTA 관리자 토큰이 있는지 알려 준다.
+func (a *App) HasAdminToken() (bool, error) {
+	t, err := keychain.OTAAdmin.Get()
+	return t != "", err
+}
+
+// SetAdminToken은 OTA 서버 관리자 토큰을 키체인에 저장한다. 지우기 때 서버
+// 차량도 지우는 데 쓴다.
+func (a *App) SetAdminToken(token string) error { return keychain.OTAAdmin.Set(token) }
+
+// deleteOnServer는 컨테이너를 지운 차량을 OTA 서버 DB에서도 지우고 결과를
+// 한 줄로 돌려준다. 관리자 토큰이 없으면 지우지 않고 그렇다고 알린다.
+func (a *App) deleteOnServer(ctx context.Context, ids []string) string {
+	if len(ids) == 0 {
+		return "서버에서 지울 차량 없음"
+	}
+	token, err := keychain.OTAAdmin.Get()
+	if err != nil {
+		return "서버 차량은 남음: 키체인 읽기 실패: " + err.Error()
+	}
+	if token == "" {
+		return fmt.Sprintf("서버 차량 %d대는 남음 (설정에 OTA 관리자 토큰 없음)", len(ids))
+	}
+	return ota.Client{BaseURL: a.config().OTAURL, Token: token}.DeleteVehicles(ctx, ids).Summary()
+}
 
 // CheckConnection은 io SSH와 Docker 접근을 확인한다.
 func (a *App) CheckConnection() (string, error) {
@@ -232,19 +259,36 @@ func (a *App) StartBatch(batch string) error {
 	return a.manager().StartBatch(ctx, batch)
 }
 
-// DeleteBatch는 묶음의 컨테이너와 상태 볼륨을 지운다.
-func (a *App) DeleteBatch(batch string) error {
+// DeleteBatch는 묶음의 컨테이너와 상태 볼륨을 지우고, 그 차량들을 OTA 서버
+// DB에서도 지운다. 컨테이너를 먼저 지워 지운 차량이 다시 체크인·등록하지 않게
+// 한다. 반환값은 서버 삭제 결과 한 줄이다.
+func (a *App) DeleteBatch(batch string) (string, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	a.endAnnotation(batch)
-	return a.manager().DeleteBatch(ctx, batch)
+	m := a.manager()
+	ids, err := m.BatchVehicleIDs(ctx, batch)
+	if err != nil {
+		return "", err
+	}
+	if err := m.DeleteBatch(ctx, batch); err != nil {
+		return "", err
+	}
+	return a.deleteOnServer(ctx, ids), nil
 }
 
-// VehicleAction은 고른 차량을 stop, start, delete 한다.
-func (a *App) VehicleAction(action string, ids []string) error {
-	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+// VehicleAction은 고른 차량을 stop, start, delete 한다. delete면 OTA 서버
+// DB에서도 지우고 그 결과 한 줄을 돌려준다.
+func (a *App) VehicleAction(action string, ids []string) (string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
-	return a.manager().Vehicles(ctx, action, ids)
+	if err := a.manager().Vehicles(ctx, action, ids); err != nil {
+		return "", err
+	}
+	if action != "delete" {
+		return "", nil
+	}
+	return a.deleteOnServer(ctx, ids), nil
 }
 
 func (a *App) endAnnotation(batch string) {

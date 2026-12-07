@@ -1,5 +1,5 @@
-// Package keychain은 Grafana 토큰을 macOS 키체인에 둔다. macOS의 security
-// 명령을 쓴다.
+// Package keychain은 Grafana 토큰과 OTA 관리자 토큰을 macOS 키체인에 둔다.
+// macOS의 security 명령을 쓴다.
 package keychain
 
 import (
@@ -9,13 +9,19 @@ import (
 	"strings"
 )
 
-const (
-	service = "orbit-loadtest-grafana"
-	account = "grafana"
+// Item은 키체인 항목 하나다.
+type Item struct{ service, account string }
+
+var (
+	// Grafana는 annotation을 쓰는 Grafana 서비스 계정 토큰이다.
+	Grafana = Item{"orbit-loadtest-grafana", "grafana"}
+	// OTAAdmin은 서버에서 차량을 지우는 OTA 서버 관리자 토큰이다.
+	OTAAdmin = Item{"orbit-loadtest-ota-admin", "ota-admin"}
 )
 
 // Get은 저장된 토큰을 반환한다. 없으면 빈 문자열이다.
-func Get() (string, error) {
+func (it Item) Get() (string, error) {
+	service, account := it.service, it.account
 	out, err := exec.Command("security", "find-generic-password", "-s", service, "-a", account, "-w").Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -30,7 +36,8 @@ func Get() (string, error) {
 // Set은 토큰을 저장한다. 있으면 바꾼다. security는 터미널이 없으면 -w 값을
 // 물을 수 없어 인자로 넘긴다. 실행되는 잠깐 동안 이 Mac의 프로세스 목록에만
 // 보인다.
-func Set(token string) error {
+func (it Item) Set(token string) error {
+	service, account := it.service, it.account
 	if token == "" {
 		return fmt.Errorf("토큰이 비어 있다")
 	}
@@ -44,7 +51,8 @@ func Set(token string) error {
 }
 
 // Delete는 토큰을 지운다.
-func Delete() error {
+func (it Item) Delete() error {
+	service, account := it.service, it.account
 	err := exec.Command("security", "delete-generic-password", "-s", service, "-a", account).Run()
 	var ee *exec.ExitError
 	if err != nil && asExit(err, &ee) && ee.ExitCode() == 44 {

@@ -17,6 +17,7 @@ import (
 type Config struct {
 	SSHHost        string `json:"sshHost"`
 	GrafanaURL     string `json:"grafanaUrl"`
+	OTAURL         string `json:"otaUrl"`
 	AgentImage     string `json:"agentImage"`
 	DockerCLIImage string `json:"dockerCliImage"`
 	NetshootImage  string `json:"netshootImage"`
@@ -33,6 +34,7 @@ func DefaultConfig() Config {
 	return Config{
 		SSHHost:        "orbit@io.orbit-labs.space",
 		GrafanaURL:     "https://grafana.orbit-labs.space",
+		OTAURL:         "https://ota.orbit-labs.space",
 		AgentImage:     "ghcr.io/orbit-cloud-labs/orbit-vehicle-agent",
 		DockerCLIImage: "docker:29-cli",
 		NetshootImage:  "nicolaka/netshoot:v0.17",
@@ -75,6 +77,9 @@ func (s Store) LoadConfig() (Config, error) {
 	}
 	if c.RefreshSeconds < MinRefreshSeconds {
 		c.RefreshSeconds = MinRefreshSeconds
+	}
+	if c.OTAURL == "" {
+		c.OTAURL = DefaultConfig().OTAURL
 	}
 	if len(c.DefaultMix) == 0 {
 		c.DefaultMix = []fleet.MixEntry{DefaultMixEntry()}

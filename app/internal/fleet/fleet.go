@@ -160,6 +160,21 @@ func (m *Manager) DeleteBatch(ctx context.Context, batch string) error {
 	return err
 }
 
+// BatchVehicleIDs는 묶음의 차량 ID를 반환한다.
+func (m *Manager) BatchVehicleIDs(ctx context.Context, batch string) ([]string, error) {
+	out, err := m.Runner.Run(ctx, BatchVehiclesScript(batch))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			ids = append(ids, l)
+		}
+	}
+	return ids, nil
+}
+
 // Vehicles는 고른 차량을 멈추거나(stop), 켜거나(start), 지운다(delete).
 func (m *Manager) Vehicles(ctx context.Context, action string, ids []string) error {
 	script := VehiclesScript(action, ids)

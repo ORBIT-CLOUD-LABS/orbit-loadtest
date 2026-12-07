@@ -151,6 +151,7 @@
       <form id="settings-form" class="grid">
         <label>io SSH 호스트 <input name="sshHost"></label>
         <label>Grafana 주소 <input name="grafanaUrl"></label>
+        <label>OTA 서버 주소 <input name="otaUrl"></label>
         <label>agent 이미지 <input name="agentImage"></label>
         <label>Docker CLI 이미지 <input name="dockerCliImage"></label>
         <label>netshoot 이미지 <input name="netshootImage"></label>
@@ -175,6 +176,12 @@
         <span id="token-state" class="muted"></span>
         <input id="token" type="password" placeholder="서비스 계정 토큰 (annotation 쓰기)">
         <button id="token-save">키체인에 저장</button>
+      </fieldset>
+      <fieldset>
+        <legend>OTA 관리자 토큰 (키체인)</legend>
+        <span id="admin-token-state" class="muted"></span>
+        <input id="admin-token" type="password" placeholder="Vault secret/orbit/k3s/orbit-server ADMIN_TOKEN">
+        <button id="admin-token-save">키체인에 저장</button>
       </fieldset>
     </section>
 
@@ -208,6 +215,7 @@
       <table>
         <tr><th>멈추기</th><td>컨테이너만 멈춘다. 차량 상태와 받은 펌웨어는 남는다.</td></tr>
         <tr><th>켜기</th><td>멈춘 차량을 다시 켠다. 이어서 동작한다.</td></tr>
+        <tr><th>지우기</th><td>io의 컨테이너와 상태 볼륨을 지우고, OTA 관리자 토큰이 있으면 그 차량들을 서버 DB에서도 지운다(업데이트 결과·이벤트 함께, 캠페인 집계가 바뀜). 토큰이 없으면 서버 차량은 남는다.</td></tr>
         <tr><th>결과 요약</th><td>Markdown·CSV를 결과 저장 폴더에 <code>&lt;묶음&gt;-&lt;작성 시각&gt;</code> 이름으로 새로 저장한다. 단계별 소요 시간, Edge별·캠페인별 성공률, 분당 완료 수, 실패·재시작 차량, Grafana 링크가 들어간다.</td></tr>
         <tr><th>지우기</th><td>컨테이너와 차량 상태를 모두 지운다. 되돌릴 수 없다.</td></tr>
       </table>

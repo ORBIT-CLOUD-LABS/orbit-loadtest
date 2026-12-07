@@ -200,6 +200,12 @@ func DeleteBatchScript(batch string) string {
 		remote.Quote(TimerPrefix+batch), batchFilter(batch), batchFilter(batch))
 }
 
+// BatchVehiclesScript는 묶음 차량 ID(컨테이너 이름)를 한 줄에 하나씩 쓴다.
+// 타이머 컨테이너는 묶음 라벨이 없어 빠진다.
+func BatchVehiclesScript(batch string) string {
+	return fmt.Sprintf("docker ps -a --filter %s --format '{{.Names}}'\n", batchFilter(batch))
+}
+
 // VehiclesScript는 고른 차량에 같은 명령(stop, start, rm -f)을 건다. 지우기면
 // 볼륨도 지운다.
 func VehiclesScript(action string, ids []string) string {
