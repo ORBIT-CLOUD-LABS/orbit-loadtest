@@ -15,6 +15,10 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// version은 빌드 때 -ldflags "-X main.version=x.y.z"로 넣는다(app-v 태그 빌드).
+// 직접 빌드하면 dev이고, 업데이트 확인은 Release의 어떤 버전이든 새것으로 본다.
+var version = "dev"
+
 func main() {
 	st, err := store.Default()
 	if err != nil {

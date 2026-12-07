@@ -18,6 +18,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/report"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/selfupdate"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
 )
 
@@ -74,6 +75,68 @@ func (a *App) grafana() (grafana.Client, bool) {
 		return grafana.Client{}, false
 	}
 	return grafana.Client{BaseURL: a.config().GrafanaURL, Token: token}, true
+}
+
+// ---- 앱 업데이트 ----
+
+// UpdateInfo는 지금 버전과 GitHub Release의 최신 버전이다.
+type UpdateInfo struct {
+	Current   string `json:"current"`
+	Latest    string `json:"latest"`
+	URL       string `json:"url"`
+	Available bool   `json:"available"`
+}
+
+// AppVersion은 지금 실행 중인 앱 버전이다.
+func (a *App) AppVersion() string { return version }
+
+// CheckUpdate는 GitHub Release에서 최신 앱 버전을 찾는다.
+func (a *App) CheckUpdate() (UpdateInfo, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	r, err := selfupdate.Client{}.Latest(ctx)
+	if err != nil {
+		return UpdateInfo{Current: version}, err
+	}
+	return UpdateInfo{Current: version, Latest: r.Version, URL: r.URL, Available: selfupdate.Newer(r.Version, version)}, nil
+}
+
+// InstallUpdate는 최신 dmg를 받아 새 앱을 준비하고, 앱이 끝나면 지금 .app을
+// 바꿔 다시 여는 프로세스를 띄운 뒤 앱을 끝낸다. 띄운 차량은 io에서 계속 돈다.
+func (a *App) InstallUpdate() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return err
+	}
+	bundle, err := selfupdate.BundlePath(exe)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Minute)
+	defer cancel()
+	c := selfupdate.Client{}
+	r, err := c.Latest(ctx)
+	if err != nil {
+		return err
+	}
+	if !selfupdate.Newer(r.Version, version) {
+		return fmt.Errorf("이미 최신 버전(%s)이다", version)
+	}
+	newApp, err := c.Prepare(ctx, r.DMG)
+	if err != nil {
+		return err
+	}
+	if err := selfupdate.StartSwap(bundle, newApp); err != nil {
+		return fmt.Errorf("업데이트 시작: %w", err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		runtime.Quit(a.ctx)
+	}()
+	return nil
 }
 
 // ---- 설정 ----
