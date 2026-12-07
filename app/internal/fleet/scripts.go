@@ -1,0 +1,278 @@
+package fleet
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
+)
+
+// io에 만드는 Docker 객체의 이름과 라벨이다. 앱이 만든 것만 라벨로 골라 다룬다.
+const (
+	LabelApp        = "orbit.loadtest"
+	LabelBatch      = "orbit.loadtest.batch"
+	LabelSpec       = "orbit.loadtest.spec"
+	LabelAnnotation = "orbit.loadtest.annotation"
+	LabelTimer      = "orbit.loadtest.timer"
+	LabelNetwork    = "orbit.loadtest.network"
+	VolumePrefix    = "orbit-lt-"
+	TimerPrefix     = "orbit-lt-timer-"
+	NetworkPrefix   = "fleet-"
+)
+
+// 브리지 하나에는 포트를 1,024개까지만 붙일 수 있어, 네트워크 하나에 차량을
+// 1,000대까지 두고 /22(주소 1,022개)를 준다.
+const (
+	VehiclesPerNetwork = 1000
+	maxNetworks        = 64
+)
+
+// Images는 io에서 쓰는 보조 이미지다.
+type Images struct {
+	// Agent는 태그 없는 에이전트 이미지 이름이다(예: ghcr.io/orbit-cloud-labs/orbit-vehicle-agent).
+	Agent string
+	// DockerCLI는 볼륨 상태 파일 읽기와 유지 시간 타이머에 쓴다.
+	DockerCLI string
+	// Netshoot는 장애 주입(tc)에 쓴다.
+	Netshoot string
+}
+
+// NetworkName은 i번째 차량 네트워크 이름이다.
+func NetworkName(i int) string { return NetworkPrefix + strconv.Itoa(i) }
+
+// NetworkSubnet은 i번째 차량 네트워크 대역이다(172.30.0.0/16 안의 /22).
+func NetworkSubnet(i int) string { return fmt.Sprintf("172.30.%d.0/22", i*4) }
+
+// Vehicle은 띄울 차량 하나다.
+type Vehicle struct {
+	ID      string
+	Network string
+	Mix     MixEntry
+}
+
+// PlanNetworks는 네트워크별 지금 차량 수(used)를 보고 새 차량 ids를 빈자리부터
+// 채운다. 만들어야 할 네트워크 번호도 함께 반환한다.
+func PlanNetworks(used map[int]int, count int) (assign []int, create []int, err error) {
+	assign = make([]int, 0, count)
+	for n := 0; n < maxNetworks && len(assign) < count; n++ {
+		free := VehiclesPerNetwork - used[n]
+		if free <= 0 {
+			continue
+		}
+		if _, exists := used[n]; !exists {
+			create = append(create, n)
+		}
+		for ; free > 0 && len(assign) < count; free-- {
+			assign = append(assign, n)
+		}
+	}
+	if len(assign) < count {
+		return nil, nil, fmt.Errorf("차량 네트워크 %d개가 모두 찼다", maxNetworks)
+	}
+	return assign, create, nil
+}
+
+// CreateNetworkScript는 차량 네트워크를 만든다. 이미 있으면 그대로 둔다.
+func CreateNetworkScript(i int) string {
+	return fmt.Sprintf("docker network inspect %s >/dev/null 2>&1 || docker network create --driver bridge --subnet %s --label %s=1 %s >/dev/null\n",
+		NetworkName(i), NetworkSubnet(i), LabelApp, NetworkName(i))
+}
+
+// RunOptions는 컨테이너를 만들 때 묶음 전체가 같이 쓰는 값이다.
+type RunOptions struct {
+	Batch        string
+	Spec         Spec
+	SpecJSON     string
+	AnnotationID string
+	Image        string
+	EnvFile      string
+}
+
+// RunScript는 차량 한 대의 볼륨과 컨테이너를 만드는 명령이다. 결과는
+// "ok <ID>" 또는 "fail <ID> <이유>" 한 줄로 찍는다.
+func RunScript(v Vehicle, o RunOptions) string {
+	q := remote.Quote
+	vol := VolumePrefix + v.ID
+	labels := []string{
+		"--label", q(LabelApp + "=1"),
+		"--label", q(LabelBatch + "=" + o.Batch),
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "docker volume create %s %s >/dev/null", strings.Join(labels, " "), q(vol))
+	args := []string{
+		"docker", "run", "-d", "--name", q(v.ID),
+		strings.Join(labels, " "),
+		"--label", q(LabelSpec + "=" + o.SpecJSON),
+		"--label", q(LabelAnnotation + "=" + o.AnnotationID),
+		"--label", q(LabelNetwork + "=" + v.Network),
+		"--network", q(v.Network),
+		"--env-file", q(o.EnvFile),
+	}
+	for _, kv := range agentEnv(v, o.Spec) {
+		args = append(args, "-e", q(kv))
+	}
+	args = append(args,
+		"--mount", q("type=volume,src="+vol+",dst=/data"),
+		"--memory", q(strconv.Itoa(o.Spec.MemoryMB)+"m"),
+		"--cpus", q(strconv.FormatFloat(o.Spec.CPUs, 'f', -1, 64)),
+		"--restart", "on-failure",
+		"--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3",
+		q(o.Image),
+	)
+	fmt.Fprintf(&b, " && %s >/dev/null 2>/tmp/orbit-lt-err.$$ && echo ok %s || { echo fail %s $(tr '\\n' ' ' </tmp/orbit-lt-err.$$ 2>/dev/null); }; rm -f /tmp/orbit-lt-err.$$\n",
+		strings.Join(args, " "), q(v.ID), q(v.ID))
+	return b.String()
+}
+
+func agentEnv(v Vehicle, s Spec) []string {
+	env := []string{
+		"VEHICLE_ID=" + v.ID,
+		"VEHICLE_MODEL=" + v.Mix.Model,
+		"HW_VERSION=" + v.Mix.HWVersion,
+		"REGION=" + v.Mix.Region,
+		"FACTORY=" + v.Mix.Factory,
+		"INITIAL_VERSION=" + s.InitialVersion,
+		"CHECKIN_INTERVAL=" + strconv.Itoa(s.CheckInInterval),
+		"DATA_DIR=/data",
+	}
+	mode := s.LocationMode
+	if mode == "" {
+		mode = LocationFixed
+	}
+	env = append(env, "LOCATION_MODE="+mode)
+	for k, val := range map[string]string{
+		"LATITUDE":         s.Latitude,
+		"LONGITUDE":        s.Longitude,
+		"WANDER_RADIUS_KM": s.WanderRadiusKM,
+		"ROUTE_SPEED_KMH":  s.RouteSpeedKMH,
+	} {
+		if val != "" {
+			env = append(env, k+"="+val)
+		}
+	}
+	// map 순회 순서와 상관없이 같은 명령이 나오게 위치 값만 정렬한다.
+	sortTail(env, 9)
+	return env
+}
+
+func sortTail(s []string, from int) {
+	tail := s[from:]
+	for i := 1; i < len(tail); i++ {
+		for j := i; j > 0 && tail[j] < tail[j-1]; j-- {
+			tail[j], tail[j-1] = tail[j-1], tail[j]
+		}
+	}
+}
+
+// TimerScript는 유지 시간이 지나면 묶음을 멈추는 타이머 컨테이너를 띄운다.
+// Mac 앱이 꺼져 있어도 io에서 멈추도록 타이머도 io에 둔다.
+func TimerScript(batch string, seconds int, dockerCLI string) string {
+	q := remote.Quote
+	inner := fmt.Sprintf("sleep %d; docker ps -q --filter label=%s | xargs -r docker stop -t 10", seconds, LabelBatch+"="+batch)
+	return fmt.Sprintf("docker run -d --rm --name %s --label %s --label %s -v /var/run/docker.sock:/var/run/docker.sock --entrypoint sh %s -c %s >/dev/null\n",
+		q(TimerPrefix+batch), q(LabelApp+"=1"), q(LabelTimer+"="+batch), q(dockerCLI), q(inner))
+}
+
+func batchFilter(batch string) string {
+	return remote.Quote("label=" + LabelBatch + "=" + batch)
+}
+
+// StopBatchScript는 묶음의 컨테이너를 멈추고 타이머를 지운다. 볼륨은 남긴다.
+func StopBatchScript(batch string) string {
+	return fmt.Sprintf("docker ps -q --filter %s | xargs -r docker stop -t 10 >/dev/null\ndocker rm -f %s >/dev/null 2>&1 || true\n",
+		batchFilter(batch), remote.Quote(TimerPrefix+batch))
+}
+
+// StartBatchScript는 멈춘 묶음 컨테이너를 다시 켠다. 상태는 볼륨에서 이어진다.
+func StartBatchScript(batch string) string {
+	return fmt.Sprintf("docker ps -aq --filter %s --filter status=exited | xargs -r docker start >/dev/null\n", batchFilter(batch))
+}
+
+// DeleteBatchScript는 묶음의 타이머, 컨테이너, 볼륨을 지운다.
+func DeleteBatchScript(batch string) string {
+	return fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true\ndocker ps -aq --filter %s | xargs -r docker rm -f >/dev/null\ndocker volume ls -q --filter %s | xargs -r docker volume rm >/dev/null\n",
+		remote.Quote(TimerPrefix+batch), batchFilter(batch), batchFilter(batch))
+}
+
+// VehiclesScript는 고른 차량에 같은 명령(stop, start, rm -f)을 건다. 지우기면
+// 볼륨도 지운다.
+func VehiclesScript(action string, ids []string) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	quoted := quoteAll(ids)
+	switch action {
+	case "stop":
+		return "docker stop -t 10 " + quoted + " >/dev/null\n"
+	case "start":
+		return "docker start " + quoted + " >/dev/null\n"
+	case "delete":
+		vols := make([]string, len(ids))
+		for i, id := range ids {
+			vols[i] = VolumePrefix + id
+		}
+		return "docker rm -f " + quoted + " >/dev/null\ndocker volume rm " + quoteAll(vols) + " >/dev/null\n"
+	}
+	return ""
+}
+
+func quoteAll(items []string) string {
+	q := make([]string, len(items))
+	for i, s := range items {
+		q[i] = remote.Quote(s)
+	}
+	return strings.Join(q, " ")
+}
+
+// 현황 스크립트 출력은 #로 시작하는 구획으로 나뉜다.
+const (
+	sectionContainers = "#containers"
+	sectionRestarts   = "#restarts"
+	sectionStates     = "#states"
+	sectionNetworks   = "#networks"
+	sectionHost       = "#host"
+)
+
+// StatusScript는 컨테이너 목록, 재시작 수, 차량 상태 파일, io 자원을 한 번에
+// 읽는다. 상태 파일은 볼륨 폴더를 읽기 전용으로 붙인 보조 컨테이너 하나로
+// 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
+func StatusScript(dockerCLI string) string {
+	q := remote.Quote
+	readStates := `for d in /v/` + VolumePrefix + `*/_data; do n=${d#/v/` + VolumePrefix + `}; n=${n%/_data}; [ -f "$d/state.json" ] || continue; printf '%s\t' "$n"; tr -d '\n' < "$d/state.json"; echo; done`
+	return strings.Join([]string{
+		`root=$(docker info -f '{{.DockerRootDir}}')`,
+		"echo '" + sectionContainers + "'",
+		fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}\t{{.State}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}'`, q("label="+LabelApp+"=1"), LabelBatch, LabelNetwork, LabelAnnotation),
+		"echo '" + sectionRestarts + "'",
+		fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
+		"echo '" + sectionStates + "'",
+		fmt.Sprintf(`docker run --rm -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(dockerCLI), q(readStates)),
+		"echo '" + sectionNetworks + "'",
+		fmt.Sprintf(`docker network ls --filter %s --format '{{.Name}}'`, q("label="+LabelApp+"=1")),
+		"echo '" + sectionHost + "'",
+		"cat /proc/loadavg",
+		"nproc",
+		"grep -E '^(MemTotal|MemAvailable):' /proc/meminfo",
+		`df -P -B1 "$root" | tail -1`,
+		`awk -F'[: ]+' 'NR>2 && $2 !~ /^(lo|docker|br-|veth)/ {rx+=$3; tx+=$11} END {print "net", rx, tx}' /proc/net/dev`,
+		"date +%s",
+		"",
+	}, "\n")
+}
+
+// LogsFollowScript는 차량 한 대의 로그를 따라 읽는다.
+func LogsFollowScript(id string, tail int) string {
+	return fmt.Sprintf("docker logs -f --tail %d %s 2>&1\n", tail, remote.Quote(id))
+}
+
+// BatchLogScript는 묶음 차량들의 로그에서 pattern에 맞는 줄을 "<ID>\t<줄>"로
+// 모은다. since가 비어 있으면 전체를 읽는다.
+func BatchLogScript(batch, pattern, since string) string {
+	sinceArg := ""
+	if since != "" {
+		sinceArg = "--since " + remote.Quote(since) + " "
+	}
+	return fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}' | while read -r n; do docker logs %s"$n" 2>&1 | grep -E %s | sed "s|^|$n\t|"; done`+"\n",
+		batchFilter(batch), sinceArg, remote.Quote(pattern))
+}

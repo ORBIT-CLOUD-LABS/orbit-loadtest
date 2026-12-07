@@ -2,3 +2,7 @@
 
 # k6 실행 결과 (k6/scripts/run.sh). 결과 문서는 orbit 레포에 정리한다.
 k6/runs/
+
+# 관리 앱 빌드 결과와 Wails가 만드는 바인딩
+app/build/bin/
+app/frontend/wailsjs/

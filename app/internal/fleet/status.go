@@ -1,0 +1,276 @@
+package fleet
+
+import (
+	"bufio"
+	"encoding/json"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// AgentState는 에이전트 상태 파일(state.json)에서 현황에 쓰는 값이다.
+type AgentState struct {
+	Status         string `json:"status"`
+	CurrentVersion string `json:"current_version"`
+	PendingUpdate  *struct {
+		CampaignID    int64  `json:"campaign_id"`
+		TargetVersion string `json:"target_version"`
+		EdgeID        string `json:"edge_id"`
+	} `json:"pending_update"`
+	LastUpdate *struct {
+		CampaignID    int64     `json:"campaign_id"`
+		Result        string    `json:"result"`
+		FailureReason string    `json:"failure_reason"`
+		EdgeID        string    `json:"edge_id"`
+		FinishedAt    time.Time `json:"finished_at"`
+	} `json:"last_update"`
+}
+
+// VehicleStatus는 차량 한 대의 현황이다.
+type VehicleStatus struct {
+	ID             string `json:"id"`
+	Batch          string `json:"batch"`
+	Container      string `json:"container"`
+	Network        string `json:"network"`
+	Restarts       int    `json:"restarts"`
+	Status         string `json:"status"`
+	CurrentVersion string `json:"currentVersion"`
+	TargetVersion  string `json:"targetVersion"`
+	CampaignID     int64  `json:"campaignId"`
+	EdgeID         string `json:"edgeId"`
+	LastResult     string `json:"lastResult"`
+	FailureReason  string `json:"failureReason"`
+}
+
+// BatchSummary는 묶음 하나의 요약이다.
+type BatchSummary struct {
+	Name         string         `json:"name"`
+	AnnotationID string         `json:"annotationId"`
+	Total        int            `json:"total"`
+	Running      int            `json:"running"`
+	Restarts     int            `json:"restarts"`
+	ByStatus     map[string]int `json:"byStatus"`
+	ByVersion    map[string]int `json:"byVersion"`
+	Succeeded    int            `json:"succeeded"`
+	Failed       int            `json:"failed"`
+	ByFailure    map[string]int `json:"byFailure"`
+}
+
+// Host는 io 자원 사용량이다.
+type Host struct {
+	Load1          float64 `json:"load1"`
+	CPUs           int     `json:"cpus"`
+	MemTotalBytes  int64   `json:"memTotalBytes"`
+	MemAvailBytes  int64   `json:"memAvailBytes"`
+	DiskTotalBytes int64   `json:"diskTotalBytes"`
+	DiskUsedBytes  int64   `json:"diskUsedBytes"`
+	NetRxBytes     int64   `json:"netRxBytes"`
+	NetTxBytes     int64   `json:"netTxBytes"`
+	Time           int64   `json:"time"`
+}
+
+// Snapshot은 현황 한 번 읽은 결과다.
+type Snapshot struct {
+	Vehicles []VehicleStatus `json:"vehicles"`
+	Batches  []BatchSummary  `json:"batches"`
+	Networks []string        `json:"networks"`
+	Host     Host            `json:"host"`
+}
+
+// ParseStatus는 StatusScript 출력을 읽는다.
+func ParseStatus(out string) Snapshot {
+	var (
+		section   string
+		vehicles  = map[string]*VehicleStatus{}
+		annots    = map[string]string{}
+		restarts  = map[string]int{}
+		states    = map[string]AgentState{}
+		snap      Snapshot
+		hostLines []string
+	)
+	sc := bufio.NewScanner(strings.NewReader(out))
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if strings.HasPrefix(line, "#") {
+			section = strings.TrimSpace(line)
+			continue
+		}
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		switch section {
+		case sectionContainers:
+			f := strings.Split(line, "\t")
+			if len(f) < 4 {
+				continue
+			}
+			v := &VehicleStatus{ID: f[0], Container: f[1], Batch: f[2], Network: f[3]}
+			vehicles[v.ID] = v
+			if len(f) > 4 && v.Batch != "" {
+				annots[v.Batch] = f[4]
+			}
+		case sectionRestarts:
+			f := strings.Fields(line)
+			if len(f) == 2 {
+				n, _ := strconv.Atoi(f[1])
+				restarts[strings.TrimPrefix(f[0], "/")] = n
+			}
+		case sectionStates:
+			id, raw, ok := strings.Cut(line, "\t")
+			if !ok {
+				continue
+			}
+			var st AgentState
+			if json.Unmarshal([]byte(raw), &st) == nil {
+				states[id] = st
+			}
+		case sectionNetworks:
+			snap.Networks = append(snap.Networks, strings.TrimSpace(line))
+		case sectionHost:
+			hostLines = append(hostLines, line)
+		}
+	}
+
+	for id, v := range vehicles {
+		if v.Batch == "" {
+			continue // 타이머 컨테이너
+		}
+		v.Restarts = restarts[id]
+		if st, ok := states[id]; ok {
+			v.Status = st.Status
+			v.CurrentVersion = st.CurrentVersion
+			if p := st.PendingUpdate; p != nil {
+				v.CampaignID = p.CampaignID
+				v.TargetVersion = p.TargetVersion
+				v.EdgeID = p.EdgeID
+			}
+			if u := st.LastUpdate; u != nil {
+				v.LastResult = u.Result
+				v.FailureReason = u.FailureReason
+				if v.EdgeID == "" {
+					v.EdgeID = u.EdgeID
+				}
+				if v.CampaignID == 0 {
+					v.CampaignID = u.CampaignID
+				}
+			}
+		}
+		snap.Vehicles = append(snap.Vehicles, *v)
+	}
+	sort.Slice(snap.Vehicles, func(i, j int) bool { return snap.Vehicles[i].ID < snap.Vehicles[j].ID })
+	snap.Batches = summarize(snap.Vehicles, annots)
+	snap.Host = parseHost(hostLines)
+	return snap
+}
+
+func summarize(vs []VehicleStatus, annots map[string]string) []BatchSummary {
+	byName := map[string]*BatchSummary{}
+	var order []string
+	for _, v := range vs {
+		b, ok := byName[v.Batch]
+		if !ok {
+			b = &BatchSummary{
+				Name:         v.Batch,
+				AnnotationID: annots[v.Batch],
+				ByStatus:     map[string]int{},
+				ByVersion:    map[string]int{},
+				ByFailure:    map[string]int{},
+			}
+			byName[v.Batch] = b
+			order = append(order, v.Batch)
+		}
+		b.Total++
+		if v.Container == "running" {
+			b.Running++
+		}
+		b.Restarts += v.Restarts
+		status := v.Status
+		if status == "" {
+			status = "UNKNOWN"
+		}
+		b.ByStatus[status]++
+		if v.CurrentVersion != "" {
+			b.ByVersion[v.CurrentVersion]++
+		}
+		switch v.LastResult {
+		case "SUCCEEDED":
+			b.Succeeded++
+		case "FAILED":
+			b.Failed++
+			b.ByFailure[v.FailureReason]++
+		}
+	}
+	sort.Strings(order)
+	out := make([]BatchSummary, 0, len(order))
+	for _, n := range order {
+		out = append(out, *byName[n])
+	}
+	return out
+}
+
+func parseHost(lines []string) Host {
+	var h Host
+	for i, line := range lines {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		switch {
+		case i == 0 && len(f) >= 1:
+			h.Load1, _ = strconv.ParseFloat(f[0], 64)
+		case i == 1:
+			h.CPUs, _ = strconv.Atoi(f[0])
+		case f[0] == "MemTotal:" && len(f) >= 2:
+			kb, _ := strconv.ParseInt(f[1], 10, 64)
+			h.MemTotalBytes = kb * 1024
+		case f[0] == "MemAvailable:" && len(f) >= 2:
+			kb, _ := strconv.ParseInt(f[1], 10, 64)
+			h.MemAvailBytes = kb * 1024
+		case f[0] == "net" && len(f) >= 3:
+			h.NetRxBytes, _ = strconv.ParseInt(f[1], 10, 64)
+			h.NetTxBytes, _ = strconv.ParseInt(f[2], 10, 64)
+		case len(f) >= 6 && strings.HasPrefix(f[0], "/"):
+			h.DiskTotalBytes, _ = strconv.ParseInt(f[1], 10, 64)
+			h.DiskUsedBytes, _ = strconv.ParseInt(f[2], 10, 64)
+		case len(f) == 1 && i == len(lines)-1:
+			h.Time, _ = strconv.ParseInt(f[0], 10, 64)
+		}
+	}
+	return h
+}
+
+// NetworkUsage는 현황에서 네트워크 번호별 차량 수를 센다. 차량이 없는 기존
+// 네트워크도 0으로 넣어, 다시 만들지 않게 한다.
+func NetworkUsage(s Snapshot) map[int]int {
+	used := map[int]int{}
+	for _, n := range s.Networks {
+		if i, ok := networkIndex(n); ok {
+			used[i] += 0
+		}
+	}
+	for _, v := range s.Vehicles {
+		if i, ok := networkIndex(v.Network); ok {
+			used[i]++
+		}
+	}
+	return used
+}
+
+func networkIndex(name string) (int, bool) {
+	if !strings.HasPrefix(name, NetworkPrefix) {
+		return 0, false
+	}
+	i, err := strconv.Atoi(strings.TrimPrefix(name, NetworkPrefix))
+	return i, err == nil
+}
+
+// BatchNames는 현황에 있는 묶음 이름들이다.
+func BatchNames(s Snapshot) []string {
+	names := make([]string, len(s.Batches))
+	for i, b := range s.Batches {
+		names[i] = b.Name
+	}
+	return names
+}

@@ -1,0 +1,135 @@
+// Package store는 앱 설정과 부하 설정 프리셋을 Mac 사용자 설정 폴더에 저장한다.
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+)
+
+// Config는 앱 설정이다. 비밀값은 여기 두지 않는다(Grafana 토큰은 키체인).
+type Config struct {
+	SSHHost        string `json:"sshHost"`
+	GrafanaURL     string `json:"grafanaUrl"`
+	AgentImage     string `json:"agentImage"`
+	DockerCLIImage string `json:"dockerCliImage"`
+	NetshootImage  string `json:"netshootImage"`
+	EnvFile        string `json:"envFile"`
+	ReportDir      string `json:"reportDir"`
+	RefreshSeconds int    `json:"refreshSeconds"`
+}
+
+// DefaultConfig는 처음 실행할 때 쓰는 값이다.
+func DefaultConfig() Config {
+	home, _ := os.UserHomeDir()
+	return Config{
+		SSHHost:        "io",
+		GrafanaURL:     "https://grafana.orbit-labs.space",
+		AgentImage:     "ghcr.io/orbit-cloud-labs/orbit-vehicle-agent",
+		DockerCLIImage: "docker:29-cli",
+		NetshootImage:  "nicolaka/netshoot:v0.17",
+		EnvFile:        "/etc/orbit-loadtest/agent.env",
+		ReportDir:      filepath.Join(home, "Documents", "orbit-loadtest"),
+		RefreshSeconds: 3,
+	}
+}
+
+// Store는 Dir 아래 config.json, presets.json을 읽고 쓴다.
+type Store struct {
+	Dir string
+}
+
+// Default는 사용자 설정 폴더(macOS: ~/Library/Application Support/orbit-loadtest)를 쓴다.
+func Default() (Store, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return Store{}, err
+	}
+	return Store{Dir: filepath.Join(base, "orbit-loadtest")}, nil
+}
+
+// LoadConfig는 설정을 읽는다. 파일이 없으면 기본값이다.
+func (s Store) LoadConfig() (Config, error) {
+	c := DefaultConfig()
+	if err := s.read("config.json", &c); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return c, err
+	}
+	if c.RefreshSeconds < 2 {
+		c.RefreshSeconds = 2
+	}
+	return c, nil
+}
+
+// SaveConfig는 설정을 쓴다.
+func (s Store) SaveConfig(c Config) error { return s.write("config.json", c) }
+
+// Presets는 저장된 부하 설정을 이름순으로 반환한다.
+func (s Store) Presets() ([]Preset, error) {
+	m := map[string]fleet.Spec{}
+	if err := s.read("presets.json", &m); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	out := make([]Preset, 0, len(m))
+	for name, spec := range m {
+		out = append(out, Preset{Name: name, Spec: spec})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// Preset은 이름 붙인 부하 설정이다.
+type Preset struct {
+	Name string     `json:"name"`
+	Spec fleet.Spec `json:"spec"`
+}
+
+// SavePreset은 같은 이름이 있으면 덮어쓴다.
+func (s Store) SavePreset(name string, spec fleet.Spec) error {
+	if name == "" {
+		return fmt.Errorf("프리셋 이름이 비어 있다")
+	}
+	return s.updatePresets(func(m map[string]fleet.Spec) { m[name] = spec })
+}
+
+// DeletePreset은 프리셋을 지운다.
+func (s Store) DeletePreset(name string) error {
+	return s.updatePresets(func(m map[string]fleet.Spec) { delete(m, name) })
+}
+
+func (s Store) updatePresets(change func(map[string]fleet.Spec)) error {
+	m := map[string]fleet.Spec{}
+	if err := s.read("presets.json", &m); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	change(m)
+	return s.write("presets.json", m)
+}
+
+func (s Store) read(name string, v any) error {
+	data, err := os.ReadFile(filepath.Join(s.Dir, name))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+func (s Store) write(name string, v any) error {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(s.Dir, name+".tmp")
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(s.Dir, name))
+}

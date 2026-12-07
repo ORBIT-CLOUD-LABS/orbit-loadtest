@@ -1,0 +1,375 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/keychain"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/report"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
+)
+
+// 프런트로 보내는 이벤트 이름이다.
+const (
+	eventLaunch = "launch:progress"
+	eventLog    = "logs:line"
+)
+
+// App은 프런트(frontend/dist)가 부르는 메서드를 가진다. Wails가 공개 메서드를
+// window.go.main.App.<이름>으로 노출한다.
+type App struct {
+	ctx   context.Context
+	store store.Store
+
+	mu         sync.Mutex
+	cfg        store.Config
+	stopLogs   context.CancelFunc
+	lastStatus fleet.Snapshot
+}
+
+func newApp(st store.Store) *App { return &App{store: st} }
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	cfg, err := a.store.LoadConfig()
+	if err != nil {
+		runtime.LogErrorf(ctx, "load config: %v", err)
+	}
+	a.cfg = cfg
+}
+
+func (a *App) config() store.Config {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.cfg
+}
+
+func (a *App) runner() remote.Runner { return remote.SSH{Host: a.config().SSHHost} }
+
+func (a *App) manager() *fleet.Manager {
+	c := a.config()
+	return &fleet.Manager{
+		Runner:  a.runner(),
+		Images:  fleet.Images{Agent: c.AgentImage, DockerCLI: c.DockerCLIImage, Netshoot: c.NetshootImage},
+		EnvFile: c.EnvFile,
+	}
+}
+
+func (a *App) grafana() (grafana.Client, bool) {
+	token, err := keychain.Get()
+	if err != nil || token == "" {
+		return grafana.Client{}, false
+	}
+	return grafana.Client{BaseURL: a.config().GrafanaURL, Token: token}, true
+}
+
+// ---- 설정 ----
+
+// GetConfig는 앱 설정을 반환한다.
+func (a *App) GetConfig() store.Config { return a.config() }
+
+// SaveConfig는 앱 설정을 저장한다.
+func (a *App) SaveConfig(c store.Config) error {
+	if err := a.store.SaveConfig(c); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.cfg = c
+	a.mu.Unlock()
+	return nil
+}
+
+// HasGrafanaToken은 키체인에 토큰이 있는지 알려 준다.
+func (a *App) HasGrafanaToken() bool {
+	t, err := keychain.Get()
+	return err == nil && t != ""
+}
+
+// SetGrafanaToken은 Grafana 서비스 계정 토큰을 키체인에 저장한다.
+func (a *App) SetGrafanaToken(token string) error { return keychain.Set(token) }
+
+// CheckConnection은 io SSH와 Docker 접근을 확인한다.
+func (a *App) CheckConnection() (string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	out, err := a.runner().Run(ctx, "docker version --format '{{.Server.Version}}'; test -r "+remote.Quote(a.config().EnvFile)+" && echo env-ok || echo env-missing\n")
+	if err != nil {
+		return "", fmt.Errorf("%w (인증서가 만료됐으면 orbit-ssh-cert.sh를 다시 실행한다)", err)
+	}
+	return out, nil
+}
+
+// ---- 프리셋 ----
+
+// ListPresets는 저장된 부하 설정을 반환한다.
+func (a *App) ListPresets() ([]store.Preset, error) { return a.store.Presets() }
+
+// SavePreset은 부하 설정을 이름 붙여 저장한다.
+func (a *App) SavePreset(name string, spec fleet.Spec) error { return a.store.SavePreset(name, spec) }
+
+// DeletePreset은 프리셋을 지운다.
+func (a *App) DeletePreset(name string) error { return a.store.DeletePreset(name) }
+
+// ---- 띄우기 ----
+
+// Launch는 묶음 이름을 정해 바로 반환하고, 띄우기는 뒤에서 진행한다. 진행은
+// launch:progress 이벤트로 보낸다.
+func (a *App) Launch(spec fleet.Spec) (string, error) {
+	m := a.manager()
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	p, err := m.Prepare(ctx, spec)
+	cancel()
+	if err != nil {
+		return "", err
+	}
+	annotationID := ""
+	if g, ok := a.grafana(); ok {
+		start := time.Now()
+		var end time.Time
+		if spec.DurationMinutes > 0 {
+			end = start.Add(time.Duration(spec.DurationMinutes) * time.Minute)
+		}
+		text := fmt.Sprintf("부하 시험 %s: %d대, agent %s", p.Batch, spec.Count, spec.AgentVersion)
+		gctx, gcancel := context.WithTimeout(a.ctx, 10*time.Second)
+		id, gerr := g.Create(gctx, text, []string{"loadtest", p.Batch}, start, end)
+		gcancel()
+		if gerr != nil {
+			runtime.LogWarningf(a.ctx, "grafana annotation: %v", gerr)
+		}
+		annotationID = id
+	}
+	go func() {
+		err := m.Launch(a.ctx, p, spec, annotationID, func(pr fleet.Progress) {
+			runtime.EventsEmit(a.ctx, eventLaunch, pr)
+		})
+		if err != nil {
+			runtime.EventsEmit(a.ctx, eventLaunch, fleet.Progress{Batch: p.Batch, Done: true, Errors: []string{err.Error()}})
+		}
+	}()
+	return p.Batch, nil
+}
+
+// ---- 현황 ----
+
+// Status는 현황을 읽는다.
+func (a *App) Status() (fleet.Snapshot, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	s, err := a.manager().Status(ctx)
+	if err != nil {
+		return fleet.Snapshot{}, err
+	}
+	a.mu.Lock()
+	a.lastStatus = s
+	a.mu.Unlock()
+	return s, nil
+}
+
+// ---- 멈추기·켜기·지우기 ----
+
+// StopBatch는 묶음을 멈추고, Grafana 구간 끝을 지금으로 바꾼다.
+func (a *App) StopBatch(batch string) error {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+	defer cancel()
+	if err := a.manager().StopBatch(ctx, batch); err != nil {
+		return err
+	}
+	a.endAnnotation(batch)
+	return nil
+}
+
+// StartBatch는 멈춘 묶음을 다시 켠다.
+func (a *App) StartBatch(batch string) error {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+	defer cancel()
+	return a.manager().StartBatch(ctx, batch)
+}
+
+// DeleteBatch는 묶음의 컨테이너와 상태 볼륨을 지운다.
+func (a *App) DeleteBatch(batch string) error {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	a.endAnnotation(batch)
+	return a.manager().DeleteBatch(ctx, batch)
+}
+
+// VehicleAction은 고른 차량을 stop, start, delete 한다.
+func (a *App) VehicleAction(action string, ids []string) error {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+	defer cancel()
+	return a.manager().Vehicles(ctx, action, ids)
+}
+
+func (a *App) endAnnotation(batch string) {
+	g, ok := a.grafana()
+	if !ok {
+		return
+	}
+	a.mu.Lock()
+	var id string
+	for _, b := range a.lastStatus.Batches {
+		if b.Name == batch {
+			id = b.AnnotationID
+		}
+	}
+	a.mu.Unlock()
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	if err := g.SetEnd(ctx, id, time.Now()); err != nil {
+		runtime.LogWarningf(a.ctx, "grafana annotation end: %v", err)
+	}
+}
+
+// ---- 로그 ----
+
+// FollowLogs는 차량 한 대의 로그를 logs:line 이벤트로 보낸다. 다른 차량을
+// 보고 있었으면 그 스트림은 끝낸다.
+func (a *App) FollowLogs(id string) {
+	a.StopLogs()
+	ctx, cancel := context.WithCancel(a.ctx)
+	a.mu.Lock()
+	a.stopLogs = cancel
+	a.mu.Unlock()
+	go func() {
+		err := a.manager().FollowLogs(ctx, id, func(line string) {
+			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: line})
+		})
+		if err != nil {
+			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: "[로그 끊김] " + err.Error()})
+		}
+	}()
+}
+
+// StopLogs는 로그 따라 읽기를 끝낸다.
+func (a *App) StopLogs() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopLogs != nil {
+		a.stopLogs()
+		a.stopLogs = nil
+	}
+}
+
+// BatchErrors는 묶음의 최근 경고·오류 로그를 모은다.
+func (a *App) BatchErrors(batch string, sinceMinutes int) ([]fleet.LogLine, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	return a.manager().BatchErrors(ctx, batch, sinceMinutes)
+}
+
+// ---- 장애 주입 ----
+
+func (a *App) injector() faults.Injector {
+	return faults.Injector{Runner: a.runner(), Netshoot: a.config().NetshootImage}
+}
+
+// FaultResult는 장애 주입 결과다.
+type FaultResult struct {
+	OK     int `json:"ok"`
+	Failed int `json:"failed"`
+}
+
+func (a *App) runFault(script string) (FaultResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	ok, failed, err := a.injector().Run(ctx, script)
+	return FaultResult{OK: ok, Failed: failed}, err
+}
+
+// InjectNetem은 고른 차량에 지연·손실을 건다.
+func (a *App) InjectNetem(ids []string, n faults.Netem) (FaultResult, error) {
+	script, err := faults.NetemScript(ids, n, a.config().NetshootImage)
+	if err != nil {
+		return FaultResult{}, err
+	}
+	return a.runFault(script)
+}
+
+// ClearNetem은 지연·손실을 지운다.
+func (a *App) ClearNetem(ids []string) (FaultResult, error) {
+	return a.runFault(faults.ClearNetemScript(ids, a.config().NetshootImage))
+}
+
+// Disconnect는 고른 차량의 네트워크를 끊는다.
+func (a *App) Disconnect(ids []string) (FaultResult, error) {
+	return a.runFault(faults.DisconnectScript(ids))
+}
+
+// Reconnect는 끊은 차량을 원래 네트워크에 다시 붙인다.
+func (a *App) Reconnect(ids []string) (FaultResult, error) {
+	a.mu.Lock()
+	nets := map[string]string{}
+	for _, v := range a.lastStatus.Vehicles {
+		nets[v.ID] = v.Network
+	}
+	a.mu.Unlock()
+	return a.runFault(faults.ReconnectScript(ids, func(id string) string { return nets[id] }))
+}
+
+// KillAndRestart는 고른 차량을 강제로 죽이고 afterSec초 뒤 다시 켠다.
+func (a *App) KillAndRestart(ids []string, afterSec int) error {
+	ctx, cancel := context.WithTimeout(a.ctx, time.Duration(afterSec+120)*time.Second)
+	defer cancel()
+	_, err := a.runner().Run(ctx, faults.KillScript(ids, afterSec))
+	return err
+}
+
+// ---- 결과 요약 ----
+
+// ExportReport는 묶음 결과를 ReportDir에 Markdown·CSV로 저장하고 Markdown
+// 경로를 반환한다.
+func (a *App) ExportReport(batch string) (string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+	defer cancel()
+	m := a.manager()
+	spec, err := m.BatchSpec(ctx, batch)
+	if err != nil {
+		return "", err
+	}
+	snap, err := m.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	var summary fleet.BatchSummary
+	for _, b := range snap.Batches {
+		if b.Name == batch {
+			summary = b
+		}
+	}
+	lines, err := m.BatchFlowLogs(ctx, batch)
+	if err != nil {
+		return "", err
+	}
+	updates := report.Updates(lines)
+	csvText, err := report.CSV(updates)
+	if err != nil {
+		return "", err
+	}
+	md := report.Markdown(report.Input{Batch: batch, Spec: spec, Summary: summary, Updates: updates, Generated: time.Now()})
+
+	dir := a.config().ReportDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	mdPath := filepath.Join(dir, batch+".md")
+	if err := os.WriteFile(mdPath, []byte(md), 0o644); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(dir, batch+".csv"), []byte(csvText), 0o644); err != nil {
+		return "", err
+	}
+	return mdPath, nil
+}
