@@ -64,3 +64,10 @@ td.actions { display: flex; gap: 4px; }
 progress { width: 100%; }
 .muted { color: var(--muted); }
 .error { color: var(--danger); }
+details { margin: 14px 0; }
+summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
+.help { max-width: 820px; line-height: 1.6; }
+.help h2 { font-size: 14px; margin: 18px 0 6px; }
+.help code { background: var(--bg-soft); padding: 1px 4px; border-radius: 4px; }
+.help th { width: 90px; }
+.help td, .help th { white-space: normal; }

@@ -73,10 +73,34 @@ function readSpec() {
 function writeSpec(spec) {
   const f = $("#launch-form");
   for (const el of f.elements) {
-    if (el.name && spec[el.name] !== undefined) el.value = spec[el.name];
+    if (el.name && spec[el.name] !== undefined && spec[el.name] !== null) el.value = spec[el.name];
   }
   $("#mix tbody").innerHTML = "";
-  (spec.mix || []).forEach(addMixRow);
+  (spec.mix && spec.mix.length ? spec.mix : defaultMix()).forEach(addMixRow);
+}
+
+// 띄우기 기본값이다. agent 버전을 비우면 앱이 GHCR 최신 버전을 쓴다.
+const DEFAULT_SPEC = {
+  title: "LoadTest", count: 10, durationMinutes: 30, agentVersion: "",
+  initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, memoryMb: 64, cpus: 0.2,
+  locationMode: "fixed", latitude: "", longitude: "", wanderRadiusKm: "", routeSpeedKmh: "",
+};
+
+function defaultMix() {
+  const m = state.config?.defaultMix?.[0] || { model: "", hwVersion: "", region: "", factory: "" };
+  return [{ ...m, percent: 100 }];
+}
+
+function resetSpec() { writeSpec({ ...DEFAULT_SPEC, mix: defaultMix() }); }
+$("#launch-reset").addEventListener("click", resetSpec);
+
+async function loadLaunchDefaults() {
+  const last = await api().LastSpec().catch(() => null);
+  if (last) writeSpec({ ...DEFAULT_SPEC, ...last });
+  else resetSpec();
+  api().LatestAgentVersion()
+    .then((v) => { $("#agent-version").placeholder = `비우면 최신 (지금 ${v})`; })
+    .catch(() => { $("#agent-version").placeholder = "비우면 최신 (GHCR 조회 실패, 직접 넣기)"; });
 }
 
 // ---- 프리셋 ----
@@ -119,7 +143,8 @@ function alertMsg(sel, text, isErr = false) {
 // ---- 띄우기 ----
 $("#launch").addEventListener("click", async () => {
   const spec = readSpec();
-  if (!confirm(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요?`)) return;
+  const ver = spec.agentVersion || "최신";
+  if (!confirm(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`)) return;
   $("#launch").disabled = true;
   try {
     const batch = await api().Launch(spec);
@@ -330,13 +355,18 @@ async function loadSettings() {
   state.config = c;
   const f = $("#settings-form");
   for (const el of f.elements) if (el.name) el.value = c[el.name] ?? "";
+  const m = c.defaultMix?.[0] || {};
+  $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
   const has = await api().HasGrafanaToken();
   $("#token-state").textContent = has ? "저장됨" : "없음 (Grafana 구간 표시를 건너뜀)";
 }
 $("#settings-save").addEventListener("click", async () => {
-  const c = {};
+  const c = { ...state.config };
   for (const el of $("#settings-form").elements) if (el.name) c[el.name] = el.value.trim();
   c.refreshSeconds = parseInt(c.refreshSeconds || "3", 10);
+  const m = { percent: 100 };
+  $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
+  c.defaultMix = [m];
   try {
     await api().SaveConfig(c);
     state.config = c;
@@ -369,8 +399,8 @@ function startTimer() {
 
 // ---- 시작 ----
 (async () => {
-  addMixRow({ model: "", hwVersion: "", region: "", factory: "", percent: 100 });
   await loadSettings();
+  await loadLaunchDefaults();
   await loadPresets();
   refresh();
   startTimer();
