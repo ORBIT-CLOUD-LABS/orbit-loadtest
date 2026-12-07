@@ -13,7 +13,7 @@ func TestConfigAndPresets(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	c, err := s.LoadConfig()
 	require.NoError(t, err)
-	assert.Equal(t, "orbit@io", c.SSHHost)
+	assert.Equal(t, "orbit@io.orbit-labs.space", c.SSHHost)
 	assert.Equal(t, []fleet.MixEntry{DefaultMixEntry()}, c.DefaultMix)
 
 	c.SSHHost = "io-lab"

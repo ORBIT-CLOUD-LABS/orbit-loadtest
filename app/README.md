@@ -7,7 +7,7 @@ io에서 차량 에이전트(`orbit-vehicle-agent`)를 차량마다 Docker 컨�
 
 ```
 Mac 앱 (Go + Wails)
-  └ ssh orbit@io (키 접속) ─▶ io
+  └ ssh orbit@io.orbit-labs.space (키 접속) ─▶ io
        ├ 네트워크 fleet-0, fleet-1 … (172.30.x.0/22, 1,000대씩)
        ├ 볼륨 orbit-lt-<차량ID>  (/data, 상태 파일 state.json)
        ├ 컨테이너 <차량ID>       (--env-file /etc/orbit-loadtest/agent.env)
@@ -57,8 +57,8 @@ xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
 
 ### 처음 설정
 
-1. Mac 키를 io `orbit` 계정에 등록한다(`ssh-copy-id orbit@io`). `ssh -o BatchMode=yes orbit@io true`가 비밀번호 없이 끝나야 한다.
-2. 앱 `설정`에서 SSH 호스트(기본 `orbit@io`)를 보고 `io 연결 확인`을 누른다. Docker 버전과 `env-ok`가 나오면 된다.
+1. Mac 키를 io `orbit` 계정에 등록한다(`ssh-copy-id orbit@io.orbit-labs.space`). `ssh -o BatchMode=yes orbit@io.orbit-labs.space true`가 비밀번호 없이 끝나야 한다.
+2. 앱 `설정`에서 SSH 호스트(기본 `orbit@io.orbit-labs.space`)를 보고 `io 연결 확인`을 누른다. Docker 버전과 `env-ok`가 나오면 된다.
 3. `설정`의 기본 차량 분포에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장한다.
 4. Grafana 구간 표시를 쓰려면 토큰을 넣고 `키체인에 저장`을 누른다.
 
