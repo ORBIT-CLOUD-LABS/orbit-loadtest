@@ -380,7 +380,7 @@ async function loadSettings() {
 $("#settings-save").addEventListener("click", async () => {
   const c = { ...state.config };
   for (const el of $("#settings-form").elements) if (el.name) c[el.name] = el.value.trim();
-  c.refreshSeconds = parseInt(c.refreshSeconds || "3", 10);
+  c.refreshSeconds = Math.max(30, parseInt(c.refreshSeconds || "30", 10));
   const m = { percent: 100 };
   $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
   c.defaultMix = [m];
@@ -422,7 +422,7 @@ $("#token-save").addEventListener("click", async () => {
 
 function startTimer() {
   if (state.timer) clearInterval(state.timer);
-  const sec = Math.max(2, state.config?.refreshSeconds || 3);
+  const sec = Math.max(30, state.config?.refreshSeconds || 30);
   state.timer = setInterval(refresh, sec * 1000);
 }
 

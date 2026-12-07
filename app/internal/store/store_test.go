@@ -57,3 +57,16 @@ func TestLoadConfigFillsEmptyMix(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, c2.DefaultMix, 1)
 }
+
+func TestRefreshSecondsHasFloor(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	c, err := s.LoadConfig()
+	require.NoError(t, err)
+	assert.Equal(t, MinRefreshSeconds, c.RefreshSeconds)
+
+	c.RefreshSeconds = 3
+	require.NoError(t, s.SaveConfig(c))
+	c2, err := s.LoadConfig()
+	require.NoError(t, err)
+	assert.Equal(t, MinRefreshSeconds, c2.RefreshSeconds)
+}
