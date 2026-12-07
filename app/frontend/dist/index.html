@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ORBIT Load Test</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>ORBIT Load Test</h1>
+    <nav>
+      <button data-tab="launch" class="active">띄우기</button>
+      <button data-tab="status">현황</button>
+      <button data-tab="logs">로그</button>
+      <button data-tab="faults">장애 주입</button>
+      <button data-tab="settings">설정</button>
+    </nav>
+    <span id="conn" class="muted"></span>
+  </header>
+
+  <main>
+    <!-- 띄우기 -->
+    <section id="tab-launch" class="tab active">
+      <div class="row">
+        <label>프리셋
+          <select id="preset"><option value="">(새로)</option></select>
+        </label>
+        <button id="preset-load">불러오기</button>
+        <input id="preset-name" placeholder="프리셋 이름">
+        <button id="preset-save">저장</button>
+        <button id="preset-delete" class="danger">삭제</button>
+      </div>
+
+      <form id="launch-form" class="grid">
+        <label>제목 (영문·숫자) <input name="title" value="LoadTest" required pattern="[A-Za-z0-9]{1,24}"></label>
+        <label>대수 <input name="count" type="number" min="1" value="10"></label>
+        <label>agent 버전 (GHCR 태그) <input name="agentVersion" value="1.0.0"></label>
+        <label>시작 버전 <input name="initialVersion" value="1.0.0"></label>
+        <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1" value="30"></label>
+        <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1" value="5"></label>
+        <label>유지 시간 (분, 0은 끝없음) <input name="durationMinutes" type="number" min="0" value="30"></label>
+        <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16" value="64"></label>
+        <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01" value="0.2"></label>
+        <label>위치 모드
+          <select name="locationMode">
+            <option value="fixed">fixed</option>
+            <option value="wander">wander</option>
+            <option value="route">route</option>
+          </select>
+        </label>
+        <label>위도 <input name="latitude" placeholder="37.56"></label>
+        <label>경도 <input name="longitude" placeholder="126.97"></label>
+        <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
+        <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
+      </form>
+
+      <h3>차량 분포 <small class="muted">비율 합 100</small></h3>
+      <table id="mix">
+        <thead><tr><th>차종</th><th>HW</th><th>지역</th><th>공장</th><th>%</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <button id="mix-add">분포 추가</button>
+
+      <div class="row">
+        <button id="launch" class="primary">띄우기</button>
+        <span id="launch-msg"></span>
+      </div>
+      <div id="launch-progress"></div>
+    </section>
+
+    <!-- 현황 -->
+    <section id="tab-status" class="tab">
+      <div id="host" class="cards"></div>
+      <div id="batches"></div>
+      <div class="row">
+        <label>묶음 <select id="filter-batch"><option value="">전체</option></select></label>
+        <label>상태 <select id="filter-status">
+          <option value="">전체</option><option>IDLE</option><option>DOWNLOADING</option><option>INSTALLING</option><option>UNKNOWN</option>
+        </select></label>
+        <label><input type="checkbox" id="filter-failed"> 실패만</label>
+        <button id="sel-stop">고른 차량 멈추기</button>
+        <button id="sel-start">고른 차량 켜기</button>
+        <button id="sel-delete" class="danger">고른 차량 지우기</button>
+        <span id="status-msg" class="muted"></span>
+      </div>
+      <table id="vehicles" class="dense">
+        <thead><tr>
+          <th><input type="checkbox" id="sel-all"></th>
+          <th>차량</th><th>컨테이너</th><th>상태</th><th>현재 버전</th><th>목표</th><th>캠페인</th><th>Edge</th><th>마지막 결과</th><th>실패 이유</th><th>재시작</th><th>네트워크</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- 로그 -->
+    <section id="tab-logs" class="tab">
+      <div class="row">
+        <label>차량 <input id="log-vehicle" list="vehicle-ids" placeholder="1207-1-LoadTest-0001"></label>
+        <datalist id="vehicle-ids"></datalist>
+        <button id="log-follow">따라 보기</button>
+        <button id="log-stop">멈추기</button>
+        <button id="log-clear">지우기</button>
+      </div>
+      <pre id="log-out" class="log"></pre>
+      <h3>묶음 경고·오류</h3>
+      <div class="row">
+        <label>묶음 <select id="err-batch"></select></label>
+        <label>최근 (분, 0은 전체) <input id="err-since" type="number" min="0" value="30"></label>
+        <button id="err-load">모아 보기</button>
+      </div>
+      <pre id="err-out" class="log"></pre>
+    </section>
+
+    <!-- 장애 주입 -->
+    <section id="tab-faults" class="tab">
+      <p class="muted">현황 탭에서 고른 차량에만 건다. 지금 고른 차량: <b id="fault-count">0</b>대</p>
+      <fieldset>
+        <legend>지연·손실 (tc netem)</legend>
+        <label>지연 (ms) <input id="netem-delay" type="number" min="0" value="300"></label>
+        <label>흔들림 (ms) <input id="netem-jitter" type="number" min="0" value="0"></label>
+        <label>손실 (%) <input id="netem-loss" type="number" min="0" max="100" step="0.1" value="0"></label>
+        <button id="netem-apply">걸기</button>
+        <button id="netem-clear">풀기</button>
+      </fieldset>
+      <fieldset>
+        <legend>네트워크 끊기</legend>
+        <button id="net-off">끊기</button>
+        <button id="net-on">다시 붙이기</button>
+      </fieldset>
+      <fieldset>
+        <legend>강제 종료</legend>
+        <label>다시 켜기까지 (초, -1은 켜지 않음) <input id="kill-after" type="number" min="-1" value="10"></label>
+        <button id="kill">강제 종료</button>
+      </fieldset>
+      <pre id="fault-out" class="log short"></pre>
+    </section>
+
+    <!-- 설정 -->
+    <section id="tab-settings" class="tab">
+      <form id="settings-form" class="grid">
+        <label>io SSH 호스트 <input name="sshHost"></label>
+        <label>Grafana 주소 <input name="grafanaUrl"></label>
+        <label>agent 이미지 <input name="agentImage"></label>
+        <label>Docker CLI 이미지 <input name="dockerCliImage"></label>
+        <label>netshoot 이미지 <input name="netshootImage"></label>
+        <label>io env 파일 <input name="envFile"></label>
+        <label>결과 저장 폴더 <input name="reportDir"></label>
+        <label>현황 갱신 (초) <input name="refreshSeconds" type="number" min="2"></label>
+      </form>
+      <div class="row">
+        <button id="settings-save" class="primary">저장</button>
+        <button id="conn-check">io 연결 확인</button>
+        <span id="settings-msg" class="muted"></span>
+      </div>
+      <fieldset>
+        <legend>Grafana 토큰 (키체인)</legend>
+        <span id="token-state" class="muted"></span>
+        <input id="token" type="password" placeholder="서비스 계정 토큰 (annotation 쓰기)">
+        <button id="token-save">키체인에 저장</button>
+      </fieldset>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
