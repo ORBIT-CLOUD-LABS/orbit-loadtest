@@ -62,7 +62,7 @@ func TestRefreshSecondsHasFloor(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	c, err := s.LoadConfig()
 	require.NoError(t, err)
-	assert.Equal(t, MinRefreshSeconds, c.RefreshSeconds)
+	assert.Equal(t, DefaultRefreshSeconds, c.RefreshSeconds)
 
 	c.RefreshSeconds = 3
 	require.NoError(t, s.SaveConfig(c))

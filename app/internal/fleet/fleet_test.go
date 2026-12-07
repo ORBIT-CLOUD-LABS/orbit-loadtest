@@ -403,10 +403,10 @@ func TestPhaseBounds(t *testing.T) {
 }
 
 func TestLaunchPhasesWaitForLoad(t *testing.T) {
-	loads := []string{"20.0 12", "9.0 12"} // 167% → 75%
+	loads := []string{"20.0 12 0", "9.0 12 3", "9.0 12 0"} // 167% → 75%지만 재시작 3 → 75%·재시작 0
 	r := &fakeRunner{outputs: func(script string) string {
 		switch {
-		case script == LoadScript:
+		case script == PhaseCheckScript("b"):
 			out := loads[0]
 			if len(loads) > 1 {
 				loads = loads[1:]
@@ -434,18 +434,20 @@ func TestLaunchPhasesWaitForLoad(t *testing.T) {
 	var kinds []string
 	for _, s := range r.scripts {
 		switch {
-		case s == LoadScript:
+		case s == PhaseCheckScript("b"):
 			kinds = append(kinds, "load")
 		case strings.Contains(s, "docker run -d --name"):
 			kinds = append(kinds, fmt.Sprintf("run%d", strings.Count(s, "docker run -d --name")))
 		}
 	}
-	assert.Equal(t, []string{"run2", "load", "load", "run2"}, kinds, "1단계 → 부하가 80% 이하가 될 때까지 → 2단계")
+	assert.Equal(t, []string{"run2", "load", "load", "load", "run2"}, kinds, "1단계 → 부하 80% 이하이고 재시작 0일 때까지 → 2단계")
 	last := seen[len(seen)-1]
 	assert.True(t, last.Done)
 	assert.Equal(t, 2, last.Phase)
 	assert.Equal(t, 2, last.Phases)
 	assert.InDelta(t, 75.0, last.LoadPercent, 0.01)
+	assert.Equal(t, 0, last.Restarting)
+	assert.Empty(t, last.Errors)
 	waited := false
 	for _, s := range seen {
 		waited = waited || (s.Waiting && s.Phase == 1)
@@ -456,9 +458,9 @@ func TestLaunchPhasesWaitForLoad(t *testing.T) {
 func TestLaunchCanceledWhileWaiting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &fakeRunner{outputs: func(script string) string {
-		if script == LoadScript {
+		if script == PhaseCheckScript("b") {
 			cancel()
-			return "99 1"
+			return "99 1 0"
 		}
 		return ""
 	}}
@@ -476,5 +478,83 @@ func TestLaunchCanceledWhileWaiting(t *testing.T) {
 	assert.True(t, last.Done)
 	for _, s := range r.scripts {
 		assert.NotContains(t, s, "b-0002", "중단 뒤 2단계를 띄우지 않는다")
+	}
+}
+
+func TestLaunchPhaseMaxWait(t *testing.T) {
+	r := &fakeRunner{outputs: func(script string) string {
+		switch {
+		case script == PhaseCheckScript("b"):
+			return "1 12 2"
+		case strings.Contains(script, "docker run -d --name"):
+			return "ok x"
+		}
+		return ""
+	}}
+	m := &Manager{Runner: r, Images: Images{Agent: "a", DockerCLI: "d"}, SettleDelay: time.Millisecond, LoadPoll: time.Millisecond, PhaseMaxWait: 20 * time.Millisecond}
+	spec := validSpec()
+	spec.Count = 2
+	spec.RatePerSecond = 2
+	spec.Phases = 2
+	spec.PhaseLoadPercent = 80
+	p := Prepared{Batch: "b", Vehicles: []Vehicle{{ID: "b-0001", Network: "fleet-0", Mix: spec.Mix[0]}, {ID: "b-0002", Network: "fleet-0", Mix: spec.Mix[0]}}}
+
+	var last Progress
+	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { last = pr }))
+	assert.True(t, last.Done)
+	assert.Equal(t, 2, last.Started, "재시작이 안 끝나도 최대 대기 뒤 2단계를 띄운다")
+	require.Len(t, last.Errors, 1)
+	assert.Contains(t, last.Errors[0], "재시작 중 2")
+}
+
+func TestPhaseCheckScript(t *testing.T) {
+	s := PhaseCheckScript("1207-1-LT")
+	assert.Contains(t, s, "--filter 'label=orbit.loadtest.batch=1207-1-LT' --filter status=restarting | wc -l")
+}
+
+func TestLaunchPinsOTAHost(t *testing.T) {
+	r := &fakeRunner{outputs: func(script string) string {
+		switch {
+		case strings.Contains(script, "OTA_SERVER_URL"):
+			return "ota.orbit-labs.space 10.10.20.100\n"
+		case strings.Contains(script, "docker run -d --name"):
+			return "ok x"
+		}
+		return ""
+	}}
+	m := &Manager{Runner: r, Images: Images{Agent: "a", DockerCLI: "d"}, EnvFile: "/etc/orbit-loadtest/agent.env"}
+	spec := validSpec()
+	spec.Count = 1
+	p := Prepared{Batch: "b", Vehicles: []Vehicle{{ID: "b-0001", Network: "fleet-0", Mix: spec.Mix[0]}}}
+
+	var last Progress
+	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { last = pr }))
+	assert.Equal(t, "ota.orbit-labs.space:10.10.20.100", last.PinnedHost)
+	run := ""
+	for _, s := range r.scripts {
+		if strings.Contains(s, "docker run -d --name") {
+			run = s
+		}
+	}
+	assert.Contains(t, run, "--add-host 'ota.orbit-labs.space:10.10.20.100'")
+}
+
+func TestLaunchWithoutOTAHost(t *testing.T) {
+	r := &fakeRunner{outputs: func(script string) string {
+		if strings.Contains(script, "docker run -d --name") {
+			return "ok x"
+		}
+		return ""
+	}}
+	m := &Manager{Runner: r, Images: Images{Agent: "a", DockerCLI: "d"}}
+	spec := validSpec()
+	spec.Count = 1
+	p := Prepared{Batch: "b", Vehicles: []Vehicle{{ID: "b-0001", Network: "fleet-0", Mix: spec.Mix[0]}}}
+
+	var last Progress
+	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { last = pr }))
+	assert.Empty(t, last.PinnedHost)
+	for _, s := range r.scripts {
+		assert.NotContains(t, s, "--add-host")
 	}
 }

@@ -91,6 +91,18 @@ type RunOptions struct {
 	AnnotationID string
 	Image        string
 	EnvFile      string
+	// AddHosts는 컨테이너 /etc/hosts에 넣을 "이름:IP"다. OTA 서버 이름을 넣어 두면
+	// 체크인마다 Docker 내장 DNS(127.0.0.11)를 거치지 않는다.
+	AddHosts []string
+}
+
+// OTAHostScript는 io env 파일의 OTA_SERVER_URL 호스트를 io에서 한 번 풀어
+// "<이름> <IPv4>"로 찍는다. 못 풀면 아무것도 찍지 않는다. 수천 대가 체크인마다
+// Docker 내장 DNS로 같은 이름을 물으면 dockerd가 바빠질 때 조회가 timeout 나고,
+// agent는 등록 실패로 종료해 재시작을 반복한다(12/7 1,500대에서 231대).
+func OTAHostScript(envFile string) string {
+	return fmt.Sprintf(`u=$(sed -n 's/^OTA_SERVER_URL=//p' %s | tail -1); h=${u#*://}; h=${h%%%%/*}; h=${h%%%%:*}; `+
+		`[ -n "$h" ] && ip=$(getent ahostsv4 "$h" | awk '{print $1; exit}') && [ -n "$ip" ] && echo "$h $ip" || true`+"\n", remote.Quote(envFile))
 }
 
 // RunScript는 차량 한 대의 볼륨과 컨테이너를 만드는 명령이다. 결과는
@@ -116,6 +128,9 @@ func RunScript(v Vehicle, o RunOptions) string {
 		"--label", q(LabelFactory + "=" + v.Mix.Factory),
 		"--network", q(v.Network),
 		"--env-file", q(o.EnvFile),
+	}
+	for _, h := range o.AddHosts {
+		args = append(args, "--add-host", q(h))
 	}
 	for _, kv := range agentEnv(v, o.Spec) {
 		args = append(args, "-e", q(kv))
@@ -255,9 +270,11 @@ const (
 	sectionHost       = "#host"
 )
 
-// LoadScript는 1분 부하와 코어 수를 "<부하> <코어>"로 찍는다. 단계 사이에
-// 부하를 볼 때 쓰며, 현황(StatusScript)보다 훨씬 가볍다.
-const LoadScript = "echo $(cut -d' ' -f1 /proc/loadavg) $(nproc)\n"
+// PhaseCheckScript는 1분 부하, 코어 수, 묶음의 재시작 중 컨테이너 수를
+// "<부하> <코어> <재시작>"으로 찍는다. 단계 사이에 쓰며, 현황(StatusScript)보다 훨씬 가볍다.
+func PhaseCheckScript(batch string) string {
+	return fmt.Sprintf("echo $(cut -d' ' -f1 /proc/loadavg) $(nproc) $(docker ps -q --filter %s --filter status=restarting | wc -l)\n", batchFilter(batch))
+}
 
 // readTemp는 CPU 패키지 온도를 "temp <밀리도> <위험 밀리도>"로 찍는다. Intel
 // coretemp의 "Package id 0"을 먼저 보고, 없으면 x86_pkg_temp 열 영역을 본다

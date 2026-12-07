@@ -165,6 +165,11 @@ td.num.error { color: var(--danger); font-weight: 600; }
 .pager .spacer { flex: 1; }
 .pager button:not(.link) { padding: 4px 10px; }
 .pager label { flex-direction: row; align-items: center; gap: 6px; }
+.pager .pick { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 8px; padding-left: 10px; border-left: 1px solid var(--line); }
+.pager .pick input { width: 150px; padding: 4px 8px; font-size: 12px; }
+.pager .pick input[type=number] { width: 70px; }
+#vehicles tbody tr { cursor: default; }
+#vehicles tbody tr.picked td { background: var(--subtle); }
 .fault-target { flex-direction: column; align-items: flex-start; gap: 8px; }
 label.radio { flex-direction: row; align-items: center; gap: 6px; color: var(--fg); font-size: 13px; }
 input.narrow { width: 70px; }
@@ -172,7 +177,7 @@ input.narrow { width: 70px; }
 .scenario #scenario-desc { flex: 1 1 260px; margin: 0; }
 
 /* ---- 묶음 카드 ---- */
-#batches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 12px; margin-bottom: 4px; }
+#batches, #launch-batches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); gap: 12px; margin-bottom: 4px; }
 .batch { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 12px 14px; min-width: 0; }
 .batch header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .batch header b { font-size: 14px; margin-right: 4px; }
@@ -187,7 +192,7 @@ input.narrow { width: 70px; }
 .batch dl > div { display: grid; grid-template-columns: 92px 1fr; gap: 8px; align-items: baseline; }
 .batch dt { color: var(--muted); font-size: 12px; }
 .batch dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px; font-variant-numeric: tabular-nums; }
-#batches .empty { grid-column: 1 / -1; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r-xl); }
+#batches .empty, #launch-batches .empty { grid-column: 1 / -1; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--r-xl); }
 .help { max-width: 900px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-xl); padding: 8px 24px 20px; line-height: 1.65; }
 
 h3 { margin: 20px 0 8px; font-size: 14px; }
@@ -235,6 +240,17 @@ label input, label select { font-size: 13px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px 16px; }
 fieldset { border: 1px solid var(--line); border-radius: var(--r-xl); margin: 12px 0; padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--surface); }
 legend { color: var(--muted); padding: 0 4px; }
+.tab > form > .grid + .form-head { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.form-head { display: flex; align-items: baseline; gap: 8px; margin: 0 0 12px; font-size: 13px; }
+.form-head small { font-weight: 400; }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
+.tab > fieldset { margin: 0 0 12px; }
+fieldset.token { padding: 12px 16px 14px; }
+fieldset.token input { flex: 1 1 280px; }
+fieldset.token > span { order: 3; flex-basis: 100%; font-size: 12px; }
+fieldset.token > span:empty { display: none; }
+.refresh-every { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
+.refresh-every select { font-size: 12px; padding: 4px 6px; }
 
 /* ---- 표 ---- */
 .table-wrap { overflow: auto; max-height: calc(100vh - 330px); min-height: 160px; }

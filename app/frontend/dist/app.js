@@ -63,7 +63,7 @@ const HELP = {
   "[name=checkInInterval]": "서버가 다음 체크인 시각을 주지 않거나 체크인이 실패했을 때만 쓰는 주기(초).",
   "[name=ratePerSecond]": "1초에 새로 띄우는 차량 수. 크게 하면 등록 요청이 한꺼번에 몰린다.",
   "[name=phases]": "대수를 몇 단계로 나눠 띄울지. 한 단계를 다 띄우면 io 부하가 내려갈 때까지 기다렸다가 다음 단계를 띄운다. 1이면 나누지 않는다.",
-  "[name=phaseLoadPercent]": "다음 단계를 띄우는 기준. io CPU 부하(1분 평균을 코어 수로 나눈 %)가 이 값 이하가 되면 시작한다. 단계를 띄운 뒤 30초 쉬고 10초마다 본다. 0이면 기다리지 않는다.",
+  "[name=phaseLoadPercent]": "다음 단계를 띄우는 기준. io CPU 부하(1분 평균을 코어 수로 나눈 %)가 이 값 이하이고 이 묶음에 재시작 중인 차량이 없으면 시작한다. 단계를 띄운 뒤 30초 쉬고 10초마다 본다. 5분이 지나도 안 되면 오류에 남기고 넘어간다. 0이면 기다리지 않는다.",
   "[name=memoryMb]": "컨테이너 하나의 메모리 상한(MB). 실제 사용은 대기 중 약 10MB, 다운로드 중에는 더 쓴다.",
   "[name=cpus]": "컨테이너 하나가 쓸 수 있는 CPU 코어 수(0.2 = 한 코어의 20%).",
   "[name=locationMode]": "fixed: 한 자리. wander: 출발점 둘레 반경 안. route: 서울·대전·부산 경로를 오감. roam: 남한 육지 안 무작위 출발·이동.",
@@ -74,6 +74,10 @@ const HELP = {
   "[name=roamSpeedKmh]": "roam 모드에서 돌아다니는 속도(km/h). 비우면 90.",
   "#filter-batch": "차량 표를 묶음 하나로 좁힌다.",
   "#filter-status": "agent 상태로 좁힌다. UNKNOWN은 상태 파일을 아직 못 읽은 차량이다.",
+  "#filter-container": "컨테이너 상태로 좁힌다. restarting은 재시작을 기다리는 차량이다.",
+  "#filter-model": "차종으로 좁힌다.",
+  "#pick-range": "차량 ID 끝 번호 범위(예: 2501-2850). 지금 거른 차량 안에서 고른다.",
+  "#pick-n": "앞·뒤·무작위로 고를 대수. 지금 거른 차량의 정렬 순서를 따른다.",
   "#log-vehicle": "실시간 로그를 볼 차량 ID. 목록에서 고르거나 입력하고 Enter.",
   "#err-batch": "경고·오류 로그를 모을 묶음.",
   "#err-since": "최근 몇 분 동안의 로그만 모은다. 0이면 전체.",
@@ -95,7 +99,7 @@ const HELP = {
   "[name=netshootImage]": "지연·손실을 걸 때 차량 네트워크에 붙는 도구 이미지.",
   "[name=envFile]": "io에 있는 등록 키·OTA 주소 파일. 모든 차량 컨테이너가 읽는다.",
   "[name=reportDir]": "결과 요약(Markdown·CSV)을 저장할 Mac 폴더.",
-  "[name=refreshSeconds]": "현황을 io에서 다시 읽는 주기(초). io 부하 때문에 30초보다 짧게 할 수 없다.",
+  "[name=refreshSeconds]": "현황을 io에서 다시 읽는 주기(초). 기본 30초, 최소 5초. 차량이 수천 대일 때 짧게 하면 io dockerd가 CPU를 다 쓴다.",
   "#default-mix [data-k=model]": "띄우기 화면과 기본값으로 버튼의 기본 차종.",
   "#default-mix [data-k=hwVersion]": "띄우기 화면과 기본값으로 버튼의 기본 HW 버전.",
   "#default-mix [data-k=region]": "띄우기 화면과 기본값으로 버튼의 기본 지역.",
@@ -200,7 +204,7 @@ function updateLaunchHints() {
   f.elements.phaseLoadPercent.closest("label").classList.toggle("off", phases <= 1);
   const secs = rate > 0 ? Math.ceil(count / rate) : 0;
   const t = secs >= 60 ? `${Math.floor(secs / 60)}분 ${secs % 60}초` : `${secs}초`;
-  const wait = phases > 1 && parseInt(f.elements.phaseLoadPercent.value || "0", 10) > 0 ? " + 단계 사이 부하 대기" : "";
+  const wait = phases > 1 && parseInt(f.elements.phaseLoadPercent.value || "0", 10) > 0 ? " + 단계 사이 대기(최대 5분씩)" : "";
   $("#launch-est").textContent = count > 0
     ? `${count.toLocaleString()}대 · 띄우는 데 약 ${t}${wait} · 메모리 상한 합 ${bytes(count * mem * 1024 * 1024)} · ${dur ? dur + "분 뒤 자동 멈춤" : "끝없음"}`
     : "";
@@ -336,7 +340,7 @@ $("#launch").addEventListener("click", async () => {
   if (sum !== 100) return alertMsg("#launch-msg", `분포 비율 합이 ${sum}%다. 100으로 맞춘다`, true);
   const ver = spec.agentVersion || "최신";
   const phaseText = spec.phases > 1
-    ? `${spec.phases}단계로 나눠${spec.phaseLoadPercent > 0 ? ` (단계 사이 io CPU 부하 ${spec.phaseLoadPercent}% 이하까지 대기)` : ""} `
+    ? `${spec.phases}단계로 나눠${spec.phaseLoadPercent > 0 ? ` (단계 사이 io CPU 부하 ${spec.phaseLoadPercent}% 이하·재시작 0까지, 최대 5분 대기)` : ""} `
     : "";
   if (!(await ask(`${spec.count}대를 ${phaseText}초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`, "띄우기"))) return;
   $("#launch").disabled = true;
@@ -354,14 +358,16 @@ window.runtime.EventsOn("launch:progress", (p) => {
   const errs = p.errors || [];
   const st = p.canceled ? `<span class="badge warn">중단됨</span>`
     : p.done ? (p.failed ? `<span class="badge warn">끝 · 실패 있음</span>` : `<span class="badge ok">끝</span>`)
-    : p.waiting ? `<span class="badge busy">부하 대기</span>`
+    : p.waiting ? `<span class="badge busy">다음 단계 대기</span>`
     : `<span class="badge busy">띄우는 중</span>`;
   const phase = p.phases > 1 ? ` · ${p.phase}/${p.phases}단계` : "";
   const load = p.loadPercent >= 0 ? ` · io CPU 부하 ${p.loadPercent.toFixed(0)}%` : p.waiting ? " · io 부하 읽는 중" : "";
+  const pin = p.pinnedHost ? ` · OTA 이름 고정 ${esc(p.pinnedHost)}` : " · OTA 이름 고정 안 됨(Docker DNS)";
+  const restarting = p.restarting >= 0 && (p.waiting || p.restarting > 0) ? ` · 재시작 중 ${p.restarting.toLocaleString()}대` : "";
   const cancelBtn = p.done ? "" : `<button type="button" class="danger" data-cancel-launch="${esc(p.batch)}">띄우기 중단</button>`;
   $("#launch-progress").innerHTML = `
     <div class="progress-head"><b>${esc(p.batch)}</b> ${st}
-      <span class="sub">${(p.started + p.failed).toLocaleString()} / ${p.total.toLocaleString()} · 성공 ${p.started.toLocaleString()} · 실패 ${p.failed.toLocaleString()}${phase}${load}</span>
+      <span class="sub">${(p.started + p.failed).toLocaleString()} / ${p.total.toLocaleString()} · 성공 ${p.started.toLocaleString()} · 실패 ${p.failed.toLocaleString()}${phase}${load}${restarting}${pin}</span>
       ${cancelBtn}</div>
     <div class="meter big"><i style="width:${pct}%"></i></div>
     ${errs.length ? `<details class="errs"><summary>오류 ${errs.length}건</summary>${errs.slice(-50).map((e) => `<div class="error">${esc(e)}</div>`).join("")}</details>` : ""}`;
@@ -402,6 +408,7 @@ async function refresh() {
   } finally {
     state.refreshing = false;
     $("#refresh-now").disabled = false;
+    startTimer();
   }
 }
 
@@ -434,13 +441,16 @@ function renderHost(h) {
   const net = rx === null
     ? `<div class="card"><div class="k">네트워크</div><div class="v">-</div><div class="sub">다음 갱신 때 계산</div></div>`
     : meter("네트워크(1Gbps 기준)", pct(Math.max(rx, tx), NIC_MBPS), `수신 ${rx.toFixed(1)} / 송신 ${tx.toFixed(1)} Mbps`);
-  $("#host").innerHTML = `
+  // 띄우기 화면에도 같은 내용을 그린다. 같은 현황 결과를 쓰므로 io 조회는 늘지 않는다.
+  const html = `
     ${meter("CPU 부하(1분)", pct(h.load1, h.cpus), `${h.load1.toFixed(2)} / ${h.cpus}코어`)}
     ${meter("메모리", pct(memUsed, h.memTotalBytes), `${bytes(memUsed)} / ${bytes(h.memTotalBytes)}`)}
     ${meter("디스크(Docker)", pct(h.diskUsedBytes, h.diskTotalBytes), `${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}`)}
     ${net}
     ${tempCard(h)}
     ${vehicleCard(state.snapshot.vehicles || [])}`;
+  $("#host").innerHTML = html;
+  $("#launch-host").innerHTML = html;
 }
 
 // TEMP_CRIT_C는 CPU가 위험 온도를 알려 주지 않을 때 쓰는 기준이다(Intel 데스크톱 TjMax 100°C).
@@ -482,9 +492,10 @@ function countBadges(m, classOf) {
 function renderBatches(batches) {
   if (!batches.length) {
     $("#batches").innerHTML = `<div class="empty">띄운 묶음이 없다. 띄우기 탭에서 시작한다.</div>`;
+    $("#launch-batches").innerHTML = `<div class="empty">띄운 묶음이 없다.</div>`;
     return;
   }
-  $("#batches").innerHTML = batches.map((b) => {
+  const html = batches.map((b) => {
     const done = b.succeeded + b.failed;
     const sp = b.total ? (b.succeeded * 100) / b.total : 0;
     const fp = b.total ? (b.failed * 100) / b.total : 0;
@@ -511,7 +522,9 @@ function renderBatches(batches) {
       </dl>
     </article>`;
   }).join("");
-  $$("#batches .actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest(".actions").dataset.batch, btn.dataset.act, btn)));
+  $("#batches").innerHTML = html;
+  $("#launch-batches").innerHTML = html;
+  $$("#batches .actions button, #launch-batches .actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest(".actions").dataset.batch, btn.dataset.act, btn)));
 }
 
 async function batchAction(batch, act, btn) {
@@ -580,9 +593,13 @@ function filteredVehicles(vs) {
   const fb = $("#filter-batch").value;
   const fs = $("#filter-status").value;
   const ff = $("#filter-failed").checked;
+  const fc = $("#filter-container").value;
+  const fm = $("#filter-model").value;
+  const fr = $("#filter-restarted").checked;
   const q = $("#filter-id").value.trim().toLowerCase();
   const rows = vs.filter((v) => (!fb || v.batch === fb) && (!fs || (v.status || "UNKNOWN") === fs) &&
-    (!ff || v.lastResult === "FAILED") && (!q || v.id.toLowerCase().includes(q)));
+    (!ff || v.lastResult === "FAILED") && (!fc || v.container === fc) && (!fm || v.model === fm) &&
+    (!fr || v.restarts > 0) && (!q || v.id.toLowerCase().includes(q)));
   const { key, dir } = state.sort;
   const val = (v) => (key === "status" ? v.status || "UNKNOWN" : v[key] ?? "");
   rows.sort((a, b) => {
@@ -607,7 +624,8 @@ function renderVehicles(vs) {
   const from = state.page * size;
   const shown = rows.slice(from, from + size);
   const now = state.snapshot?.host?.time || 0;
-  $("#vehicles tbody").innerHTML = shown.map((v) => `<tr class="${v.lastResult === "FAILED" ? "failed" : ""}">
+  renderModelOptions(vs);
+  $("#vehicles tbody").innerHTML = shown.map((v) => `<tr class="${v.lastResult === "FAILED" ? "failed" : ""} ${state.selected.has(v.id) ? "picked" : ""}" data-row="${esc(v.id)}">
     <td><input type="checkbox" data-id="${esc(v.id)}" ${state.selected.has(v.id) ? "checked" : ""}></td>
     <td class="mono">${esc(v.id)}</td><td class="attrs">${attrs(v)}</td>
     <td>${containerBadge(v.container)}</td><td class="num">${v.container === "running" ? ago(v.startedAt, now) : ""}</td>
@@ -619,10 +637,7 @@ function renderVehicles(vs) {
     (!rows.length ? `<tr><td colspan="16" class="empty">${vs.length ? "거르기에 맞는 차량이 없다" : "차량이 없다"}</td></tr>` : "");
   state.counts = { shown: rows.length, total: vs.length };
   state.filteredIds = rows.map((v) => v.id);
-  $$("#vehicles tbody input[type=checkbox]").forEach((c) => c.addEventListener("change", () => {
-    if (c.checked) state.selected.add(c.dataset.id); else state.selected.delete(c.dataset.id);
-    updateSelection();
-  }));
+
   state.visibleIds = shown.map((v) => v.id);
   $("#page-info").textContent = rows.length
     ? `${(from + 1).toLocaleString()}–${(from + shown.length).toLocaleString()} / ${rows.length.toLocaleString()} (${state.page + 1}/${pages}쪽)`
@@ -638,8 +653,70 @@ function renderVehicles(vs) {
   updateSelection();
 }
 
+// 차종 거르기 목록을 현황의 차종으로 채운다. 고른 값은 남긴다.
+function renderModelOptions(vs) {
+  const sel = $("#filter-model");
+  const models = [...new Set(vs.map((v) => v.model).filter(Boolean))].sort();
+  const key = models.join("|");
+  if (sel.dataset.key === key) return;
+  const cur = sel.value;
+  sel.innerHTML = `<option value="">전체</option>` + models.map((m) => `<option>${esc(m)}</option>`).join("");
+  sel.value = models.includes(cur) ? cur : "";
+  sel.dataset.key = key;
+}
+
+// 행이나 체크 칸을 누르면 고르고, Shift를 누른 채 누르면 마지막으로 누른 차량부터
+// 여기까지(거른 순서 기준, 쪽을 넘어서도) 같은 상태로 맞춘다.
+$("#vehicles tbody").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-row]");
+  if (!tr || e.target.closest("a, button")) return;
+  const id = tr.dataset.row;
+  const box = tr.querySelector("input[type=checkbox]");
+  const on = e.target === box ? box.checked : !state.selected.has(id);
+  const order = state.filteredIds || [];
+  const at = order.indexOf(id);
+  const from = order.indexOf(state.anchor);
+  if (e.shiftKey && from >= 0 && at >= 0) {
+    window.getSelection()?.removeAllRanges();
+    const [a, b] = from < at ? [from, at] : [at, from];
+    for (const x of order.slice(a, b + 1)) on ? state.selected.add(x) : state.selected.delete(x);
+  } else {
+    on ? state.selected.add(id) : state.selected.delete(id);
+  }
+  state.anchor = id;
+  redrawVehicles();
+});
+
+// 지금 거른 차량 가운데 조건에 맞는 것을 더 고른다.
+function pick(ids) {
+  ids.forEach((id) => state.selected.add(id));
+  redrawVehicles();
+  alertMsg("#status-msg", `${ids.length.toLocaleString()}대를 더 골랐다`);
+}
+const pickN = () => Math.max(0, parseInt($("#pick-n").value, 10) || 0);
+$("#pick-range-btn").addEventListener("click", () => {
+  const m = $("#pick-range").value.trim().match(/^(\d+)\s*[-~]\s*(\d+)$/) || $("#pick-range").value.trim().match(/^(\d+)$/);
+  if (!m) return alertMsg("#status-msg", "번호 범위는 2501-2850처럼 넣는다", true);
+  const lo = Number(m[1]), hi = Number(m[2] ?? m[1]);
+  const [a, b] = lo <= hi ? [lo, hi] : [hi, lo];
+  pick((state.filteredIds || []).filter((id) => {
+    const n = Number(id.split("-").pop());
+    return n >= a && n <= b;
+  }));
+});
+$("#pick-first").addEventListener("click", () => pick((state.filteredIds || []).slice(0, pickN())));
+$("#pick-last").addEventListener("click", () => pick(pickN() ? (state.filteredIds || []).slice(-pickN()) : []));
+$("#pick-random").addEventListener("click", () => {
+  const ids = [...(state.filteredIds || [])];
+  for (let i = ids.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  pick(ids.slice(0, pickN()));
+});
+
 const redrawVehicles = () => state.snapshot && renderVehicles(state.snapshot.vehicles || []);
-["#filter-batch", "#filter-status", "#filter-failed", "#page-size"].forEach((s) => $(s).addEventListener("change", () => { state.page = 0; redrawVehicles(); }));
+["#filter-batch", "#filter-status", "#filter-failed", "#filter-container", "#filter-model", "#filter-restarted", "#page-size"].forEach((s) => $(s).addEventListener("change", () => { state.page = 0; redrawVehicles(); }));
 $("#filter-id").addEventListener("input", () => { state.page = 0; redrawVehicles(); });
 const gotoPage = (fn) => () => { state.page = Math.max(0, fn(state.page)); redrawVehicles(); $(".table-wrap").scrollTop = 0; };
 $("#page-first").addEventListener("click", gotoPage(() => 0));
@@ -853,7 +930,7 @@ async function loadSettings() {
 $("#settings-save").addEventListener("click", async () => {
   const c = { ...state.config };
   for (const el of $("#settings-form").elements) if (el.name) c[el.name] = el.value.trim();
-  c.refreshSeconds = Math.max(30, parseInt(c.refreshSeconds || "30", 10));
+  c.refreshSeconds = Math.max(5, parseInt(c.refreshSeconds || "30", 10));
   const m = { percent: 100 };
   $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
   c.defaultMix = [m];
@@ -955,11 +1032,41 @@ setInterval(checkUpdate, 6 * 60 * 60 * 1000);
 $("#refresh-now").addEventListener("click", refresh);
 $("#go-status").addEventListener("click", () => $('nav button[data-tab="status"]').click());
 
+// startTimer는 다음 갱신을 지금부터 갱신 주기 뒤로 잡는다. setInterval로 두면
+// io가 바빠 현황 한 번이 주기보다 오래 걸릴 때 겹친 틱이 건너뛰어져 실제 주기가
+// 설정과 어긋난다. 그래서 갱신이 끝날 때마다, 그리고 주기를 바꿀 때 다시 잡는다.
 function startTimer() {
-  if (state.timer) clearInterval(state.timer);
-  const sec = Math.max(30, state.config?.refreshSeconds || 30);
-  state.timer = setInterval(refresh, sec * 1000);
+  if (state.timer) clearTimeout(state.timer);
+  const sec = Math.max(5, state.config?.refreshSeconds || 30);
+  state.timer = setTimeout(refresh, sec * 1000);
+  showRefreshEvery(sec);
 }
+
+// 위쪽 갱신 주기 고르기. 설정의 현황 갱신(초)과 같은 값이며, 바꾸면 바로 저장한다.
+// 설정에서 목록에 없는 값을 넣었으면 그 값도 고를 수 있게 더한다.
+function showRefreshEvery(sec) {
+  const sel = $("#refresh-every");
+  if (![...sel.options].some((o) => o.value === String(sec))) {
+    const o = new Option(sec % 60 ? `${sec}초` : `${sec / 60}분`, String(sec));
+    const after = [...sel.options].find((x) => Number(x.value) > sec);
+    sel.add(o, after || null);
+  }
+  sel.value = String(sec);
+}
+$("#refresh-every").addEventListener("change", async (e) => {
+  const sec = Math.max(5, parseInt(e.target.value, 10) || 30);
+  const prev = state.config.refreshSeconds;
+  const c = { ...state.config, refreshSeconds: sec };
+  try {
+    await api().SaveConfig(c);
+    state.config = c;
+    $("#settings-form").elements.refreshSeconds.value = sec;
+    if (!state.refreshing) startTimer();
+  } catch (err) {
+    showRefreshEvery(prev);
+    await ask(`갱신 주기 저장 실패: ${errText(err)}`, "닫기");
+  }
+});
 
 // ---- 시작 ----
 (async () => {
@@ -967,6 +1074,5 @@ function startTimer() {
   await loadLaunchDefaults();
   await loadPresets();
   refresh();
-  startTimer();
   checkUpdate();
 })();
