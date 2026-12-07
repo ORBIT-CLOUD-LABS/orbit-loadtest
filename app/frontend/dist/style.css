@@ -147,6 +147,10 @@ button.link { border: 0; background: none; color: var(--primary); padding: 4px 0
 button.link:hover { text-decoration: underline; background: none; }
 .mono { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 td.reason { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+td.attrs { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+td.num { font-variant-numeric: tabular-nums; color: var(--muted); }
+td.num.warn-text { color: var(--warning); font-weight: 600; }
+td.num.error { color: var(--danger); font-weight: 600; }
 #vehicles td:first-child, #vehicles th:first-child { width: 32px; }
 #vehicles th[data-sort] { cursor: pointer; user-select: none; }
 #vehicles th[data-sort]:hover { color: var(--fg); }
