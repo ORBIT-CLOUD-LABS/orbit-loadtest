@@ -37,6 +37,9 @@ func (s SSH) sshArgs() []string {
 var controlOpts = []string{
 	"-o", "BatchMode=yes",
 	"-o", "ConnectTimeout=10",
+	// 처음 보는 호스트 키는 받아 known_hosts에 적고, 바뀐 키는 거절한다.
+	// BatchMode라 앱에서는 yes를 칠 수 없다.
+	"-o", "StrictHostKeyChecking=accept-new",
 	"-o", "ControlMaster=auto",
 	"-o", "ControlPath=~/.ssh/orbit-loadtest-%C",
 	"-o", "ControlPersist=120",
