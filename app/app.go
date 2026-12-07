@@ -33,6 +33,7 @@ type App struct {
 	store store.Store
 
 	mu         sync.Mutex
+	statusMu   sync.Mutex
 	cfg        store.Config
 	stopLogs   context.CancelFunc
 	lastStatus fleet.Snapshot
@@ -193,8 +194,13 @@ func (a *App) Launch(spec fleet.Spec) (string, error) {
 // ---- 현황 ----
 
 // Status는 현황을 읽는다.
+// 차량이 많으면 한 번 읽는 데 갱신 주기보다 오래 걸린다. 읽기가 겹치면 SSH
+// 세션이 쌓여 io sshd의 MaxSessions(기본 10)를 넘으므로, 읽는 중이면 기다렸다가
+// 한 번에 하나씩만 읽는다.
 func (a *App) Status() (fleet.Snapshot, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	a.statusMu.Lock()
+	defer a.statusMu.Unlock()
+	ctx, cancel := context.WithTimeout(a.ctx, 90*time.Second)
 	defer cancel()
 	s, err := a.manager().Status(ctx)
 	if err != nil {
