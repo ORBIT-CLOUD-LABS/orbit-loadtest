@@ -433,13 +433,14 @@ func (a *App) runFault(script string) (FaultResult, error) {
 	return FaultResult{OK: ok, Failed: failed}, err
 }
 
-// InjectNetem은 고른 차량에 지연·손실을 건다.
-func (a *App) InjectNetem(ids []string, n faults.Netem) (FaultResult, error) {
+// InjectNetem은 고른 차량에 지연·손실·대역 제한을 건다. durationSec이 0보다
+// 크면 그 시간 뒤 io에서 스스로 푼다.
+func (a *App) InjectNetem(ids []string, n faults.Netem, durationSec int) (FaultResult, error) {
 	script, err := faults.NetemScript(ids, n, a.config().NetshootImage)
 	if err != nil {
 		return FaultResult{}, err
 	}
-	return a.runFault(script)
+	return a.runFault(script + faults.Later(durationSec, faults.ClearNetemScript(ids, a.config().NetshootImage)))
 }
 
 // ClearNetem은 지연·손실을 지운다.
@@ -447,20 +448,25 @@ func (a *App) ClearNetem(ids []string) (FaultResult, error) {
 	return a.runFault(faults.ClearNetemScript(ids, a.config().NetshootImage))
 }
 
-// Disconnect는 고른 차량의 네트워크를 끊는다.
-func (a *App) Disconnect(ids []string) (FaultResult, error) {
-	return a.runFault(faults.DisconnectScript(ids))
+// Disconnect는 고른 차량의 네트워크를 끊는다. durationSec이 0보다 크면 그 시간
+// 뒤 io에서 원래 네트워크에 스스로 다시 붙인다.
+func (a *App) Disconnect(ids []string, durationSec int) (FaultResult, error) {
+	return a.runFault(faults.DisconnectScript(ids) + faults.Later(durationSec, a.reconnectScript(ids)))
 }
 
 // Reconnect는 끊은 차량을 원래 네트워크에 다시 붙인다.
 func (a *App) Reconnect(ids []string) (FaultResult, error) {
+	return a.runFault(a.reconnectScript(ids))
+}
+
+func (a *App) reconnectScript(ids []string) string {
 	a.mu.Lock()
 	nets := map[string]string{}
 	for _, v := range a.lastStatus.Vehicles {
 		nets[v.ID] = v.Network
 	}
 	a.mu.Unlock()
-	return a.runFault(faults.ReconnectScript(ids, func(id string) string { return nets[id] }))
+	return faults.ReconnectScript(ids, func(id string) string { return nets[id] })
 }
 
 // KillAndRestart는 고른 차량을 강제로 죽이고 afterSec초 뒤 다시 켠다.
