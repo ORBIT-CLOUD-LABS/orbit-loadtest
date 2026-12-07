@@ -17,6 +17,7 @@ import (
 type Config struct {
 	SSHHost        string `json:"sshHost"`
 	GrafanaURL     string `json:"grafanaUrl"`
+	OTAURL         string `json:"otaUrl"`
 	AgentImage     string `json:"agentImage"`
 	DockerCLIImage string `json:"dockerCliImage"`
 	NetshootImage  string `json:"netshootImage"`
@@ -33,12 +34,13 @@ func DefaultConfig() Config {
 	return Config{
 		SSHHost:        "orbit@io.orbit-labs.space",
 		GrafanaURL:     "https://grafana.orbit-labs.space",
+		OTAURL:         "https://ota.orbit-labs.space",
 		AgentImage:     "ghcr.io/orbit-cloud-labs/orbit-vehicle-agent",
 		DockerCLIImage: "docker:29-cli",
 		NetshootImage:  "nicolaka/netshoot:v0.17",
 		EnvFile:        "/etc/orbit-loadtest/agent.env",
 		ReportDir:      filepath.Join(home, "Documents", "orbit-loadtest"),
-		RefreshSeconds: 3,
+		RefreshSeconds: MinRefreshSeconds,
 		DefaultMix:     []fleet.MixEntry{DefaultMixEntry()},
 	}
 }
@@ -63,13 +65,21 @@ func Default() (Store, error) {
 }
 
 // LoadConfig는 설정을 읽는다. 파일이 없으면 기본값이다.
+// MinRefreshSeconds는 현황 갱신 주기의 최솟값이다. 현황 한 번에 io에서 모든
+// 차량 컨테이너를 docker ps·inspect로 훑으므로, 수천 대에서 짧게 돌리면
+// dockerd·containerd가 CPU를 다 쓴다(2,000대·3초에서 load 12/12코어).
+const MinRefreshSeconds = 30
+
 func (s Store) LoadConfig() (Config, error) {
 	c := DefaultConfig()
 	if err := s.read("config.json", &c); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return c, err
 	}
-	if c.RefreshSeconds < 2 {
-		c.RefreshSeconds = 2
+	if c.RefreshSeconds < MinRefreshSeconds {
+		c.RefreshSeconds = MinRefreshSeconds
+	}
+	if c.OTAURL == "" {
+		c.OTAURL = DefaultConfig().OTAURL
 	}
 	if len(c.DefaultMix) == 0 {
 		c.DefaultMix = []fleet.MixEntry{DefaultMixEntry()}

@@ -28,13 +28,21 @@ func TestUpdatesAndMarkdown(t *testing.T) {
 	assert.Equal(t, 30*time.Second, ups[1].Duration())
 
 	md := Markdown(Input{
-		Batch:     "1207-1-LoadTest",
-		Spec:      fleet.Spec{Count: 2, AgentVersion: "1.0.0", RatePerSecond: 1, Mix: []fleet.MixEntry{{Model: "M", HWVersion: "h", Region: "r", Factory: "f", Percent: 100}}},
-		Summary:   fleet.BatchSummary{Total: 2, Running: 2, ByVersion: map[string]int{"1.1.0": 1, "1.0.0": 1}},
-		Updates:   ups,
-		Generated: time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC),
+		Batch:      "1207-1-LoadTest",
+		Spec:       fleet.Spec{Count: 2, AgentVersion: "1.0.0", RatePerSecond: 1, Mix: []fleet.MixEntry{{Model: "M", HWVersion: "h", Region: "r", Factory: "f", Percent: 100}}},
+		Summary:    fleet.BatchSummary{Total: 2, Running: 2, Restarts: 3, ByVersion: map[string]int{"1.1.0": 1, "1.0.0": 1}},
+		Vehicles:   []fleet.VehicleStatus{{ID: "v1", Restarts: 0}, {ID: "v2", Restarts: 3, Status: "IDLE", CurrentVersion: "1.0.0"}},
+		Host:       fleet.Host{Load1: 1.5, CPUs: 12, MemTotalBytes: 32 << 30, MemAvailBytes: 30 << 30, DiskTotalBytes: 100 << 30, DiskUsedBytes: 10 << 30},
+		Updates:    ups,
+		GrafanaURL: "https://grafana.example/",
+		Generated:  time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC),
 	})
-	for _, want := range []string{"# 부하 시험 결과 1207-1-LoadTest", "| 성공률 | 50.0% |", "| DOWNLOAD_FAILED | 1 |", "| 2 | 12.5초 | 12.5초 | 30.0초 | 30.0초 | 30.0초 |", "1.0.0 1, 1.1.0 1"} {
+	for _, want := range []string{"# 부하 시험 결과 1207-1-LoadTest", "| 성공률 | 50.0% |", "| DOWNLOAD_FAILED | 1 |", "| 전체 | 2 | 12.5초 | 21.2초 | 12.5초 | 30.0초 | 30.0초 | 30.0초 |",
+		"| 다운로드 | 1 | 10.0초 |", "| 설치 | 1 | 2.5초 |",
+		"| edge-seoul | 1 | 1 | 0 | 100.0% | 12.5초 | 12.5초 |", "| (없음) | 1 | 0 | 1 | 0.0% |",
+		"| #7 | 2 | 1 | 1 | 50.0% |", "| 00:16 | 1 | 0 | 1 |", "| 00:17 | 0 | 1 | 2 |",
+		"| v2 | #7 | DOWNLOAD_FAILED | - | 1970-01-01 00:17:11 |", "| v2 | 3 | IDLE | 1.0.0 |",
+		"https://grafana.example/d/orbit-server?from=700000&to=1331000", "| CPU 부하(1분) | 1.50 / 12코어 |", "| 메모리 사용 | 2.0GB / 32.0GB |", "1.0.0 1, 1.1.0 1"} {
 		assert.Contains(t, md, want)
 	}
 
@@ -43,5 +51,5 @@ func TestUpdatesAndMarkdown(t *testing.T) {
 	rows := strings.Split(strings.TrimSpace(c), "\n")
 	require.Len(t, rows, 3)
 	assert.True(t, strings.HasPrefix(rows[1], "v1,7,SUCCEEDED,,edge-seoul,"))
-	assert.True(t, strings.HasSuffix(rows[1], ",12.500"))
+	assert.True(t, strings.HasSuffix(rows[1], ",12.500,10.000,2.500"), rows[1])
 }

@@ -37,6 +37,8 @@ function ask(text, okLabel = "확인") {
     const done = (v) => { box.hidden = true; $("#ask-ok").onclick = null; $("#ask-cancel").onclick = null; resolve(v); };
     $("#ask-ok").onclick = () => done(true);
     $("#ask-cancel").onclick = () => done(false);
+    box.onkeydown = (e) => { if (e.key === "Escape") done(false); };
+    box.onclick = (e) => { if (e.target === box) done(false); };
     $("#ask-ok").focus();
   });
 }
@@ -45,6 +47,7 @@ function ask(text, okLabel = "확인") {
 $$("nav button").forEach((b) => b.addEventListener("click", () => {
   $$("nav button").forEach((x) => x.classList.toggle("active", x === b));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${b.dataset.tab}`));
+  $("#page-title").textContent = b.textContent.trim();
   if (b.dataset.tab === "faults") $("#fault-count").textContent = state.selected.size;
 }));
 
@@ -58,9 +61,32 @@ function addMixRow(m = { model: "", hwVersion: "", region: "", factory: "", perc
     <td><input data-k="factory" value="${esc(m.factory)}"></td>
     <td><input data-k="percent" type="number" min="1" max="100" value="${esc(m.percent)}"></td>
     <td><button type="button" class="danger">빼기</button></td>`;
-  tr.querySelector("button").addEventListener("click", () => tr.remove());
+  tr.querySelector("button").addEventListener("click", () => { tr.remove(); updateLaunchHints(); });
+  tr.querySelectorAll("input").forEach((i) => i.addEventListener("input", updateLaunchHints));
   $("#mix tbody").appendChild(tr);
+  updateLaunchHints();
 }
+
+// 분포 비율 합과 띄우기 예상(걸리는 시간, 메모리)을 입력할 때마다 보여 준다.
+function updateLaunchHints() {
+  const sum = $$("#mix tbody input[data-k=percent]").reduce((a, i) => a + (parseInt(i.value || "0", 10) || 0), 0);
+  const el = $("#mix-sum");
+  if (el) {
+    el.textContent = `합 ${sum}%`;
+    el.className = `badge ${sum === 100 ? "ok" : "bad"}`;
+  }
+  const f = $("#launch-form");
+  const count = parseInt(f.elements.count.value || "0", 10) || 0;
+  const rate = parseInt(f.elements.ratePerSecond.value || "0", 10) || 0;
+  const mem = parseInt(f.elements.memoryMb.value || "0", 10) || 0;
+  const dur = parseInt(f.elements.durationMinutes.value || "0", 10) || 0;
+  const secs = rate > 0 ? Math.ceil(count / rate) : 0;
+  const t = secs >= 60 ? `${Math.floor(secs / 60)}분 ${secs % 60}초` : `${secs}초`;
+  $("#launch-est").textContent = count > 0
+    ? `${count.toLocaleString()}대 · 띄우는 데 약 ${t} · 메모리 상한 합 ${bytes(count * mem * 1024 * 1024)} · ${dur ? dur + "분 뒤 자동 멈춤" : "끝없음"}`
+    : "";
+}
+$("#launch-form").addEventListener("input", updateLaunchHints);
 $("#mix-add").addEventListener("click", () => addMixRow({ model: "", hwVersion: "", region: "", factory: "", percent: 0 }));
 
 // ---- 띄우기 값 ----
@@ -91,6 +117,7 @@ function writeSpec(spec) {
   }
   $("#mix tbody").innerHTML = "";
   (spec.mix && spec.mix.length ? spec.mix : defaultMix()).forEach(addMixRow);
+  updateLaunchHints();
 }
 
 // 띄우기 기본값이다. agent 버전을 비우면 앱이 GHCR 최신 버전을 쓴다.
@@ -144,25 +171,33 @@ $("#preset-save").addEventListener("click", async () => {
 $("#preset-delete").addEventListener("click", async () => {
   const name = $("#preset").value;
   if (!name || !(await ask(`프리셋 ${name}을 지울까요?`, "지우기"))) return;
-  await api().DeletePreset(name);
-  await loadPresets();
+  try {
+    await api().DeletePreset(name);
+    await loadPresets();
+    $("#preset-name").value = "";
+    alertMsg("#launch-msg", `프리셋 ${name} 삭제`);
+  } catch (e) { alertMsg("#launch-msg", errText(e), true); }
 });
 
 function alertMsg(sel, text, isErr = false) {
   const el = $(sel);
   el.textContent = text;
   el.classList.toggle("error", isErr);
+  el.classList.toggle("note", !isErr && !!text);
 }
 
 // ---- 띄우기 ----
 $("#launch").addEventListener("click", async () => {
+  if (!$("#launch-form").reportValidity()) return;
   const spec = readSpec();
+  const sum = spec.mix.reduce((a, m) => a + m.percent, 0);
+  if (sum !== 100) return alertMsg("#launch-msg", `분포 비율 합이 ${sum}%다. 100으로 맞춘다`, true);
   const ver = spec.agentVersion || "최신";
   if (!(await ask(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`, "띄우기"))) return;
   $("#launch").disabled = true;
   try {
     const batch = await api().Launch(spec);
-    alertMsg("#launch-msg", `묶음 ${batch} 띄우는 중`);
+    alertMsg("#launch-msg", `묶음 ${batch} 띄우는 중. 진행은 아래, 차량은 현황에서 본다`);
   } catch (e) {
     alertMsg("#launch-msg", errText(e), true);
     $("#launch").disabled = false;
@@ -171,10 +206,13 @@ $("#launch").addEventListener("click", async () => {
 
 window.runtime.EventsOn("launch:progress", (p) => {
   const pct = p.total ? Math.round((p.started + p.failed) * 100 / p.total) : 100;
+  const errs = p.errors || [];
+  const st = p.done ? (p.failed ? `<span class="badge warn">끝 · 실패 있음</span>` : `<span class="badge ok">끝</span>`) : `<span class="badge busy">띄우는 중</span>`;
   $("#launch-progress").innerHTML = `
-    <div><b>${esc(p.batch)}</b> ${p.started + p.failed}/${p.total} (성공 ${p.started}, 실패 ${p.failed}) ${p.done ? "끝" : ""}</div>
-    <progress max="100" value="${pct}"></progress>
-    ${(p.errors || []).map((e) => `<div class="error">${esc(e)}</div>`).join("")}`;
+    <div class="progress-head"><b>${esc(p.batch)}</b> ${st}
+      <span class="sub">${(p.started + p.failed).toLocaleString()} / ${p.total.toLocaleString()} · 성공 ${p.started.toLocaleString()} · 실패 ${p.failed.toLocaleString()}</span></div>
+    <div class="meter big"><i style="width:${pct}%"></i></div>
+    ${errs.length ? `<details class="errs"><summary>오류 ${errs.length}건</summary>${errs.slice(-50).map((e) => `<div class="error">${esc(e)}</div>`).join("")}</details>` : ""}`;
   if (p.done) $("#launch").disabled = false;
 });
 
@@ -182,11 +220,14 @@ window.runtime.EventsOn("launch:progress", (p) => {
 async function refresh() {
   if (state.refreshing) return;
   state.refreshing = true;
+  $("#refresh-now").disabled = true;
   try {
     const s = await api().Status();
     state.snapshot = s;
-    $("#conn").textContent = `io 연결됨 ${new Date().toLocaleTimeString()}`;
+    $("#conn").textContent = `io 연결됨 · ${new Date().toLocaleTimeString()} 갱신`;
+    $("#conn").title = "";
     $("#conn").classList.remove("error");
+    $("#conn").classList.add("ok");
     renderHost(s.host);
     renderBatches(s.batches || []);
     renderVehicles(s.vehicles || []);
@@ -194,28 +235,57 @@ async function refresh() {
     $("#vehicle-ids").innerHTML = (s.vehicles || []).map((v) => `<option value="${esc(v.id)}">`).join("");
   } catch (e) {
     $("#conn").textContent = `io 연결 실패: ${errText(e)}`;
+    $("#conn").title = errText(e);
+    $("#conn").classList.remove("ok");
     $("#conn").classList.add("error");
   } finally {
     state.refreshing = false;
+    $("#refresh-now").disabled = false;
   }
 }
 
+// NIC_MBPS는 io 물리 NIC 속도다(1 Gbps). 네트워크 게이지의 100% 기준이다.
+const NIC_MBPS = 1000;
+
+// meter는 값 카드에 사용률 막대를 붙인다. 70% 이상은 주의, 90% 이상은 위험으로
+// 색과 글자를 함께 바꾼다(색만으로 구분하지 않음).
+function meter(label, pct, text) {
+  const p = Math.max(0, Math.min(100, pct || 0));
+  const level = p >= 90 ? "crit" : p >= 70 ? "warn" : "ok";
+  const tag = level === "crit" ? `<span class="lvl crit">▲ 위험</span>` : level === "warn" ? `<span class="lvl warn">▲ 주의</span>` : "";
+  return `<div class="card meter-card lv-${level}" title="${esc(label)} ${p.toFixed(0)}%">
+    <div class="k">${esc(label)} ${tag}</div>
+    <div class="v"><span class="pct">${p.toFixed(0)}%</span> <span class="sub">${text}</span></div>
+    <div class="meter" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.toFixed(0)}"><i style="width:${p}%"></i></div>
+  </div>`;
+}
+
 function renderHost(h) {
-  let net = "";
+  let rx = null, tx = null;
   if (state.prevHost && h.time > state.prevHost.time) {
     const dt = h.time - state.prevHost.time;
-    const rx = (h.netRxBytes - state.prevHost.netRxBytes) * 8 / dt / 1e6;
-    const tx = (h.netTxBytes - state.prevHost.netTxBytes) * 8 / dt / 1e6;
-    net = `수신 ${rx.toFixed(1)} Mbps / 송신 ${tx.toFixed(1)} Mbps`;
+    rx = (h.netRxBytes - state.prevHost.netRxBytes) * 8 / dt / 1e6;
+    tx = (h.netTxBytes - state.prevHost.netTxBytes) * 8 / dt / 1e6;
   }
   state.prevHost = h;
   const memUsed = h.memTotalBytes - h.memAvailBytes;
+  const pct = (a, b) => (b > 0 ? (a * 100) / b : 0);
+  const net = rx === null
+    ? `<div class="card"><div class="k">네트워크</div><div class="v">-</div><div class="sub">다음 갱신 때 계산</div></div>`
+    : meter("네트워크(1Gbps 기준)", pct(Math.max(rx, tx), NIC_MBPS), `수신 ${rx.toFixed(1)} / 송신 ${tx.toFixed(1)} Mbps`);
   $("#host").innerHTML = `
-    <div class="card"><div class="k">CPU 부하(1분)</div><div class="v">${h.load1.toFixed(2)} / ${h.cpus}코어</div></div>
-    <div class="card"><div class="k">메모리</div><div class="v">${bytes(memUsed)} / ${bytes(h.memTotalBytes)}</div></div>
-    <div class="card"><div class="k">디스크(Docker)</div><div class="v">${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}</div></div>
-    <div class="card"><div class="k">네트워크</div><div class="v">${net || "-"}</div></div>
-    <div class="card"><div class="k">차량</div><div class="v">${(state.snapshot.vehicles || []).length}대</div></div>`;
+    ${meter("CPU 부하(1분)", pct(h.load1, h.cpus), `${h.load1.toFixed(2)} / ${h.cpus}코어`)}
+    ${meter("메모리", pct(memUsed, h.memTotalBytes), `${bytes(memUsed)} / ${bytes(h.memTotalBytes)}`)}
+    ${meter("디스크(Docker)", pct(h.diskUsedBytes, h.diskTotalBytes), `${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}`)}
+    ${net}
+    ${vehicleCard(state.snapshot.vehicles || [])}`;
+}
+
+function vehicleCard(vs) {
+  const running = vs.filter((v) => v.container === "running").length;
+  return `<div class="card"><div class="k">차량 (실행 중 / 전체)</div>
+    <div class="v">${running.toLocaleString()} <span class="sub">/ ${vs.length.toLocaleString()}대</span></div>
+    <div class="meter"><i style="width:${vs.length ? (running * 100) / vs.length : 0}%"></i></div></div>`;
 }
 
 function kv(m) {
@@ -223,41 +293,74 @@ function kv(m) {
   return keys.length ? keys.map((k) => `${esc(k || "-")} ${m[k]}`).join(", ") : "-";
 }
 
-function renderBatches(batches) {
-  $("#batches").innerHTML = batches.length ? `
-    <table class="dense"><thead><tr>
-      <th>묶음</th><th>차량</th><th>실행 중</th><th>상태</th><th>버전</th><th>성공</th><th>실패</th><th>실패 이유</th><th>재시작</th><th></th>
-    </tr></thead><tbody>
-    ${batches.map((b) => `<tr>
-      <td><b>${esc(b.name)}</b></td><td>${b.total}</td><td>${b.running}</td>
-      <td>${kv(b.byStatus)}</td><td>${kv(b.byVersion)}</td>
-      <td>${b.succeeded}</td><td>${b.failed}</td><td>${kv(b.byFailure)}</td><td>${b.restarts}</td>
-      <td class="actions" data-batch="${esc(b.name)}">
-        <button data-act="stop">멈추기</button>
-        <button data-act="start">켜기</button>
-        <button data-act="report">결과 요약</button>
-        <button data-act="delete" class="danger">지우기</button>
-      </td></tr>`).join("")}
-    </tbody></table>` : `<p class="muted">띄운 묶음이 없다</p>`;
-  $$("#batches td.actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest("td").dataset.batch, btn.dataset.act)));
+// 상태·결과·컨테이너 값을 색과 글자를 함께 쓰는 배지로 바꾼다.
+const STATUS_CLASS = { IDLE: "", DOWNLOADING: "busy", INSTALLING: "busy", UNKNOWN: "warn" };
+const RESULT_CLASS = { SUCCEEDED: "ok", FAILED: "bad" };
+function badge(text, cls = "") { return text ? `<span class="badge ${cls}">${esc(text)}</span>` : `<span class="muted">-</span>`; }
+function containerBadge(c) { return badge(c || "없음", c === "running" ? "ok" : c === "exited" || c === "dead" ? "bad" : "warn"); }
+
+function countBadges(m, classOf) {
+  const keys = Object.keys(m || {}).sort();
+  return keys.length ? keys.map((k) => `<span class="badge ${classOf ? classOf(k) : ""}">${esc(k || "-")} ${m[k].toLocaleString()}</span>`).join(" ") : `<span class="muted">-</span>`;
 }
 
-async function batchAction(batch, act) {
+function renderBatches(batches) {
+  if (!batches.length) {
+    $("#batches").innerHTML = `<div class="empty">띄운 묶음이 없다. 띄우기 탭에서 시작한다.</div>`;
+    return;
+  }
+  $("#batches").innerHTML = batches.map((b) => {
+    const done = b.succeeded + b.failed;
+    const sp = b.total ? (b.succeeded * 100) / b.total : 0;
+    const fp = b.total ? (b.failed * 100) / b.total : 0;
+    return `<article class="batch">
+      <header>
+        <b>${esc(b.name)}</b>
+        ${badge(`실행 ${b.running.toLocaleString()}/${b.total.toLocaleString()}`, b.running === b.total ? "ok" : "warn")}
+        ${b.restarts ? badge(`재시작 ${b.restarts}`, "warn") : ""}
+        <span class="actions" data-batch="${esc(b.name)}">
+          <button data-act="stop">멈추기</button>
+          <button data-act="start">켜기</button>
+          <button data-act="report">결과 요약</button>
+          <button data-act="delete" class="danger">지우기</button>
+        </span>
+      </header>
+      <div class="split" role="img" aria-label="성공 ${b.succeeded}, 실패 ${b.failed}, 전체 ${b.total}">
+        <i class="s" style="width:${sp}%"></i><i class="f" style="width:${fp}%"></i>
+      </div>
+      <dl>
+        <div><dt>업데이트 결과</dt><dd>성공 <b>${b.succeeded.toLocaleString()}</b> · 실패 <b class="${b.failed ? "error" : ""}">${b.failed.toLocaleString()}</b> · 결과 없음 ${(b.total - done).toLocaleString()}</dd></div>
+        <div><dt>상태</dt><dd>${countBadges(b.byStatus, (k) => STATUS_CLASS[k] ?? "")}</dd></div>
+        <div><dt>버전</dt><dd>${countBadges(b.byVersion)}</dd></div>
+        ${b.failed ? `<div><dt>실패 이유</dt><dd>${countBadges(b.byFailure, () => "bad")}</dd></div>` : ""}
+      </dl>
+    </article>`;
+  }).join("");
+  $$("#batches .actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest(".actions").dataset.batch, btn.dataset.act, btn)));
+}
+
+async function batchAction(batch, act, btn) {
+  if (act === "stop" && !(await ask(`${batch}의 컨테이너를 모두 멈출까요? 상태와 받은 펌웨어는 남는다.`, "멈추기"))) return;
+  if (btn) btn.disabled = true;
+  alertMsg("#status-msg", `${batch} 처리 중…`);
   try {
     if (act === "stop") await api().StopBatch(batch);
     if (act === "start") await api().StartBatch(batch);
     if (act === "delete") {
-      if (!(await ask(`${batch}의 컨테이너와 상태를 모두 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
-      await api().DeleteBatch(batch);
+      if (!(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
+      const server = await api().DeleteBatch(batch);
+      alertMsg("#status-msg", `${batch} 지움. ${server}`);
+      refresh();
+      return;
     }
     if (act === "report") {
       const path = await api().ExportReport(batch);
       alertMsg("#status-msg", `결과 저장: ${path}`);
       return;
     }
-    alertMsg("#status-msg", `${batch} ${act} 완료`);
+    alertMsg("#status-msg", `${batch} ${act === "stop" ? "멈춤" : "켬"}`);
     refresh();
-  } catch (e) { alertMsg("#status-msg", errText(e), true); }
+  } catch (e) { alertMsg("#status-msg", errText(e), true); } finally { if (btn) btn.disabled = false; }
 }
 
 function renderBatchOptions(batches) {
@@ -281,33 +384,49 @@ function renderVehicles(vs) {
   const shown = rows.slice(0, 1000);
   $("#vehicles tbody").innerHTML = shown.map((v) => `<tr class="${v.lastResult === "FAILED" ? "failed" : ""}">
     <td><input type="checkbox" data-id="${esc(v.id)}" ${state.selected.has(v.id) ? "checked" : ""}></td>
-    <td>${esc(v.id)}</td><td>${esc(v.container)}</td><td>${esc(v.status || "-")}</td>
+    <td class="mono">${esc(v.id)}</td><td>${containerBadge(v.container)}</td><td>${badge(v.status || "UNKNOWN", STATUS_CLASS[v.status || "UNKNOWN"] ?? "")}</td>
     <td>${esc(v.currentVersion)}</td><td>${esc(v.targetVersion)}</td><td>${v.campaignId || ""}</td>
-    <td>${esc(v.edgeId)}</td><td>${esc(v.lastResult)}</td><td>${esc(v.failureReason)}</td>
-    <td>${v.restarts}</td><td>${esc(v.network)}</td></tr>`).join("") +
-    (rows.length > shown.length ? `<tr><td colspan="12" class="muted">${rows.length - shown.length}대 더 있음 (거르기로 좁힌다)</td></tr>` : "");
+    <td>${esc(v.edgeId)}</td><td>${v.lastResult ? badge(v.lastResult, RESULT_CLASS[v.lastResult] ?? "") : ""}</td><td class="reason" title="${esc(v.failureReason)}">${esc(v.failureReason)}</td>
+    <td class="${v.restarts ? "error" : ""}">${v.restarts}</td><td>${v.network ? badge(v.network, "warn") : ""}</td></tr>`).join("") +
+    (rows.length > shown.length ? `<tr><td colspan="12" class="muted">${(rows.length - shown.length).toLocaleString()}대 더 있음 (거르기로 좁힌다)</td></tr>` : "") +
+    (!rows.length ? `<tr><td colspan="12" class="empty">${vs.length ? "거르기에 맞는 차량이 없다" : "차량이 없다"}</td></tr>` : "");
+  state.counts = { shown: rows.length, total: vs.length };
   $$("#vehicles tbody input[type=checkbox]").forEach((c) => c.addEventListener("change", () => {
     if (c.checked) state.selected.add(c.dataset.id); else state.selected.delete(c.dataset.id);
-    $("#fault-count").textContent = state.selected.size;
+    updateSelection();
   }));
   state.visibleIds = shown.map((v) => v.id);
+  updateSelection();
 }
 
 ["#filter-batch", "#filter-status", "#filter-failed"].forEach((s) => $(s).addEventListener("change", () => state.snapshot && renderVehicles(state.snapshot.vehicles || [])));
 $("#sel-all").addEventListener("change", (e) => {
   (state.visibleIds || []).forEach((id) => (e.target.checked ? state.selected.add(id) : state.selected.delete(id)));
   renderVehicles(state.snapshot?.vehicles || []);
-  $("#fault-count").textContent = state.selected.size;
+  updateSelection();
 });
+
+// 고른 차량 수를 현황 줄, 장애 주입 탭, 버튼 상태에 맞춘다.
+function updateSelection() {
+  const n = state.selected.size;
+  $("#fault-count").textContent = n.toLocaleString();
+  const shown = state.visibleIds || [];
+  $("#sel-all").checked = shown.length > 0 && shown.every((id) => state.selected.has(id));
+  const c = state.counts || { shown: 0, total: 0 };
+  $("#vehicle-count").textContent = `표시 ${c.shown.toLocaleString()} / 전체 ${c.total.toLocaleString()} · 고름 ${n.toLocaleString()}`;
+  ["#sel-stop", "#sel-start", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
+  $$("#tab-faults fieldset button").forEach((b) => { b.disabled = n === 0; });
+  $("#fault-none").hidden = n > 0;
+}
 
 async function vehicleAction(action) {
   const ids = [...state.selected];
   if (!ids.length) return alertMsg("#status-msg", "차량을 고른다", true);
-  if (action === "delete" && !(await ask(`${ids.length}대를 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
+  if (action === "delete" && !(await ask(`${ids.length}대의 컨테이너를 지우고, 서버 DB에서도 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
   try {
-    await api().VehicleAction(action, ids);
-    alertMsg("#status-msg", `${ids.length}대 ${action} 완료`);
-    if (action === "delete") state.selected.clear();
+    const server = await api().VehicleAction(action, ids);
+    alertMsg("#status-msg", `${ids.length}대 ${action} 완료${server ? ". " + server : ""}`);
+    if (action === "delete") { state.selected.clear(); updateSelection(); }
     refresh();
   } catch (e) { alertMsg("#status-msg", errText(e), true); }
 }
@@ -316,22 +435,35 @@ $("#sel-start").addEventListener("click", () => vehicleAction("start"));
 $("#sel-delete").addEventListener("click", () => vehicleAction("delete"));
 
 // ---- 로그 ----
+// 줄마다 전체 글을 나누면 로그가 빠를 때 화면이 멈춘다. 줄 수를 세다가 넘으면 한 번에 자른다.
 const LOG_MAX = 2000;
+let logLines = 0;
 window.runtime.EventsOn("logs:line", (l) => {
   const out = $("#log-out");
-  out.textContent += l.line + "\n";
-  const lines = out.textContent.split("\n");
-  if (lines.length > LOG_MAX) out.textContent = lines.slice(-LOG_MAX).join("\n");
-  out.scrollTop = out.scrollHeight;
+  const atBottom = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
+  out.append(l.line + "\n");
+  if (++logLines > LOG_MAX * 1.2) {
+    out.textContent = out.textContent.split("\n").slice(-LOG_MAX - 1).join("\n");
+    logLines = LOG_MAX;
+  }
+  if (atBottom) out.scrollTop = out.scrollHeight;
 });
 $("#log-follow").addEventListener("click", () => {
   const id = $("#log-vehicle").value.trim();
   if (!id) return;
   $("#log-out").textContent = "";
-  api().FollowLogs(id);
+  logLines = 0;
+  $("#log-state").textContent = `${id} 따라 보는 중`;
+  $("#log-state").className = "badge busy";
+  api().FollowLogs(id).catch((e) => { $("#log-out").textContent = errText(e); });
 });
-$("#log-stop").addEventListener("click", () => api().StopLogs());
-$("#log-clear").addEventListener("click", () => { $("#log-out").textContent = ""; });
+$("#log-stop").addEventListener("click", () => {
+  api().StopLogs();
+  $("#log-state").textContent = "멈춤";
+  $("#log-state").className = "badge";
+});
+$("#log-clear").addEventListener("click", () => { $("#log-out").textContent = ""; logLines = 0; });
+$("#log-vehicle").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#log-follow").click(); });
 $("#err-load").addEventListener("click", async () => {
   const batch = $("#err-batch").value;
   if (!batch) return;
@@ -345,7 +477,7 @@ $("#err-load").addEventListener("click", async () => {
 // ---- 장애 주입 ----
 function faultIds() {
   const ids = [...state.selected];
-  if (!ids.length) { $("#fault-out").textContent = "현황 탭에서 차량을 고른다"; return null; }
+  if (!ids.length) { $("#fault-out").textContent = "현황 탭에서 차량을 먼저 고른다"; return null; }
   return ids;
 }
 async function fault(label, fn) {
@@ -376,11 +508,12 @@ async function loadSettings() {
   const m = c.defaultMix?.[0] || {};
   $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
   await showTokenState();
+  await showAdminTokenState();
 }
 $("#settings-save").addEventListener("click", async () => {
   const c = { ...state.config };
   for (const el of $("#settings-form").elements) if (el.name) c[el.name] = el.value.trim();
-  c.refreshSeconds = parseInt(c.refreshSeconds || "3", 10);
+  c.refreshSeconds = Math.max(30, parseInt(c.refreshSeconds || "30", 10));
   const m = { percent: 100 };
   $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
   c.defaultMix = [m];
@@ -410,6 +543,27 @@ async function showTokenState(note = "") {
     el.classList.add("error");
   }
 }
+async function showAdminTokenState(note = "") {
+  const el = $("#admin-token-state");
+  try {
+    const has = await api().HasAdminToken();
+    el.textContent = has ? `저장됨${note}` : "없음 (지우기 때 서버 차량은 남음)";
+    el.classList.toggle("ok", has);
+    el.classList.remove("error");
+  } catch (e) {
+    el.textContent = `키체인 확인 실패: ${errText(e)}`;
+    el.classList.add("error");
+  }
+}
+$("#admin-token-save").addEventListener("click", async () => {
+  const t = $("#admin-token").value.trim();
+  if (!t) return alertMsg("#admin-token-state", "토큰을 넣는다", true);
+  try {
+    await api().SetAdminToken(t);
+    $("#admin-token").value = "";
+    await showAdminTokenState(` (${new Date().toLocaleTimeString()}에 저장)`);
+  } catch (e) { alertMsg("#admin-token-state", `키체인 저장 실패: ${errText(e)}`, true); }
+});
 $("#token-save").addEventListener("click", async () => {
   const t = $("#token").value.trim();
   if (!t) return alertMsg("#token-state", "토큰을 넣는다", true);
@@ -420,9 +574,12 @@ $("#token-save").addEventListener("click", async () => {
   } catch (e) { alertMsg("#token-state", `키체인 저장 실패: ${errText(e)}`, true); }
 });
 
+$("#refresh-now").addEventListener("click", refresh);
+$("#go-status").addEventListener("click", () => $('nav button[data-tab="status"]').click());
+
 function startTimer() {
   if (state.timer) clearInterval(state.timer);
-  const sec = Math.max(2, state.config?.refreshSeconds || 3);
+  const sec = Math.max(30, state.config?.refreshSeconds || 30);
   state.timer = setInterval(refresh, sec * 1000);
 }
 

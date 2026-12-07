@@ -359,3 +359,11 @@ func TestRunScriptSpreadsLocationWhenEmpty(t *testing.T) {
 	s = RunScript(v, RunOptions{Batch: "1207-1-LoadTest", Spec: spec, Image: "x", EnvFile: "/e"})
 	assert.Contains(t, s, "-e 'LATITUDE=37.1'")
 }
+
+func TestBatchVehicleIDs(t *testing.T) {
+	r := &fakeRunner{outputs: func(string) string { return "1207-1-LoadTest-0002\n1207-1-LoadTest-0001\n\n" }}
+	ids, err := (&Manager{Runner: r}).BatchVehicleIDs(context.Background(), "1207-1-LoadTest")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"1207-1-LoadTest-0002", "1207-1-LoadTest-0001"}, ids)
+	assert.Contains(t, r.scripts[0], "--filter 'label=orbit.loadtest.batch=1207-1-LoadTest'")
+}
