@@ -513,6 +513,28 @@ function renderBatchOptions(batches) {
 state.page = 0;
 state.sort = { key: "id", dir: 1 };
 const NUMERIC_SORT = new Set(["campaignId", "restarts"]);
+// 시각 열은 "지난 시간"으로 보여 주므로 오름차순이 오래된 것(긴 것) 먼저다. 모르는 값(0)은 늘 뒤로 보낸다.
+const TIME_SORT = new Set(["startedAt", "stateSince", "updateFinishedAt"]);
+
+// ago는 io 시각(now) 기준으로 지난 시간을 짧게 쓴다. 0이면 빈 칸이다.
+function ago(ts, now) {
+  if (!ts || !now) return "";
+  const s = Math.max(0, now - ts);
+  if (s < 60) return `${s}초`;
+  if (s < 3600) return `${Math.floor(s / 60)}분`;
+  if (s < 86400) return `${Math.floor(s / 3600)}시간 ${Math.floor((s % 3600) / 60)}분`;
+  return `${Math.floor(s / 86400)}일 ${Math.floor((s % 86400) / 3600)}시간`;
+}
+// 다운로드·설치에 오래 머문 차량을 눈에 띄게 한다(10분 이상 주의, 30분 이상 위험).
+function stuckClass(v, now) {
+  if (!v.stateSince || !now || !["DOWNLOADING", "INSTALLING"].includes(v.status)) return "";
+  const s = now - v.stateSince;
+  return s >= 1800 ? "error" : s >= 600 ? "warn-text" : "";
+}
+function attrs(v) {
+  const p = [v.model, v.hwVersion, v.region, v.factory].filter(Boolean);
+  return p.length ? esc(p.join(" · ")) : `<span class="muted" title="이 기능 전에 띄운 차량은 라벨이 없다">-</span>`;
+}
 
 function filteredVehicles(vs) {
   const fb = $("#filter-batch").value;
@@ -525,6 +547,10 @@ function filteredVehicles(vs) {
   const val = (v) => (key === "status" ? v.status || "UNKNOWN" : v[key] ?? "");
   rows.sort((a, b) => {
     const x = val(a), y = val(b);
+    if (TIME_SORT.has(key)) {
+      if (!x !== !y) return x ? -1 : 1;
+      return ((x - y) * dir) || a.id.localeCompare(b.id, "ko", { numeric: true });
+    }
     const c = NUMERIC_SORT.has(key) ? (Number(x) || 0) - (Number(y) || 0) : String(x).localeCompare(String(y), "ko", { numeric: true });
     return c * dir || a.id.localeCompare(b.id, "ko", { numeric: true });
   });
@@ -540,13 +566,17 @@ function renderVehicles(vs) {
   state.page = Math.min(state.page, pages - 1);
   const from = state.page * size;
   const shown = rows.slice(from, from + size);
+  const now = state.snapshot?.host?.time || 0;
   $("#vehicles tbody").innerHTML = shown.map((v) => `<tr class="${v.lastResult === "FAILED" ? "failed" : ""}">
     <td><input type="checkbox" data-id="${esc(v.id)}" ${state.selected.has(v.id) ? "checked" : ""}></td>
-    <td class="mono">${esc(v.id)}</td><td>${containerBadge(v.container)}</td><td>${badge(v.status || "UNKNOWN", STATUS_CLASS[v.status || "UNKNOWN"] ?? "")}</td>
+    <td class="mono">${esc(v.id)}</td><td class="attrs">${attrs(v)}</td>
+    <td>${containerBadge(v.container)}</td><td class="num">${v.container === "running" ? ago(v.startedAt, now) : ""}</td>
+    <td>${badge(v.status || "UNKNOWN", STATUS_CLASS[v.status || "UNKNOWN"] ?? "")}</td><td class="num ${stuckClass(v, now)}">${ago(v.stateSince, now)}</td>
     <td>${esc(v.currentVersion)}</td><td>${esc(v.targetVersion)}</td><td>${v.campaignId || ""}</td>
-    <td>${esc(v.edgeId)}</td><td>${v.lastResult ? badge(v.lastResult, RESULT_CLASS[v.lastResult] ?? "") : ""}</td><td class="reason" title="${esc(v.failureReason)}">${esc(v.failureReason)}</td>
+    <td>${esc(v.edgeId)}</td><td>${v.lastResult ? badge(v.lastResult, RESULT_CLASS[v.lastResult] ?? "") : ""}</td><td class="num">${ago(v.updateFinishedAt, now)}</td>
+    <td class="reason" title="${esc(v.failureReason)}">${esc(v.failureReason)}</td>
     <td class="${v.restarts ? "error" : ""}">${v.restarts}</td><td>${v.network ? badge(v.network, "warn") : ""}</td></tr>`).join("") +
-    (!rows.length ? `<tr><td colspan="12" class="empty">${vs.length ? "거르기에 맞는 차량이 없다" : "차량이 없다"}</td></tr>` : "");
+    (!rows.length ? `<tr><td colspan="16" class="empty">${vs.length ? "거르기에 맞는 차량이 없다" : "차량이 없다"}</td></tr>` : "");
   state.counts = { shown: rows.length, total: vs.length };
   state.filteredIds = rows.map((v) => v.id);
   $$("#vehicles tbody input[type=checkbox]").forEach((c) => c.addEventListener("change", () => {
