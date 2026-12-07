@@ -13,7 +13,8 @@ func TestConfigAndPresets(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	c, err := s.LoadConfig()
 	require.NoError(t, err)
-	assert.Equal(t, "io", c.SSHHost)
+	assert.Equal(t, "orbit@io", c.SSHHost)
+	assert.Equal(t, []fleet.MixEntry{DefaultMixEntry()}, c.DefaultMix)
 
 	c.SSHHost = "io-lab"
 	require.NoError(t, s.SaveConfig(c))
@@ -32,4 +33,27 @@ func TestConfigAndPresets(t *testing.T) {
 	ps, _ = s.Presets()
 	assert.Len(t, ps, 1)
 	assert.Error(t, s.SavePreset("", fleet.Spec{}))
+}
+
+func TestLastSpec(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	_, ok, err := s.LastSpec()
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	require.NoError(t, s.SaveLastSpec(fleet.Spec{Title: "LoadTest", Count: 10}))
+	spec, ok, err := s.LastSpec()
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, 10, spec.Count)
+}
+
+func TestLoadConfigFillsEmptyMix(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	c := DefaultConfig()
+	c.DefaultMix = nil
+	require.NoError(t, s.SaveConfig(c))
+	c2, err := s.LoadConfig()
+	require.NoError(t, err)
+	assert.Len(t, c2.DefaultMix, 1)
 }

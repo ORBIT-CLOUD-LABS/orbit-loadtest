@@ -23,13 +23,15 @@ type Config struct {
 	EnvFile        string `json:"envFile"`
 	ReportDir      string `json:"reportDir"`
 	RefreshSeconds int    `json:"refreshSeconds"`
+	// DefaultMix는 띄우기 화면의 차량 분포 기본값이다.
+	DefaultMix []fleet.MixEntry `json:"defaultMix"`
 }
 
 // DefaultConfig는 처음 실행할 때 쓰는 값이다.
 func DefaultConfig() Config {
 	home, _ := os.UserHomeDir()
 	return Config{
-		SSHHost:        "io",
+		SSHHost:        "orbit@io",
 		GrafanaURL:     "https://grafana.orbit-labs.space",
 		AgentImage:     "ghcr.io/orbit-cloud-labs/orbit-vehicle-agent",
 		DockerCLIImage: "docker:29-cli",
@@ -37,7 +39,13 @@ func DefaultConfig() Config {
 		EnvFile:        "/etc/orbit-loadtest/agent.env",
 		ReportDir:      filepath.Join(home, "Documents", "orbit-loadtest"),
 		RefreshSeconds: 3,
+		DefaultMix:     []fleet.MixEntry{DefaultMixEntry()},
 	}
+}
+
+// DefaultMixEntry는 차량 분포를 정하지 않았을 때 쓰는 한 줄이다.
+func DefaultMixEntry() fleet.MixEntry {
+	return fleet.MixEntry{Model: "LOADTEST", HWVersion: "hw1", Region: "KR", Factory: "LOADTEST", Percent: 100}
 }
 
 // Store는 Dir 아래 config.json, presets.json을 읽고 쓴다.
@@ -63,8 +71,25 @@ func (s Store) LoadConfig() (Config, error) {
 	if c.RefreshSeconds < 2 {
 		c.RefreshSeconds = 2
 	}
+	if len(c.DefaultMix) == 0 {
+		c.DefaultMix = []fleet.MixEntry{DefaultMixEntry()}
+	}
 	return c, nil
 }
+
+// LastSpec은 마지막으로 띄운 부하 설정을 반환한다. 없으면 ok가 false다.
+func (s Store) LastSpec() (spec fleet.Spec, ok bool, err error) {
+	if err := s.read("last.json", &spec); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return spec, false, nil
+		}
+		return spec, false, err
+	}
+	return spec, true, nil
+}
+
+// SaveLastSpec은 띄운 부하 설정을 다음 실행의 기본값으로 저장한다.
+func (s Store) SaveLastSpec(spec fleet.Spec) error { return s.write("last.json", spec) }
 
 // SaveConfig는 설정을 쓴다.
 func (s Store) SaveConfig(c Config) error { return s.write("config.json", c) }
