@@ -17,6 +17,10 @@ func TestNetemScript(t *testing.T) {
 	assert.Equal(t, 2, strings.Count(s, "echo ok"))
 	shellOK(t, s)
 
+	r, err := NetemScript([]string{"v1"}, Netem{RateKbit: 1000}, "x")
+	require.NoError(t, err)
+	assert.Contains(t, r, "netem rate 1000kbit")
+
 	_, err = NetemScript([]string{"v1"}, Netem{}, "x")
 	assert.Error(t, err)
 	_, err = NetemScript([]string{"v1"}, Netem{LossPercent: 120}, "x")
@@ -36,6 +40,15 @@ func TestOtherScripts(t *testing.T) {
 	assert.Contains(t, k, "docker start 'v1' 'v2'")
 	assert.NotContains(t, KillScript([]string{"v1"}, -1), "docker start")
 	shellOK(t, k)
+}
+
+func TestLater(t *testing.T) {
+	assert.Empty(t, Later(0, "echo x"))
+	s := Later(60, ClearNetemScript([]string{"v1"}, "x"))
+	assert.Contains(t, s, "nohup sh -c ")
+	assert.Contains(t, s, "sleep 60")
+	assert.True(t, strings.HasSuffix(s, ">/dev/null 2>&1 &\n"))
+	shellOK(t, s)
 }
 
 func shellOK(t *testing.T, script string) {
