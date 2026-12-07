@@ -57,6 +57,8 @@
           <label>제목 (영문·숫자) <input name="title" required pattern="[A-Za-z0-9]{1,24}"></label>
           <label>대수 <input name="count" type="number" min="1"></label>
           <label>유지 시간 (분, 0은 끝없음) <input name="durationMinutes" type="number" min="0"></label>
+          <label>단계 <span class="range-row"><input name="phases" type="range" min="1" max="10" step="1"><output id="phases-out">1단계</output></span></label>
+          <label>다음 단계 시작: io CPU 부하 (%) 이하 <input name="phaseLoadPercent" type="number" min="0" max="100"></label>
           <label>agent 버전 <input name="agentVersion" id="agent-version" placeholder="비우면 최신"></label>
         </div>
 
@@ -279,12 +281,15 @@
         <tr><th>roam</th><td>남한 육지 안 무작위 지점(차량 ID로 정해짐)에서 출발해 방향을 조금씩 틀며 속도(km/h)로 돌아다닌다. 위도·경도는 쓰지 않는다. agent 1.1.0 이상.</td></tr>
       </table>
 
+      <h2>단계로 나눠 띄우기</h2>
+      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올린다. 한 단계를 초당 N대로 다 띄운 뒤 30초 쉬고, io CPU 부하(1분 평균 ÷ 코어 수)가 <b>다음 단계 시작</b> 값 이하가 될 때까지 10초마다 보며 기다린다. 기다리는 동안 진행 카드에 <b>부하 대기</b>와 지금 부하가 보인다. <b>띄우기 중단</b>은 남은 차량을 띄우지 않고, 이미 뜬 차량은 그대로 둔다. 앱을 끄면 띄우기도 그 자리에서 멈춘다.</p>
+
       <h2>차량 ID</h2>
       <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올린다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위다.</p>
 
       <h2>현황 버튼</h2>
       <table>
-        <tr><th>멈추기</th><td>컨테이너만 멈춘다. 차량 상태와 받은 펌웨어는 남는다.</td></tr>
+        <tr><th>멈추기</th><td>컨테이너만 멈춘다. 차량 상태와 받은 펌웨어는 남는다. 그 묶음을 아직 띄우는 중이면 띄우기도 멈춘다(지우기도 같다).</td></tr>
         <tr><th>켜기</th><td>멈춘 차량을 다시 켠다. 이어서 동작한다.</td></tr>
         <tr><th>지우기</th><td>io의 컨테이너와 상태 볼륨을 지우고, OTA 관리자 토큰이 있으면 그 차량들을 서버 DB에서도 지운다(업데이트 결과·이벤트 함께, 캠페인 집계가 바뀜). 토큰이 없으면 서버 차량은 남는다.</td></tr>
         <tr><th>결과 요약</th><td>Markdown·CSV를 결과 저장 폴더에 <code>&lt;묶음&gt;-&lt;작성 시각&gt;</code> 이름으로 새로 저장한다. 단계별 소요 시간, Edge별·캠페인별 성공률, 분당 완료 수, 실패·재시작 차량, Grafana 링크가 들어간다.</td></tr>

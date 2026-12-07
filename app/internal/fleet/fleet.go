@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,17 @@ type Manager struct {
 	Images  Images
 	EnvFile string
 	Now     func() time.Time
+	// SettleDelay는 단계를 띄운 뒤 부하를 처음 보기까지 기다리는 시간이다.
+	// 방금 뜬 차량의 등록·첫 체크인이 부하에 잡히도록 둔다. 0이면 기본값이다.
+	SettleDelay time.Duration
+	// LoadPoll은 다음 단계를 기다리며 부하를 다시 보는 간격이다. 0이면 기본값이다.
+	LoadPoll time.Duration
 }
+
+const (
+	defaultSettleDelay = 30 * time.Second
+	defaultLoadPoll    = 10 * time.Second
+)
 
 // Progress는 띄우기 진행 상황이다.
 type Progress struct {
@@ -26,6 +37,15 @@ type Progress struct {
 	Failed  int      `json:"failed"`
 	Errors  []string `json:"errors"`
 	Done    bool     `json:"done"`
+	// Phase는 지금 띄우거나 기다리는 단계(1부터)다. Phases는 전체 단계 수다.
+	Phase  int `json:"phase"`
+	Phases int `json:"phases"`
+	// Waiting이면 다음 단계를 띄우기 전에 io 부하가 내려가기를 기다리는 중이다.
+	Waiting bool `json:"waiting"`
+	// LoadPercent는 마지막으로 읽은 io CPU 부하(1분, 코어당 %)다. 못 읽었으면 -1이다.
+	LoadPercent float64 `json:"loadPercent"`
+	// Canceled면 띄우기를 중단해 남은 차량을 띄우지 않았다.
+	Canceled bool `json:"canceled"`
 }
 
 // Prepared는 띄우기 전에 정한 묶음 이름과 차량 목록이다.
@@ -88,38 +108,57 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 		Image:        image,
 		EnvFile:      m.EnvFile,
 	}
-	prog := Progress{Batch: p.Batch, Total: len(p.Vehicles)}
+	phases := PhaseBounds(len(p.Vehicles), spec.Phases)
+	prog := Progress{Batch: p.Batch, Total: len(p.Vehicles), Phases: len(phases), LoadPercent: -1}
+	canceled := func() error {
+		prog.Canceled = true
+		prog.Waiting = false
+		prog.Done = true
+		onProgress(prog)
+		return ctx.Err()
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for start := 0; start < len(p.Vehicles); start += spec.RatePerSecond {
-		end := min(start+spec.RatePerSecond, len(p.Vehicles))
-		var script strings.Builder
-		for _, v := range p.Vehicles[start:end] {
-			// 한 초 몫은 io에서 동시에 만든다.
-			script.WriteString("( " + strings.TrimSuffix(RunScript(v, opts), "\n") + " ) &\n")
-		}
-		script.WriteString("wait\n")
-		out, err := m.Runner.Run(ctx, script.String())
-		if err != nil {
-			prog.Errors = append(prog.Errors, err.Error())
-		}
-		for _, line := range strings.Split(out, "\n") {
-			switch {
-			case strings.HasPrefix(line, "ok "):
-				prog.Started++
-			case strings.HasPrefix(line, "fail "):
-				prog.Failed++
-				if len(prog.Errors) < 20 {
-					prog.Errors = append(prog.Errors, strings.TrimPrefix(line, "fail "))
+	for pi, ph := range phases {
+		prog.Phase = pi + 1
+		for start := ph[0]; start < ph[1]; start += spec.RatePerSecond {
+			end := min(start+spec.RatePerSecond, ph[1])
+			var script strings.Builder
+			for _, v := range p.Vehicles[start:end] {
+				// 한 초 몫은 io에서 동시에 만든다.
+				script.WriteString("( " + strings.TrimSuffix(RunScript(v, opts), "\n") + " ) &\n")
+			}
+			script.WriteString("wait\n")
+			out, err := m.Runner.Run(ctx, script.String())
+			if ctx.Err() != nil {
+				return canceled()
+			}
+			if err != nil {
+				prog.Errors = append(prog.Errors, err.Error())
+			}
+			for _, line := range strings.Split(out, "\n") {
+				switch {
+				case strings.HasPrefix(line, "ok "):
+					prog.Started++
+				case strings.HasPrefix(line, "fail "):
+					prog.Failed++
+					if len(prog.Errors) < 20 {
+						prog.Errors = append(prog.Errors, strings.TrimPrefix(line, "fail "))
+					}
+				}
+			}
+			onProgress(prog)
+			if end < ph[1] {
+				select {
+				case <-ctx.Done():
+					return canceled()
+				case <-ticker.C:
 				}
 			}
 		}
-		onProgress(prog)
-		if end < len(p.Vehicles) {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case <-ticker.C:
+		if pi < len(phases)-1 && spec.PhaseLoadPercent > 0 {
+			if err := m.waitForLoad(ctx, float64(spec.PhaseLoadPercent), &prog, onProgress); err != nil {
+				return canceled()
 			}
 		}
 	}
@@ -131,6 +170,81 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 	prog.Done = true
 	onProgress(prog)
 	return nil
+}
+
+// PhaseBounds는 count대를 phases개 단계로 고르게 나눈 [시작, 끝) 구간이다.
+// 앞 단계가 한 대씩 더 많다. phases가 1 이하이거나 count보다 크면 맞춘다.
+func PhaseBounds(count, phases int) [][2]int {
+	phases = max(1, min(phases, count))
+	out := make([][2]int, 0, phases)
+	start := 0
+	for i := range phases {
+		size := count / phases
+		if i < count%phases {
+			size++
+		}
+		out = append(out, [2]int{start, start + size})
+		start += size
+	}
+	return out
+}
+
+// waitForLoad는 io CPU 부하(1분, 코어당 %)가 limit 이하가 될 때까지 기다린다.
+// 방금 띄운 차량이 부하에 잡히도록 SettleDelay를 먼저 쉰다. 부하를 못 읽으면
+// (io가 바빠 SSH가 늦는 때) 내려가지 않은 것으로 보고 계속 기다린다.
+func (m *Manager) waitForLoad(ctx context.Context, limit float64, prog *Progress, onProgress func(Progress)) error {
+	settle, poll := m.SettleDelay, m.LoadPoll
+	if settle == 0 {
+		settle = defaultSettleDelay
+	}
+	if poll == 0 {
+		poll = defaultLoadPoll
+	}
+	prog.Waiting = true
+	onProgress(*prog)
+	wait := settle
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = poll
+		pct, err := m.loadPercent(ctx)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		prog.LoadPercent = -1
+		if err == nil {
+			prog.LoadPercent = pct
+		}
+		if err == nil && pct <= limit {
+			prog.Waiting = false
+			onProgress(*prog)
+			return nil
+		}
+		onProgress(*prog)
+	}
+}
+
+// loadPercent는 io의 1분 부하를 코어 수로 나눈 백분율이다.
+func (m *Manager) loadPercent(ctx context.Context) (float64, error) {
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	out, err := m.Runner.Run(rctx, LoadScript)
+	if err != nil {
+		return 0, err
+	}
+	f := strings.Fields(out)
+	if len(f) < 2 {
+		return 0, fmt.Errorf("부하를 읽지 못했다: %q", out)
+	}
+	load, err1 := strconv.ParseFloat(f[0], 64)
+	cpus, err2 := strconv.Atoi(f[len(f)-1])
+	if err1 != nil || err2 != nil || cpus <= 0 {
+		return 0, fmt.Errorf("부하를 읽지 못했다: %q", out)
+	}
+	return load * 100 / float64(cpus), nil
 }
 
 // Status는 현황을 읽는다.

@@ -255,6 +255,17 @@ const (
 	sectionHost       = "#host"
 )
 
+// LoadScript는 1분 부하와 코어 수를 "<부하> <코어>"로 찍는다. 단계 사이에
+// 부하를 볼 때 쓰며, 현황(StatusScript)보다 훨씬 가볍다.
+const LoadScript = "echo $(cut -d' ' -f1 /proc/loadavg) $(nproc)\n"
+
+// readTemp는 CPU 패키지 온도를 "temp <밀리도> <위험 밀리도>"로 찍는다. Intel
+// coretemp의 "Package id 0"을 먼저 보고, 없으면 x86_pkg_temp 열 영역을 본다
+// (위험 온도 0 = 모름). 둘 다 없으면 아무것도 찍지 않는다.
+const readTemp = `t=$(for h in /sys/class/hwmon/hwmon*; do [ "$(cat "$h/name" 2>/dev/null)" = coretemp ] || continue; for l in "$h"/temp*_label; do [ "$(cat "$l" 2>/dev/null)" = "Package id 0" ] || continue; b=${l%_label}; echo "temp $(cat "${b}_input") $(cat "${b}_crit" 2>/dev/null || echo 0)"; done; done | head -1); ` +
+	`[ -n "$t" ] || t=$(for z in /sys/class/thermal/thermal_zone*; do [ "$(cat "$z/type" 2>/dev/null)" = x86_pkg_temp ] && echo "temp $(cat "$z/temp") 0"; done | head -1); ` +
+	`[ -z "$t" ] || echo "$t"`
+
 // StatusScript는 컨테이너 목록, 재시작 수, 차량 상태 파일, io 자원을 한 번에
 // 읽는다. 상태 파일은 볼륨 폴더를 읽기 전용으로 붙인 보조 컨테이너 하나로
 // 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
@@ -279,6 +290,7 @@ func StatusScript(dockerCLI string) string {
 		"grep -E '^(MemTotal|MemAvailable):' /proc/meminfo",
 		`df -P -B1 "$root" | tail -1`,
 		`awk -F'[: ]+' 'NR>2 && $2 !~ /^(lo|docker|br-|veth)/ {rx+=$3; tx+=$11} END {print "net", rx, tx}' /proc/net/dev`,
+		readTemp,
 		"date +%s",
 		"",
 	}, "\n")

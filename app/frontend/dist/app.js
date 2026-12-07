@@ -62,6 +62,8 @@ const HELP = {
   "[name=initialVersion]": "차량이 처음 등록할 때 알리는 펌웨어 버전. 캠페인의 대상 버전보다 낮아야 업데이트를 받는다.",
   "[name=checkInInterval]": "서버가 다음 체크인 시각을 주지 않거나 체크인이 실패했을 때만 쓰는 주기(초).",
   "[name=ratePerSecond]": "1초에 새로 띄우는 차량 수. 크게 하면 등록 요청이 한꺼번에 몰린다.",
+  "[name=phases]": "대수를 몇 단계로 나눠 띄울지. 한 단계를 다 띄우면 io 부하가 내려갈 때까지 기다렸다가 다음 단계를 띄운다. 1이면 나누지 않는다.",
+  "[name=phaseLoadPercent]": "다음 단계를 띄우는 기준. io CPU 부하(1분 평균을 코어 수로 나눈 %)가 이 값 이하가 되면 시작한다. 단계를 띄운 뒤 30초 쉬고 10초마다 본다. 0이면 기다리지 않는다.",
   "[name=memoryMb]": "컨테이너 하나의 메모리 상한(MB). 실제 사용은 대기 중 약 10MB, 다운로드 중에는 더 쓴다.",
   "[name=cpus]": "컨테이너 하나가 쓸 수 있는 CPU 코어 수(0.2 = 한 코어의 20%).",
   "[name=locationMode]": "fixed: 한 자리. wander: 출발점 둘레 반경 안. route: 서울·대전·부산 경로를 오감. roam: 남한 육지 안 무작위 출발·이동.",
@@ -192,17 +194,22 @@ function updateLaunchHints() {
   const rate = parseInt(f.elements.ratePerSecond.value || "0", 10) || 0;
   const mem = parseInt(f.elements.memoryMb.value || "0", 10) || 0;
   const dur = parseInt(f.elements.durationMinutes.value || "0", 10) || 0;
+  const phases = Math.max(1, Math.min(parseInt(f.elements.phases.value || "1", 10) || 1, Math.max(count, 1)));
+  const perPhase = Math.ceil(count / phases);
+  $("#phases-out").textContent = phases > 1 ? `${phases}단계 · 단계당 ${perPhase.toLocaleString()}대` : "1단계 (나누지 않음)";
+  f.elements.phaseLoadPercent.closest("label").classList.toggle("off", phases <= 1);
   const secs = rate > 0 ? Math.ceil(count / rate) : 0;
   const t = secs >= 60 ? `${Math.floor(secs / 60)}분 ${secs % 60}초` : `${secs}초`;
+  const wait = phases > 1 && parseInt(f.elements.phaseLoadPercent.value || "0", 10) > 0 ? " + 단계 사이 부하 대기" : "";
   $("#launch-est").textContent = count > 0
-    ? `${count.toLocaleString()}대 · 띄우는 데 약 ${t} · 메모리 상한 합 ${bytes(count * mem * 1024 * 1024)} · ${dur ? dur + "분 뒤 자동 멈춤" : "끝없음"}`
+    ? `${count.toLocaleString()}대 · 띄우는 데 약 ${t}${wait} · 메모리 상한 합 ${bytes(count * mem * 1024 * 1024)} · ${dur ? dur + "분 뒤 자동 멈춤" : "끝없음"}`
     : "";
 }
 $("#launch-form").addEventListener("input", updateLaunchHints);
 $("#mix-add").addEventListener("click", () => addMixRow({ model: "", hwVersion: "", region: "", factory: "", percent: 0 }));
 
 // ---- 띄우기 값 ----
-const numFields = ["count", "checkInInterval", "ratePerSecond", "durationMinutes", "memoryMb"];
+const numFields = ["count", "checkInInterval", "ratePerSecond", "phases", "phaseLoadPercent", "durationMinutes", "memoryMb"];
 
 function readSpec() {
   const f = $("#launch-form");
@@ -258,7 +265,7 @@ $("#launch-form").elements.locationMode.addEventListener("change", updateLocatio
 // 띄우기 기본값이다. agent 버전을 비우면 앱이 GHCR 최신 버전을 쓴다.
 const DEFAULT_SPEC = {
   title: "LoadTest", count: 10, durationMinutes: 30, agentVersion: "",
-  initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, memoryMb: 64, cpus: 0.2,
+  initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, phases: 1, phaseLoadPercent: 70, memoryMb: 64, cpus: 0.2,
   locationMode: "fixed", latitude: "", longitude: "", wanderRadiusKm: "", routeSpeedKmh: "", roamSpeedKmh: "",
 };
 
@@ -328,7 +335,10 @@ $("#launch").addEventListener("click", async () => {
   const sum = spec.mix.reduce((a, m) => a + m.percent, 0);
   if (sum !== 100) return alertMsg("#launch-msg", `분포 비율 합이 ${sum}%다. 100으로 맞춘다`, true);
   const ver = spec.agentVersion || "최신";
-  if (!(await ask(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`, "띄우기"))) return;
+  const phaseText = spec.phases > 1
+    ? `${spec.phases}단계로 나눠${spec.phaseLoadPercent > 0 ? ` (단계 사이 io CPU 부하 ${spec.phaseLoadPercent}% 이하까지 대기)` : ""} `
+    : "";
+  if (!(await ask(`${spec.count}대를 ${phaseText}초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`, "띄우기"))) return;
   $("#launch").disabled = true;
   try {
     const batch = await api().Launch(spec);
@@ -342,13 +352,29 @@ $("#launch").addEventListener("click", async () => {
 window.runtime.EventsOn("launch:progress", (p) => {
   const pct = p.total ? Math.round((p.started + p.failed) * 100 / p.total) : 100;
   const errs = p.errors || [];
-  const st = p.done ? (p.failed ? `<span class="badge warn">끝 · 실패 있음</span>` : `<span class="badge ok">끝</span>`) : `<span class="badge busy">띄우는 중</span>`;
+  const st = p.canceled ? `<span class="badge warn">중단됨</span>`
+    : p.done ? (p.failed ? `<span class="badge warn">끝 · 실패 있음</span>` : `<span class="badge ok">끝</span>`)
+    : p.waiting ? `<span class="badge busy">부하 대기</span>`
+    : `<span class="badge busy">띄우는 중</span>`;
+  const phase = p.phases > 1 ? ` · ${p.phase}/${p.phases}단계` : "";
+  const load = p.loadPercent >= 0 ? ` · io CPU 부하 ${p.loadPercent.toFixed(0)}%` : p.waiting ? " · io 부하 읽는 중" : "";
+  const cancelBtn = p.done ? "" : `<button type="button" class="danger" data-cancel-launch="${esc(p.batch)}">띄우기 중단</button>`;
   $("#launch-progress").innerHTML = `
     <div class="progress-head"><b>${esc(p.batch)}</b> ${st}
-      <span class="sub">${(p.started + p.failed).toLocaleString()} / ${p.total.toLocaleString()} · 성공 ${p.started.toLocaleString()} · 실패 ${p.failed.toLocaleString()}</span></div>
+      <span class="sub">${(p.started + p.failed).toLocaleString()} / ${p.total.toLocaleString()} · 성공 ${p.started.toLocaleString()} · 실패 ${p.failed.toLocaleString()}${phase}${load}</span>
+      ${cancelBtn}</div>
     <div class="meter big"><i style="width:${pct}%"></i></div>
     ${errs.length ? `<details class="errs"><summary>오류 ${errs.length}건</summary>${errs.slice(-50).map((e) => `<div class="error">${esc(e)}</div>`).join("")}</details>` : ""}`;
   if (p.done) $("#launch").disabled = false;
+});
+
+// 띄우기 중단: 남은 차량을 띄우지 않는다. 이미 뜬 차량은 현황에서 멈추거나 지운다.
+$("#launch-progress").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-cancel-launch]");
+  if (!b) return;
+  if (!(await ask(`${b.dataset.cancelLaunch} 띄우기를 중단할까요? 이미 뜬 차량은 그대로 돈다.`, "중단"))) return;
+  b.disabled = true;
+  await api().CancelLaunch(b.dataset.cancelLaunch);
 });
 
 // ---- 현황 ----
@@ -383,14 +409,14 @@ async function refresh() {
 const NIC_MBPS = 1000;
 
 // meter는 값 카드에 사용률 막대를 붙인다. 70% 이상은 주의, 90% 이상은 위험으로
-// 색과 글자를 함께 바꾼다(색만으로 구분하지 않음).
-function meter(label, pct, text) {
+// 색과 글자를 함께 바꾼다(색만으로 구분하지 않음). big을 주면 큰 글자를 비율 대신 그 값으로 쓴다.
+function meter(label, pct, text, big) {
   const p = Math.max(0, Math.min(100, pct || 0));
   const level = p >= 90 ? "crit" : p >= 70 ? "warn" : "ok";
   const tag = level === "crit" ? `<span class="lvl crit">▲ 위험</span>` : level === "warn" ? `<span class="lvl warn">▲ 주의</span>` : "";
   return `<div class="card meter-card lv-${level}" title="${esc(label)} ${p.toFixed(0)}%">
     <div class="k">${esc(label)} ${tag}</div>
-    <div class="v"><span class="pct">${p.toFixed(0)}%</span> <span class="sub">${text}</span></div>
+    <div class="v"><span class="pct">${big ?? `${p.toFixed(0)}%`}</span> <span class="sub">${text}</span></div>
     <div class="meter" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.toFixed(0)}"><i style="width:${p}%"></i></div>
   </div>`;
 }
@@ -413,7 +439,21 @@ function renderHost(h) {
     ${meter("메모리", pct(memUsed, h.memTotalBytes), `${bytes(memUsed)} / ${bytes(h.memTotalBytes)}`)}
     ${meter("디스크(Docker)", pct(h.diskUsedBytes, h.diskTotalBytes), `${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}`)}
     ${net}
+    ${tempCard(h)}
     ${vehicleCard(state.snapshot.vehicles || [])}`;
+}
+
+// TEMP_CRIT_C는 CPU가 위험 온도를 알려 주지 않을 때 쓰는 기준이다(Intel 데스크톱 TjMax 100°C).
+const TEMP_CRIT_C = 100;
+
+// tempCard는 CPU 패키지 온도를 위험 온도 대비 비율로 보인다. 70%·90%에서
+// 주의·위험이 되니 위험 온도 100°C면 70°C·90°C다.
+function tempCard(h) {
+  if (!(h.tempC > 0)) {
+    return `<div class="card"><div class="k">CPU 온도</div><div class="v">-</div><div class="sub">io에서 온도 센서를 읽지 못함</div></div>`;
+  }
+  const crit = h.tempCritC > 0 ? h.tempCritC : TEMP_CRIT_C;
+  return meter("CPU 온도", (h.tempC * 100) / crit, `위험 ${crit.toFixed(0)}°C`, `${h.tempC.toFixed(0)}°C`);
 }
 
 function vehicleCard(vs) {
