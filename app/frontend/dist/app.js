@@ -371,8 +371,7 @@ async function loadSettings() {
   for (const el of f.elements) if (el.name) el.value = c[el.name] ?? "";
   const m = c.defaultMix?.[0] || {};
   $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
-  const has = await api().HasGrafanaToken();
-  $("#token-state").textContent = has ? "저장됨" : "없음 (Grafana 구간 표시를 건너뜀)";
+  await showTokenState();
 }
 $("#settings-save").addEventListener("click", async () => {
   const c = { ...state.config };
@@ -395,14 +394,26 @@ $("#conn-check").addEventListener("click", async () => {
     alertMsg("#settings-msg", `Docker ${out.trim().replace("\n", ", ")}`);
   } catch (e) { alertMsg("#settings-msg", errText(e), true); }
 });
+async function showTokenState(note = "") {
+  const el = $("#token-state");
+  try {
+    const has = await api().HasGrafanaToken();
+    el.textContent = has ? `저장됨${note}` : "없음 (Grafana 구간 표시를 건너뜀)";
+    el.classList.toggle("ok", has);
+    el.classList.remove("error");
+  } catch (e) {
+    el.textContent = `키체인 확인 실패: ${errText(e)}`;
+    el.classList.add("error");
+  }
+}
 $("#token-save").addEventListener("click", async () => {
   const t = $("#token").value.trim();
-  if (!t) return;
+  if (!t) return alertMsg("#token-state", "토큰을 넣는다", true);
   try {
     await api().SetGrafanaToken(t);
     $("#token").value = "";
-    loadSettings();
-  } catch (e) { $("#token-state").textContent = errText(e); }
+    await showTokenState(` (${new Date().toLocaleTimeString()}에 저장)`);
+  } catch (e) { alertMsg("#token-state", `키체인 저장 실패: ${errText(e)}`, true); }
 });
 
 function startTimer() {

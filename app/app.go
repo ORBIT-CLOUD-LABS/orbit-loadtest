@@ -90,10 +90,13 @@ func (a *App) SaveConfig(c store.Config) error {
 	return nil
 }
 
-// HasGrafanaToken은 키체인에 토큰이 있는지 알려 준다.
-func (a *App) HasGrafanaToken() bool {
+// HasGrafanaToken은 키체인에 토큰이 있는지 알려 준다. 키체인을 읽지 못하면 오류를 돌려준다.
+func (a *App) HasGrafanaToken() (bool, error) {
 	t, err := keychain.Get()
-	return err == nil && t != ""
+	if err != nil {
+		return false, err
+	}
+	return t != "", nil
 }
 
 // SetGrafanaToken은 Grafana 서비스 계정 토큰을 키체인에 저장한다.
