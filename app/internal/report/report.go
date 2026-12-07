@@ -269,6 +269,9 @@ func Markdown(in Input) string {
 		row("CPU 부하(1분)", fmt.Sprintf("%.2f / %d코어", h.Load1, h.CPUs))
 		row("메모리 사용", fmt.Sprintf("%s / %s", gb(h.MemTotalBytes-h.MemAvailBytes), gb(h.MemTotalBytes)))
 		row("디스크(Docker) 사용", fmt.Sprintf("%s / %s", gb(h.DiskUsedBytes), gb(h.DiskTotalBytes)))
+		if h.TempC > 0 {
+			row("CPU 온도", fmt.Sprintf("%.0f°C", h.TempC))
+		}
 	}
 	return b.String()
 }

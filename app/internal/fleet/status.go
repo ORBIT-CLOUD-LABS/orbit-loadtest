@@ -76,7 +76,11 @@ type Host struct {
 	DiskUsedBytes  int64   `json:"diskUsedBytes"`
 	NetRxBytes     int64   `json:"netRxBytes"`
 	NetTxBytes     int64   `json:"netTxBytes"`
-	Time           int64   `json:"time"`
+	// TempC는 CPU 패키지 온도(섭씨)다. 센서를 못 읽으면 0이다.
+	TempC float64 `json:"tempC"`
+	// TempCritC는 CPU가 알려 준 위험 온도다. 모르면 0이다.
+	TempCritC float64 `json:"tempCritC"`
+	Time      int64   `json:"time"`
 }
 
 // Snapshot은 현황 한 번 읽은 결과다.
@@ -267,6 +271,10 @@ func parseHost(lines []string) Host {
 		case f[0] == "MemAvailable:" && len(f) >= 2:
 			kb, _ := strconv.ParseInt(f[1], 10, 64)
 			h.MemAvailBytes = kb * 1024
+		case f[0] == "temp" && len(f) >= 3:
+			milli, _ := strconv.ParseFloat(f[1], 64)
+			crit, _ := strconv.ParseFloat(f[2], 64)
+			h.TempC, h.TempCritC = milli/1000, crit/1000
 		case f[0] == "net" && len(f) >= 3:
 			h.NetRxBytes, _ = strconv.ParseInt(f[1], 10, 64)
 			h.NetTxBytes, _ = strconv.ParseInt(f[2], 10, 64)

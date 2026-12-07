@@ -383,14 +383,14 @@ async function refresh() {
 const NIC_MBPS = 1000;
 
 // meter는 값 카드에 사용률 막대를 붙인다. 70% 이상은 주의, 90% 이상은 위험으로
-// 색과 글자를 함께 바꾼다(색만으로 구분하지 않음).
-function meter(label, pct, text) {
+// 색과 글자를 함께 바꾼다(색만으로 구분하지 않음). big을 주면 큰 글자를 비율 대신 그 값으로 쓴다.
+function meter(label, pct, text, big) {
   const p = Math.max(0, Math.min(100, pct || 0));
   const level = p >= 90 ? "crit" : p >= 70 ? "warn" : "ok";
   const tag = level === "crit" ? `<span class="lvl crit">▲ 위험</span>` : level === "warn" ? `<span class="lvl warn">▲ 주의</span>` : "";
   return `<div class="card meter-card lv-${level}" title="${esc(label)} ${p.toFixed(0)}%">
     <div class="k">${esc(label)} ${tag}</div>
-    <div class="v"><span class="pct">${p.toFixed(0)}%</span> <span class="sub">${text}</span></div>
+    <div class="v"><span class="pct">${big ?? `${p.toFixed(0)}%`}</span> <span class="sub">${text}</span></div>
     <div class="meter" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.toFixed(0)}"><i style="width:${p}%"></i></div>
   </div>`;
 }
@@ -413,7 +413,21 @@ function renderHost(h) {
     ${meter("메모리", pct(memUsed, h.memTotalBytes), `${bytes(memUsed)} / ${bytes(h.memTotalBytes)}`)}
     ${meter("디스크(Docker)", pct(h.diskUsedBytes, h.diskTotalBytes), `${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}`)}
     ${net}
+    ${tempCard(h)}
     ${vehicleCard(state.snapshot.vehicles || [])}`;
+}
+
+// TEMP_CRIT_C는 CPU가 위험 온도를 알려 주지 않을 때 쓰는 기준이다(Intel 데스크톱 TjMax 100°C).
+const TEMP_CRIT_C = 100;
+
+// tempCard는 CPU 패키지 온도를 위험 온도 대비 비율로 보인다. 70%·90%에서
+// 주의·위험이 되니 위험 온도 100°C면 70°C·90°C다.
+function tempCard(h) {
+  if (!(h.tempC > 0)) {
+    return `<div class="card"><div class="k">CPU 온도</div><div class="v">-</div><div class="sub">io에서 온도 센서를 읽지 못함</div></div>`;
+  }
+  const crit = h.tempCritC > 0 ? h.tempCritC : TEMP_CRIT_C;
+  return meter("CPU 온도", (h.tempC * 100) / crit, `위험 ${crit.toFixed(0)}°C`, `${h.tempC.toFixed(0)}°C`);
 }
 
 function vehicleCard(vs) {

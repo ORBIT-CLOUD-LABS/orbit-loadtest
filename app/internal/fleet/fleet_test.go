@@ -229,6 +229,7 @@ MemTotal:       32768000 kB
 MemAvailable:   30000000 kB
 /dev/nvme0n1p2 500000000000 120000000000 380000000000 24% /
 net 1000 2000
+temp 61000 100000
 1796605200
 `
 
@@ -281,6 +282,8 @@ func TestParseStatus(t *testing.T) {
 	assert.Equal(t, int64(120000000000), h.DiskUsedBytes)
 	assert.Equal(t, int64(1000), h.NetRxBytes)
 	assert.Equal(t, int64(2000), h.NetTxBytes)
+	assert.InDelta(t, 61.0, h.TempC, 0.001)
+	assert.InDelta(t, 100.0, h.TempCritC, 0.001)
 	assert.Equal(t, int64(1796605200), h.Time)
 
 	assert.Equal(t, map[int]int{0: 2, 1: 1, 2: 0}, NetworkUsage(s))
