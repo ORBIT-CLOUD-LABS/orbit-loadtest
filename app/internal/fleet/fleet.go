@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -22,11 +23,15 @@ type Manager struct {
 	SettleDelay time.Duration
 	// LoadPoll은 다음 단계를 기다리며 부하를 다시 보는 간격이다. 0이면 기본값이다.
 	LoadPoll time.Duration
+	// PhaseMaxWait는 단계 사이에 기다리는 최대 시간이다. 계속 죽는 차량이 있어도
+	// 다음 단계로 넘어가도록 둔다. 0이면 기본값이다.
+	PhaseMaxWait time.Duration
 }
 
 const (
-	defaultSettleDelay = 30 * time.Second
-	defaultLoadPoll    = 10 * time.Second
+	defaultSettleDelay  = 30 * time.Second
+	defaultLoadPoll     = 10 * time.Second
+	defaultPhaseMaxWait = 5 * time.Minute
 )
 
 // Progress는 띄우기 진행 상황이다.
@@ -44,6 +49,11 @@ type Progress struct {
 	Waiting bool `json:"waiting"`
 	// LoadPercent는 마지막으로 읽은 io CPU 부하(1분, 코어당 %)다. 못 읽었으면 -1이다.
 	LoadPercent float64 `json:"loadPercent"`
+	// Restarting은 단계 사이에 마지막으로 센 이 묶음의 재시작 중 컨테이너 수다. 못 셌으면 -1이다.
+	Restarting int `json:"restarting"`
+	// PinnedHost는 컨테이너 /etc/hosts에 고정한 OTA 서버 "이름:IP"다. 비었으면
+	// io에서 이름을 못 풀어 차량이 Docker 내장 DNS로 조회한다.
+	PinnedHost string `json:"pinnedHost"`
 	// Canceled면 띄우기를 중단해 남은 차량을 띄우지 않았다.
 	Canceled bool `json:"canceled"`
 }
@@ -92,7 +102,9 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 	for _, n := range p.networks {
 		setup.WriteString(CreateNetworkScript(n))
 	}
-	if _, err := m.Runner.Run(ctx, setup.String()); err != nil {
+	setup.WriteString(OTAHostScript(m.EnvFile))
+	setupOut, err := m.Runner.Run(ctx, setup.String())
+	if err != nil {
 		return fmt.Errorf("이미지·네트워크 준비: %w", err)
 	}
 
@@ -109,7 +121,11 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 		EnvFile:      m.EnvFile,
 	}
 	phases := PhaseBounds(len(p.Vehicles), spec.Phases)
-	prog := Progress{Batch: p.Batch, Total: len(p.Vehicles), Phases: len(phases), LoadPercent: -1}
+	prog := Progress{Batch: p.Batch, Total: len(p.Vehicles), Phases: len(phases), LoadPercent: -1, Restarting: -1}
+	if host, ok := parseOTAHost(setupOut); ok {
+		opts.AddHosts = []string{host}
+		prog.PinnedHost = host
+	}
 	canceled := func() error {
 		prog.Canceled = true
 		prog.Waiting = false
@@ -157,7 +173,7 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 			}
 		}
 		if pi < len(phases)-1 && spec.PhaseLoadPercent > 0 {
-			if err := m.waitForLoad(ctx, float64(spec.PhaseLoadPercent), &prog, onProgress); err != nil {
+			if err := m.waitForPhase(ctx, p.Batch, float64(spec.PhaseLoadPercent), &prog, onProgress); err != nil {
 				return canceled()
 			}
 		}
@@ -170,6 +186,17 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 	prog.Done = true
 	onProgress(prog)
 	return nil
+}
+
+// parseOTAHost는 OTAHostScript가 찍은 "<이름> <IP>" 줄을 "이름:IP"로 바꾼다.
+func parseOTAHost(out string) (string, bool) {
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && net.ParseIP(f[1]) != nil {
+			return f[0] + ":" + f[1], true
+		}
+	}
+	return "", false
 }
 
 // PhaseBounds는 count대를 phases개 단계로 고르게 나눈 [시작, 끝) 구간이다.
@@ -189,17 +216,23 @@ func PhaseBounds(count, phases int) [][2]int {
 	return out
 }
 
-// waitForLoad는 io CPU 부하(1분, 코어당 %)가 limit 이하가 될 때까지 기다린다.
-// 방금 띄운 차량이 부하에 잡히도록 SettleDelay를 먼저 쉰다. 부하를 못 읽으면
-// (io가 바빠 SSH가 늦는 때) 내려가지 않은 것으로 보고 계속 기다린다.
-func (m *Manager) waitForLoad(ctx context.Context, limit float64, prog *Progress, onProgress func(Progress)) error {
-	settle, poll := m.SettleDelay, m.LoadPoll
+// waitForPhase는 io CPU 부하(1분, 코어당 %)가 limit 이하이고 이 묶음에 재시작 중인
+// 컨테이너가 없을 때까지 기다린다. 재시작 대기 중인 컨테이너는 CPU를 거의 쓰지 않아
+// 부하만 보면 다시 뜰 차량을 남긴 채 다음 단계를 띄운다. 방금 띄운 차량이 잡히도록
+// SettleDelay를 먼저 쉰다. 읽지 못하면 조건을 못 채운 것으로 보고, PhaseMaxWait를
+// 넘기면 오류에 남기고 다음 단계로 간다.
+func (m *Manager) waitForPhase(ctx context.Context, batch string, limit float64, prog *Progress, onProgress func(Progress)) error {
+	settle, poll, maxWait := m.SettleDelay, m.LoadPoll, m.PhaseMaxWait
 	if settle == 0 {
 		settle = defaultSettleDelay
 	}
 	if poll == 0 {
 		poll = defaultLoadPoll
 	}
+	if maxWait == 0 {
+		maxWait = defaultPhaseMaxWait
+	}
+	deadline := time.Now().Add(maxWait)
 	prog.Waiting = true
 	onProgress(*prog)
 	wait := settle
@@ -210,15 +243,22 @@ func (m *Manager) waitForLoad(ctx context.Context, limit float64, prog *Progress
 		case <-time.After(wait):
 		}
 		wait = poll
-		pct, err := m.loadPercent(ctx)
+		pct, restarting, err := m.phaseCheck(ctx, batch)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		prog.LoadPercent = -1
+		prog.LoadPercent, prog.Restarting = -1, -1
 		if err == nil {
-			prog.LoadPercent = pct
+			prog.LoadPercent, prog.Restarting = pct, restarting
 		}
-		if err == nil && pct <= limit {
+		ready := err == nil && pct <= limit && restarting == 0
+		if !ready && !time.Now().Before(deadline) {
+			prog.Errors = append(prog.Errors, fmt.Sprintf("%d단계 뒤 %s 기다려도 조건을 못 채워 다음 단계로 넘어감 (부하 %s, 재시작 중 %s)",
+				prog.Phase, maxWait, fmtOrUnknown(prog.LoadPercent >= 0, fmt.Sprintf("%.0f%%", prog.LoadPercent)),
+				fmtOrUnknown(prog.Restarting >= 0, strconv.Itoa(prog.Restarting))))
+			ready = true
+		}
+		if ready {
 			prog.Waiting = false
 			onProgress(*prog)
 			return nil
@@ -227,24 +267,33 @@ func (m *Manager) waitForLoad(ctx context.Context, limit float64, prog *Progress
 	}
 }
 
-// loadPercent는 io의 1분 부하를 코어 수로 나눈 백분율이다.
-func (m *Manager) loadPercent(ctx context.Context) (float64, error) {
+func fmtOrUnknown(ok bool, s string) string {
+	if ok {
+		return s
+	}
+	return "모름"
+}
+
+// phaseCheck는 io의 1분 부하를 코어 수로 나눈 백분율과 묶음의 재시작 중 컨테이너 수다.
+func (m *Manager) phaseCheck(ctx context.Context, batch string) (float64, int, error) {
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := m.Runner.Run(rctx, LoadScript)
+	out, err := m.Runner.Run(rctx, PhaseCheckScript(batch))
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
+	bad := fmt.Errorf("부하를 읽지 못했다: %q", out)
 	f := strings.Fields(out)
-	if len(f) < 2 {
-		return 0, fmt.Errorf("부하를 읽지 못했다: %q", out)
+	if len(f) != 3 {
+		return 0, 0, bad
 	}
 	load, err1 := strconv.ParseFloat(f[0], 64)
-	cpus, err2 := strconv.Atoi(f[len(f)-1])
-	if err1 != nil || err2 != nil || cpus <= 0 {
-		return 0, fmt.Errorf("부하를 읽지 못했다: %q", out)
+	cpus, err2 := strconv.Atoi(f[1])
+	restarting, err3 := strconv.Atoi(f[2])
+	if err1 != nil || err2 != nil || err3 != nil || cpus <= 0 {
+		return 0, 0, bad
 	}
-	return load * 100 / float64(cpus), nil
+	return load * 100 / float64(cpus), restarting, nil
 }
 
 // Status는 현황을 읽는다.
