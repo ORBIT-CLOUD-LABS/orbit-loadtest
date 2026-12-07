@@ -12,6 +12,7 @@ import (
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ghcr"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/keychain"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
@@ -89,10 +90,13 @@ func (a *App) SaveConfig(c store.Config) error {
 	return nil
 }
 
-// HasGrafanaToken은 키체인에 토큰이 있는지 알려 준다.
-func (a *App) HasGrafanaToken() bool {
+// HasGrafanaToken은 키체인에 토큰이 있는지 알려 준다. 키체인을 읽지 못하면 오류를 돌려준다.
+func (a *App) HasGrafanaToken() (bool, error) {
 	t, err := keychain.Get()
-	return err == nil && t != ""
+	if err != nil {
+		return false, err
+	}
+	return t != "", nil
 }
 
 // SetGrafanaToken은 Grafana 서비스 계정 토큰을 키체인에 저장한다.
@@ -104,7 +108,7 @@ func (a *App) CheckConnection() (string, error) {
 	defer cancel()
 	out, err := a.runner().Run(ctx, "docker version --format '{{.Server.Version}}'; test -r "+remote.Quote(a.config().EnvFile)+" && echo env-ok || echo env-missing\n")
 	if err != nil {
-		return "", fmt.Errorf("%w (인증서가 만료됐으면 orbit-ssh-cert.sh를 다시 실행한다)", err)
+		return "", fmt.Errorf("%w (키 접속이 안 되면 ssh-copy-id로 Mac 키를 io에 등록한다)", err)
 	}
 	return out, nil
 }
@@ -120,17 +124,44 @@ func (a *App) SavePreset(name string, spec fleet.Spec) error { return a.store.Sa
 // DeletePreset은 프리셋을 지운다.
 func (a *App) DeletePreset(name string) error { return a.store.DeletePreset(name) }
 
+// LastSpec은 마지막으로 띄운 부하 설정을 반환한다. 처음이면 nil이다.
+func (a *App) LastSpec() (*fleet.Spec, error) {
+	spec, ok, err := a.store.LastSpec()
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &spec, nil
+}
+
+// LatestAgentVersion은 GHCR에 올라간 agent 이미지의 가장 높은 버전을 반환한다.
+func (a *App) LatestAgentVersion() (string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	return ghcr.Client{}.LatestVersion(ctx, a.config().AgentImage)
+}
+
 // ---- 띄우기 ----
 
 // Launch는 묶음 이름을 정해 바로 반환하고, 띄우기는 뒤에서 진행한다. 진행은
-// launch:progress 이벤트로 보낸다.
+// launch:progress 이벤트로 보낸다. agent 버전이 비어 있으면 GHCR 최신 버전을 쓴다.
 func (a *App) Launch(spec fleet.Spec) (string, error) {
+	asEntered := spec
+	if spec.AgentVersion == "" {
+		v, err := a.LatestAgentVersion()
+		if err != nil {
+			return "", fmt.Errorf("agent 최신 버전을 찾지 못했다, 버전을 직접 넣는다: %w", err)
+		}
+		spec.AgentVersion = v
+	}
 	m := a.manager()
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	p, err := m.Prepare(ctx, spec)
 	cancel()
 	if err != nil {
 		return "", err
+	}
+	if err := a.store.SaveLastSpec(asEntered); err != nil {
+		runtime.LogWarningf(a.ctx, "save last spec: %v", err)
 	}
 	annotationID := ""
 	if g, ok := a.grafana(); ok {

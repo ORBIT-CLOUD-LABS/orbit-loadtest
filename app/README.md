@@ -7,7 +7,7 @@ io에서 차량 에이전트(`orbit-vehicle-agent`)를 차량마다 Docker 컨�
 
 ```
 Mac 앱 (Go + Wails)
-  └ ssh (Vault SSH 인증서) ─▶ io
+  └ ssh orbit@io (키 접속) ─▶ io
        ├ 네트워크 fleet-0, fleet-1 … (172.30.x.0/22, 1,000대씩)
        ├ 볼륨 orbit-lt-<차량ID>  (/data, 상태 파일 state.json)
        ├ 컨테이너 <차량ID>       (--env-file /etc/orbit-loadtest/agent.env)
@@ -57,9 +57,17 @@ xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
 
 ### 처음 설정
 
-1. Vault SSH 인증서를 받는다(`orbit-infrastructure/scripts/orbit-ssh-cert.sh`). `ssh io`처럼 이름 하나로 io에 들어가지는지 확인한다.
-2. 앱 `설정`에서 SSH 호스트(기본 `io`)를 맞추고 `io 연결 확인`을 누른다. Docker 버전과 `env-ok`가 나오면 된다.
-3. Grafana 구간 표시를 쓰려면 토큰을 넣고 `키체인에 저장`을 누른다.
+1. Mac 키를 io `orbit` 계정에 등록한다(`ssh-copy-id orbit@io`). `ssh -o BatchMode=yes orbit@io true`가 비밀번호 없이 끝나야 한다.
+2. 앱 `설정`에서 SSH 호스트(기본 `orbit@io`)를 보고 `io 연결 확인`을 누른다. Docker 버전과 `env-ok`가 나오면 된다.
+3. `설정`의 기본 차량 분포에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장한다.
+4. Grafana 구간 표시를 쓰려면 토큰을 넣고 `키체인에 저장`을 누른다.
+
+### 기본값
+
+- 띄우기 화면은 제목·대수·유지 시간·agent 버전·차량 분포만 보이고, 나머지는 `고급 설정`에 기본값으로 들어 있다.
+- agent 버전을 비우면 GHCR에 올라간 가장 높은 `x.y.z` 태그를 쓴다.
+- 마지막에 띄운 값(`~/Library/Application Support/orbit-loadtest/last.json`)이 다음 실행 때 채워진다. `기본값으로`는 앱 기본값과 설정의 기본 차량 분포로 되돌린다.
+- 앱 안 `사용법` 탭에 쓰는 순서가 있다.
 
 ## 개발
 

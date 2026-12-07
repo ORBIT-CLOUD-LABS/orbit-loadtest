@@ -15,6 +15,7 @@
       <button data-tab="logs">로그</button>
       <button data-tab="faults">장애 주입</button>
       <button data-tab="settings">설정</button>
+      <button data-tab="help">사용법</button>
     </nav>
     <span id="conn" class="muted"></span>
   </header>
@@ -32,38 +33,47 @@
         <button id="preset-delete" class="danger">삭제</button>
       </div>
 
-      <form id="launch-form" class="grid">
-        <label>제목 (영문·숫자) <input name="title" value="LoadTest" required pattern="[A-Za-z0-9]{1,24}"></label>
-        <label>대수 <input name="count" type="number" min="1" value="10"></label>
-        <label>agent 버전 (GHCR 태그) <input name="agentVersion" value="1.0.0"></label>
-        <label>시작 버전 <input name="initialVersion" value="1.0.0"></label>
-        <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1" value="30"></label>
-        <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1" value="5"></label>
-        <label>유지 시간 (분, 0은 끝없음) <input name="durationMinutes" type="number" min="0" value="30"></label>
-        <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16" value="64"></label>
-        <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01" value="0.2"></label>
-        <label>위치 모드
-          <select name="locationMode">
-            <option value="fixed">fixed</option>
-            <option value="wander">wander</option>
-            <option value="route">route</option>
-          </select>
-        </label>
-        <label>위도 <input name="latitude" placeholder="37.56"></label>
-        <label>경도 <input name="longitude" placeholder="126.97"></label>
-        <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
-        <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
-      </form>
+      <form id="launch-form">
+        <div class="grid">
+          <label>제목 (영문·숫자) <input name="title" required pattern="[A-Za-z0-9]{1,24}"></label>
+          <label>대수 <input name="count" type="number" min="1"></label>
+          <label>유지 시간 (분, 0은 끝없음) <input name="durationMinutes" type="number" min="0"></label>
+          <label>agent 버전 <input name="agentVersion" id="agent-version" placeholder="비우면 최신"></label>
+        </div>
 
-      <h3>차량 분포 <small class="muted">비율 합 100</small></h3>
-      <table id="mix">
-        <thead><tr><th>차종</th><th>HW</th><th>지역</th><th>공장</th><th>%</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-      <button id="mix-add">분포 추가</button>
+        <h3>차량 분포 <small class="muted">비율 합 100. 캠페인 대상 조건과 같은 값이어야 업데이트를 받는다</small></h3>
+        <table id="mix">
+          <thead><tr><th>차종</th><th>HW</th><th>지역</th><th>공장</th><th>%</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button type="button" id="mix-add">분포 추가</button>
+
+        <details id="advanced">
+          <summary>고급 설정 <small class="muted">기본값 그대로 써도 된다</small></summary>
+          <div class="grid">
+            <label>시작 버전 <input name="initialVersion"></label>
+            <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1"></label>
+            <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1"></label>
+            <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16"></label>
+            <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01"></label>
+            <label>위치 모드
+              <select name="locationMode">
+                <option value="fixed">fixed</option>
+                <option value="wander">wander</option>
+                <option value="route">route</option>
+              </select>
+            </label>
+            <label>위도 <input name="latitude" placeholder="37.56"></label>
+            <label>경도 <input name="longitude" placeholder="126.97"></label>
+            <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
+            <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
+          </div>
+        </details>
+      </form>
 
       <div class="row">
         <button id="launch" class="primary">띄우기</button>
+        <button id="launch-reset">기본값으로</button>
         <span id="launch-msg"></span>
       </div>
       <div id="launch-progress"></div>
@@ -148,6 +158,13 @@
         <label>결과 저장 폴더 <input name="reportDir"></label>
         <label>현황 갱신 (초) <input name="refreshSeconds" type="number" min="2"></label>
       </form>
+      <h3>기본 차량 분포 <small class="muted">띄우기 화면의 기본값과 기본값으로 버튼에 쓴다</small></h3>
+      <div class="grid" id="default-mix">
+        <label>차종 <input data-k="model"></label>
+        <label>HW <input data-k="hwVersion"></label>
+        <label>지역 <input data-k="region"></label>
+        <label>공장 <input data-k="factory"></label>
+      </div>
       <div class="row">
         <button id="settings-save" class="primary">저장</button>
         <button id="conn-check">io 연결 확인</button>
@@ -160,7 +177,65 @@
         <button id="token-save">키체인에 저장</button>
       </fieldset>
     </section>
+
+    <!-- 사용법 -->
+    <section id="tab-help" class="tab help">
+      <h2>처음 한 번</h2>
+      <ol>
+        <li>Mac 키를 io에 등록한다: <code>ssh-copy-id orbit@io</code>, 확인은 <code>ssh -o BatchMode=yes orbit@io true</code></li>
+        <li><b>설정</b>에서 io SSH 호스트가 <code>orbit@io</code>인지 보고 <b>io 연결 확인</b>을 누른다. <code>Docker 버전, env-ok</code>가 나오면 된다.</li>
+        <li><b>기본 차량 분포</b>에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장한다.</li>
+        <li>(선택) Grafana 서비스 계정 토큰을 키체인에 저장하면 시험 구간이 Grafana에 표시된다.</li>
+      </ol>
+
+      <h2>시험 한 번</h2>
+      <ol>
+        <li><b>띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 쓴다. 나머지는 고급 설정의 기본값을 쓴다. 마지막에 띄운 값은 다음에 그대로 채워진다.</li>
+        <li><b>현황</b>: 모든 차량이 실행 중이고 재시작이 0인지 본다.</li>
+        <li>캠페인 대시보드에서 그 차종으로 캠페인을 만든다.</li>
+        <li><b>현황</b>: 상태가 DOWNLOADING → INSTALLING으로 바뀌고 버전이 올라가는지 본다. 서버 쪽은 Grafana에서 본다.</li>
+        <li>필요하면 <b>현황</b>에서 차량을 고르고 <b>장애 주입</b>을 건다.</li>
+        <li>끝나면 묶음 줄에서 <b>결과 요약</b> → <b>지우기</b>.</li>
+      </ol>
+
+      <h2>차량 ID</h2>
+      <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올린다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위다.</p>
+
+      <h2>현황 버튼</h2>
+      <table>
+        <tr><th>멈추기</th><td>컨테이너만 멈춘다. 차량 상태와 받은 펌웨어는 남는다.</td></tr>
+        <tr><th>켜기</th><td>멈춘 차량을 다시 켠다. 이어서 동작한다.</td></tr>
+        <tr><th>결과 요약</th><td>Markdown·CSV를 결과 저장 폴더에 저장한다.</td></tr>
+        <tr><th>지우기</th><td>컨테이너와 차량 상태를 모두 지운다. 되돌릴 수 없다.</td></tr>
+      </table>
+
+      <h2>로그</h2>
+      <p>차량 ID를 넣고 <b>따라 보기</b>로 실시간 로그를 본다. <b>묶음 경고·오류</b>는 묶음 전체의 경고·오류만 모은다.
+      주요 로그: <code>vehicle registered</code>(등록), <code>state changed</code>(상태 전환), <code>update finished</code>(업데이트 결과), <code>update result reported</code>(보고). 체크인이 성공하면 로그를 남기지 않는다.</p>
+
+      <h2>장애 주입</h2>
+      <p>현황 탭에서 고른 차량에만 건다. 지연·손실(걸기/풀기), 네트워크 끊기(끊기/다시 붙이기), 강제 종료 뒤 N초 후 다시 켜기(-1은 켜지 않음).</p>
+
+      <h2>같이 보기</h2>
+      <p>현황과 로그는 io에서 매번 읽는다. 키를 등록한 사람은 각자 앱을 켜면 같은 현황을 본다. 부하는 한 사람만 건다.</p>
+
+      <h2>주의</h2>
+      <ul>
+        <li>서버에 등록된 차량은 지워도 서버에 남는다(삭제 API 없음). 제목으로 시험 차량을 구분한다.</li>
+        <li>io 디스크는 현황의 디스크 칸으로 본다. 큰 펌웨어로 수백 대를 돌리기 전에 확인한다.</li>
+      </ul>
+    </section>
   </main>
+
+  <div id="ask" class="modal" hidden>
+    <div class="modal-box">
+      <p id="ask-text"></p>
+      <div class="row">
+        <button id="ask-ok" class="primary">확인</button>
+        <button id="ask-cancel">취소</button>
+      </div>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>

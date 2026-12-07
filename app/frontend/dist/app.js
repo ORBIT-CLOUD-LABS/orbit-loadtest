@@ -27,6 +27,20 @@ function bytes(n) {
   return `${n.toFixed(1)}${u[i]}`;
 }
 
+// Mac WKWebView(Wails)는 confirm()을 띄우지 않고 false를 돌려준다. 화면 안 확인 창을 쓴다.
+function ask(text, okLabel = "확인") {
+  return new Promise((resolve) => {
+    const box = $("#ask");
+    $("#ask-text").textContent = text;
+    $("#ask-ok").textContent = okLabel;
+    box.hidden = false;
+    const done = (v) => { box.hidden = true; $("#ask-ok").onclick = null; $("#ask-cancel").onclick = null; resolve(v); };
+    $("#ask-ok").onclick = () => done(true);
+    $("#ask-cancel").onclick = () => done(false);
+    $("#ask-ok").focus();
+  });
+}
+
 // ---- 탭 ----
 $$("nav button").forEach((b) => b.addEventListener("click", () => {
   $$("nav button").forEach((x) => x.classList.toggle("active", x === b));
@@ -73,10 +87,34 @@ function readSpec() {
 function writeSpec(spec) {
   const f = $("#launch-form");
   for (const el of f.elements) {
-    if (el.name && spec[el.name] !== undefined) el.value = spec[el.name];
+    if (el.name && spec[el.name] !== undefined && spec[el.name] !== null) el.value = spec[el.name];
   }
   $("#mix tbody").innerHTML = "";
-  (spec.mix || []).forEach(addMixRow);
+  (spec.mix && spec.mix.length ? spec.mix : defaultMix()).forEach(addMixRow);
+}
+
+// 띄우기 기본값이다. agent 버전을 비우면 앱이 GHCR 최신 버전을 쓴다.
+const DEFAULT_SPEC = {
+  title: "LoadTest", count: 10, durationMinutes: 30, agentVersion: "",
+  initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, memoryMb: 64, cpus: 0.2,
+  locationMode: "fixed", latitude: "", longitude: "", wanderRadiusKm: "", routeSpeedKmh: "",
+};
+
+function defaultMix() {
+  const m = state.config?.defaultMix?.[0] || { model: "", hwVersion: "", region: "", factory: "" };
+  return [{ ...m, percent: 100 }];
+}
+
+function resetSpec() { writeSpec({ ...DEFAULT_SPEC, mix: defaultMix() }); }
+$("#launch-reset").addEventListener("click", resetSpec);
+
+async function loadLaunchDefaults() {
+  const last = await api().LastSpec().catch(() => null);
+  if (last) writeSpec({ ...DEFAULT_SPEC, ...last });
+  else resetSpec();
+  api().LatestAgentVersion()
+    .then((v) => { $("#agent-version").placeholder = `비우면 최신 (지금 ${v})`; })
+    .catch(() => { $("#agent-version").placeholder = "비우면 최신 (GHCR 조회 실패, 직접 넣기)"; });
 }
 
 // ---- 프리셋 ----
@@ -105,7 +143,7 @@ $("#preset-save").addEventListener("click", async () => {
 });
 $("#preset-delete").addEventListener("click", async () => {
   const name = $("#preset").value;
-  if (!name || !confirm(`프리셋 ${name}을 지울까요?`)) return;
+  if (!name || !(await ask(`프리셋 ${name}을 지울까요?`, "지우기"))) return;
   await api().DeletePreset(name);
   await loadPresets();
 });
@@ -119,7 +157,8 @@ function alertMsg(sel, text, isErr = false) {
 // ---- 띄우기 ----
 $("#launch").addEventListener("click", async () => {
   const spec = readSpec();
-  if (!confirm(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요?`)) return;
+  const ver = spec.agentVersion || "최신";
+  if (!(await ask(`${spec.count}대를 초당 ${spec.ratePerSecond}대씩 띄울까요? (agent ${ver}, ${spec.durationMinutes ? spec.durationMinutes + "분 뒤 자동 멈춤" : "끝없음"})`, "띄우기"))) return;
   $("#launch").disabled = true;
   try {
     const batch = await api().Launch(spec);
@@ -204,7 +243,7 @@ async function batchAction(batch, act) {
     if (act === "stop") await api().StopBatch(batch);
     if (act === "start") await api().StartBatch(batch);
     if (act === "delete") {
-      if (!confirm(`${batch}의 컨테이너와 상태를 모두 지울까요? 되돌릴 수 없다.`)) return;
+      if (!(await ask(`${batch}의 컨테이너와 상태를 모두 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
       await api().DeleteBatch(batch);
     }
     if (act === "report") {
@@ -260,7 +299,7 @@ $("#sel-all").addEventListener("change", (e) => {
 async function vehicleAction(action) {
   const ids = [...state.selected];
   if (!ids.length) return alertMsg("#status-msg", "차량을 고른다", true);
-  if (action === "delete" && !confirm(`${ids.length}대를 지울까요? 되돌릴 수 없다.`)) return;
+  if (action === "delete" && !(await ask(`${ids.length}대를 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
   try {
     await api().VehicleAction(action, ids);
     alertMsg("#status-msg", `${ids.length}대 ${action} 완료`);
@@ -330,13 +369,17 @@ async function loadSettings() {
   state.config = c;
   const f = $("#settings-form");
   for (const el of f.elements) if (el.name) el.value = c[el.name] ?? "";
-  const has = await api().HasGrafanaToken();
-  $("#token-state").textContent = has ? "저장됨" : "없음 (Grafana 구간 표시를 건너뜀)";
+  const m = c.defaultMix?.[0] || {};
+  $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
+  await showTokenState();
 }
 $("#settings-save").addEventListener("click", async () => {
-  const c = {};
+  const c = { ...state.config };
   for (const el of $("#settings-form").elements) if (el.name) c[el.name] = el.value.trim();
   c.refreshSeconds = parseInt(c.refreshSeconds || "3", 10);
+  const m = { percent: 100 };
+  $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
+  c.defaultMix = [m];
   try {
     await api().SaveConfig(c);
     state.config = c;
@@ -351,14 +394,26 @@ $("#conn-check").addEventListener("click", async () => {
     alertMsg("#settings-msg", `Docker ${out.trim().replace("\n", ", ")}`);
   } catch (e) { alertMsg("#settings-msg", errText(e), true); }
 });
+async function showTokenState(note = "") {
+  const el = $("#token-state");
+  try {
+    const has = await api().HasGrafanaToken();
+    el.textContent = has ? `저장됨${note}` : "없음 (Grafana 구간 표시를 건너뜀)";
+    el.classList.toggle("ok", has);
+    el.classList.remove("error");
+  } catch (e) {
+    el.textContent = `키체인 확인 실패: ${errText(e)}`;
+    el.classList.add("error");
+  }
+}
 $("#token-save").addEventListener("click", async () => {
   const t = $("#token").value.trim();
-  if (!t) return;
+  if (!t) return alertMsg("#token-state", "토큰을 넣는다", true);
   try {
     await api().SetGrafanaToken(t);
     $("#token").value = "";
-    loadSettings();
-  } catch (e) { $("#token-state").textContent = errText(e); }
+    await showTokenState(` (${new Date().toLocaleTimeString()}에 저장)`);
+  } catch (e) { alertMsg("#token-state", `키체인 저장 실패: ${errText(e)}`, true); }
 });
 
 function startTimer() {
@@ -369,8 +424,8 @@ function startTimer() {
 
 // ---- 시작 ----
 (async () => {
-  addMixRow({ model: "", hwVersion: "", region: "", factory: "", percent: 100 });
   await loadSettings();
+  await loadLaunchDefaults();
   await loadPresets();
   refresh();
   startTimer();
