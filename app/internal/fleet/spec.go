@@ -26,6 +26,7 @@ const (
 	LocationFixed  = "fixed"
 	LocationWander = "wander"
 	LocationRoute  = "route"
+	LocationRoam   = "roam"
 )
 
 // MixEntry는 차량 속성 조합 하나와 그 비율이다. 캠페인 대상 조건(차종·HW·
@@ -51,6 +52,7 @@ type Spec struct {
 	Longitude       string     `json:"longitude"`
 	WanderRadiusKM  string     `json:"wanderRadiusKm"`
 	RouteSpeedKMH   string     `json:"routeSpeedKmh"`
+	RoamSpeedKMH    string     `json:"roamSpeedKmh"`
 	RatePerSecond   int        `json:"ratePerSecond"`
 	DurationMinutes int        `json:"durationMinutes"`
 	MemoryMB        int        `json:"memoryMb"`
@@ -124,11 +126,11 @@ func (s Spec) validateLocation() error {
 		if (s.Latitude == "") != (s.Longitude == "") {
 			return fmt.Errorf("위도와 경도는 함께 넣는다")
 		}
-	case LocationRoute:
+	case LocationRoute, LocationRoam:
 	default:
-		return fmt.Errorf("위치 모드는 fixed, wander, route 중 하나다: %q", s.LocationMode)
+		return fmt.Errorf("위치 모드는 fixed, wander, route, roam 중 하나다: %q", s.LocationMode)
 	}
-	for name, v := range map[string]string{"위도": s.Latitude, "경도": s.Longitude, "wander 반경": s.WanderRadiusKM, "route 속도": s.RouteSpeedKMH} {
+	for name, v := range map[string]string{"위도": s.Latitude, "경도": s.Longitude, "wander 반경": s.WanderRadiusKM, "route 속도": s.RouteSpeedKMH, "roam 속도": s.RoamSpeedKMH} {
 		if v == "" {
 			continue
 		}

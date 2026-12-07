@@ -160,6 +160,19 @@ func TestRunScript(t *testing.T) {
 	shellSyntaxOK(t, s)
 }
 
+func TestRunScriptRoam(t *testing.T) {
+	spec := validSpec()
+	spec.LocationMode = "roam"
+	spec.RoamSpeedKMH = "40"
+	v := Vehicle{ID: "1207-1-LoadTest-0001", Network: "fleet-0", Mix: spec.Mix[0]}
+	s := RunScript(v, RunOptions{Batch: "1207-1-LoadTest", Spec: spec, SpecJSON: `{}`, Image: "ghcr.io/x/agent:1.1.0", EnvFile: "/etc/orbit-loadtest/agent.env"})
+	assert.Contains(t, s, "-e 'LOCATION_MODE=roam'")
+	assert.Contains(t, s, "-e 'ROAM_SPEED_KMH=40'")
+	assert.NotContains(t, s, "LATITUDE")
+	assert.NoError(t, spec.Validate())
+	shellSyntaxOK(t, s)
+}
+
 func TestScriptsAreValidShell(t *testing.T) {
 	for name, s := range map[string]string{
 		"status":  StatusScript("docker:29-cli"),
