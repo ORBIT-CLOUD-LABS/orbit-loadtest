@@ -48,7 +48,7 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 
 ### 내려받기
 
-GitHub Release `app-v<버전>`의 `orbit-loadtest-mac.zip`을 받아 풀고 `Applications`로 옮긴다.
+GitHub Release `app-v<버전>`의 `orbit-loadtest-mac.dmg`를 열고 앱을 `Applications`로 끌어 놓는다.
 서명하지 않은 앱이라 처음 한 번은 아래를 실행하거나, Finder에서 우클릭 → 열기로 연다.
 
 ```bash
