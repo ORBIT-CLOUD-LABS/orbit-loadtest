@@ -34,6 +34,10 @@
     </div>
     <div class="topbar-right">
       <span id="conn" class="pill">io 연결 중…</span>
+      <label class="refresh-every" title="현황을 io에서 다시 읽는 주기. 차량이 수천 대일 때 짧게 하면 io가 바빠진다">갱신
+        <select id="refresh-every" aria-label="현황 갱신 주기">
+          <option value="5">5초</option><option value="30">30초</option><option value="60">1분</option><option value="120">2분</option><option value="300">5분</option>
+        </select></label>
       <button id="refresh-now" title="io 현황을 지금 다시 읽는다">지금 갱신</button>
       <button id="theme-toggle" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
     </div>
@@ -101,6 +105,9 @@
         <span id="launch-msg" class="msg"></span>
       </div>
       <div id="launch-progress"></div>
+      <h3 class="section">io · 묶음 <small class="muted">현황과 같은 갱신 결과를 보여 준다</small></h3>
+      <div id="launch-host" class="cards"></div>
+      <div id="launch-batches"></div>
       <p class="hint"><button type="button" id="go-status" class="link">현황에서 차량 보기 →</button></p>
     </section>
 
@@ -115,7 +122,12 @@
         <label>상태 <select id="filter-status">
           <option value="">전체</option><option>IDLE</option><option>DOWNLOADING</option><option>INSTALLING</option><option>UNKNOWN</option>
         </select></label>
+        <label>컨테이너 <select id="filter-container">
+          <option value="">전체</option><option>running</option><option>restarting</option><option>exited</option><option>created</option>
+        </select></label>
+        <label>차종 <select id="filter-model"><option value="">전체</option></select></label>
         <label><input type="checkbox" id="filter-failed"> 실패만</label>
+        <label><input type="checkbox" id="filter-restarted"> 재시작 있음</label>
         <input id="filter-id" type="search" placeholder="차량 ID 찾기" aria-label="차량 ID 찾기">
         <span class="spacer"></span>
         <button id="sel-stop" disabled>고른 차량 멈추기</button>
@@ -137,6 +149,14 @@
       <div class="pager">
         <button id="sel-filtered" class="link">거른 차량 모두 고르기</button>
         <button id="sel-clear" class="link">고르기 풀기</button>
+        <span class="pick">
+          <input id="pick-range" placeholder="번호 범위 2501-2850" aria-label="차량 번호 범위">
+          <button id="pick-range-btn">번호로 고르기</button>
+          <input id="pick-n" type="number" min="1" placeholder="N" aria-label="고를 대수">
+          <button id="pick-first">앞 N대</button>
+          <button id="pick-last">뒤 N대</button>
+          <button id="pick-random">무작위 N대</button>
+        </span>
         <span class="spacer"></span>
         <label>쪽당 <select id="page-size"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select></label>
         <button id="page-first" aria-label="첫 쪽">«</button>
@@ -215,36 +235,38 @@
 
     <!-- 설정 -->
     <section id="tab-settings" class="tab">
-      <form id="settings-form" class="grid">
-        <label>io SSH 호스트 <input name="sshHost"></label>
-        <label>Grafana 주소 <input name="grafanaUrl"></label>
-        <label>OTA 서버 주소 <input name="otaUrl"></label>
-        <label>agent 이미지 <input name="agentImage"></label>
-        <label>Docker CLI 이미지 <input name="dockerCliImage"></label>
-        <label>netshoot 이미지 <input name="netshootImage"></label>
-        <label>io env 파일 <input name="envFile"></label>
-        <label>결과 저장 폴더 <input name="reportDir"></label>
-        <label>현황 갱신 (초) <input name="refreshSeconds" type="number" min="30"></label>
+      <form id="settings-form">
+        <div class="grid">
+          <label>io SSH 호스트 <input name="sshHost"></label>
+          <label>Grafana 주소 <input name="grafanaUrl"></label>
+          <label>OTA 서버 주소 <input name="otaUrl"></label>
+          <label>agent 이미지 <input name="agentImage"></label>
+          <label>Docker CLI 이미지 <input name="dockerCliImage"></label>
+          <label>netshoot 이미지 <input name="netshootImage"></label>
+          <label>io env 파일 <input name="envFile"></label>
+          <label>결과 저장 폴더 <input name="reportDir"></label>
+          <label>현황 갱신 (초) <input name="refreshSeconds" type="number" min="5"></label>
+        </div>
+        <h4 class="form-head">기본 차량 분포 <small class="muted">띄우기 화면의 기본값과 기본값으로 버튼에 쓴다</small></h4>
+        <div class="grid" id="default-mix">
+          <label>차종 <input data-k="model" list="models" placeholder="목록에서 고르거나 입력"></label>
+          <label>HW <input data-k="hwVersion" list="hws" placeholder="목록에서 고르거나 입력"></label>
+          <label>지역 <input data-k="region"></label>
+          <label>공장 <input data-k="factory" list="factories" placeholder="목록에서 고르거나 입력"></label>
+        </div>
+        <div class="form-actions">
+          <button type="button" id="settings-save" class="primary">저장</button>
+          <button type="button" id="conn-check">io 연결 확인</button>
+          <span id="settings-msg" class="muted"></span>
+        </div>
       </form>
-      <h3>기본 차량 분포 <small class="muted">띄우기 화면의 기본값과 기본값으로 버튼에 쓴다</small></h3>
-      <div class="grid" id="default-mix">
-        <label>차종 <input data-k="model" list="models" placeholder="목록에서 고르거나 입력"></label>
-        <label>HW <input data-k="hwVersion" list="hws" placeholder="목록에서 고르거나 입력"></label>
-        <label>지역 <input data-k="region"></label>
-        <label>공장 <input data-k="factory" list="factories" placeholder="목록에서 고르거나 입력"></label>
-      </div>
-      <div class="row">
-        <button id="settings-save" class="primary">저장</button>
-        <button id="conn-check">io 연결 확인</button>
-        <span id="settings-msg" class="muted"></span>
-      </div>
-      <fieldset>
+      <fieldset class="token">
         <legend>Grafana 토큰 (키체인)</legend>
         <span id="token-state" class="muted"></span>
         <input id="token" type="password" placeholder="서비스 계정 토큰 (annotation 쓰기)">
         <button id="token-save">키체인에 저장</button>
       </fieldset>
-      <fieldset>
+      <fieldset class="token">
         <legend>OTA 관리자 토큰 (키체인)</legend>
         <span id="admin-token-state" class="muted"></span>
         <input id="admin-token" type="password" placeholder="Vault secret/orbit/k3s/orbit-server ADMIN_TOKEN">
@@ -282,7 +304,7 @@
       </table>
 
       <h2>단계로 나눠 띄우기</h2>
-      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올린다. 한 단계를 초당 N대로 다 띄운 뒤 30초 쉬고, io CPU 부하(1분 평균 ÷ 코어 수)가 <b>다음 단계 시작</b> 값 이하가 될 때까지 10초마다 보며 기다린다. 기다리는 동안 진행 카드에 <b>부하 대기</b>와 지금 부하가 보인다. <b>띄우기 중단</b>은 남은 차량을 띄우지 않고, 이미 뜬 차량은 그대로 둔다. 앱을 끄면 띄우기도 그 자리에서 멈춘다.</p>
+      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올린다. 한 단계를 초당 N대로 다 띄운 뒤 30초 쉬고, io CPU 부하(1분 평균 ÷ 코어 수)가 <b>다음 단계 시작</b> 값 이하이고 그 묶음에 재시작 중인 차량이 없을 때까지 10초마다 보며 기다린다. 재시작을 기다리는 컨테이너는 CPU를 거의 안 써서 부하만 보면 다시 뜰 차량이 다음 단계와 겹치기 때문이다. 5분이 지나도 조건을 못 채우면 오류에 남기고 다음 단계로 간다. 기다리는 동안 진행 카드에 <b>다음 단계 대기</b>, 지금 부하, 재시작 중 대수가 보인다. <b>띄우기 중단</b>은 남은 차량을 띄우지 않고, 이미 뜬 차량은 그대로 둔다. 앱을 끄면 띄우기도 그 자리에서 멈춘다.</p>
 
       <h2>차량 ID</h2>
       <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올린다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위다.</p>
