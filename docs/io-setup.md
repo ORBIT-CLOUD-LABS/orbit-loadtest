@@ -1,0 +1,98 @@
+# io 준비 (부하 시험 관리 앱)
+
+관리 앱(`app/`)이 io에서 차량 에이전트 컨테이너를 띄우려면 아래를 한 번 해 둔다.
+io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 순서를 여기에 남긴다.
+
+| 항목 | 값 |
+| --- | --- |
+| 호스트 | io (Load Generator, i5-10400 6C/12T, 32GB, 500GB, NIC 1Gbps) |
+| 접속 | Vault SSH 인증서 |
+| 필요한 것 | Docker Engine, 앱 사용자 `docker` 그룹, env 파일, `sch_netem` 모듈 |
+
+## 1. Docker Engine 설치
+
+Docker 공식 apt 저장소로 설치한다(<https://docs.docker.com/engine/install/ubuntu/>).
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io
+sudo systemctl enable --now docker
+```
+
+→ 기대: `sudo docker version`에 Server 버전이 나온다.
+
+## 2. 앱 사용자를 docker 그룹에
+
+앱으로 접속하는 계정마다 한다. 다시 로그인해야 그룹이 적용된다.
+
+```bash
+sudo usermod -aG docker <계정>
+```
+
+→ 기대: 다시 접속한 뒤 `docker ps`가 sudo 없이 된다.
+
+`docker` 그룹은 root와 같은 권한이다. 팀 계정에만 준다.
+
+## 3. env 파일
+
+차량이 같이 쓰는 값이다. 등록 키는 비밀값이라 저장소·문서에 적지 않고 io에만 둔다.
+
+```bash
+sudo install -d -m 0750 -o root -g docker /etc/orbit-loadtest
+sudo install -m 0640 -o root -g docker /dev/null /etc/orbit-loadtest/agent.env
+sudo editor /etc/orbit-loadtest/agent.env
+```
+
+```
+OTA_SERVER_URL=https://ota.orbit-labs.space
+ENROLLMENT_KEY=<등록 키>
+```
+
+→ 기대: 앱 `설정 > io 연결 확인`에 `env-ok`가 나온다.
+
+## 4. 이미지 미리 받기 (선택)
+
+앱이 필요할 때 받지만, 처음 띄우기를 빠르게 하려면 미리 받는다.
+
+```bash
+docker pull ghcr.io/orbit-cloud-labs/orbit-vehicle-agent:<버전>
+docker pull docker:29-cli
+docker pull nicolaka/netshoot:v0.17
+```
+
+## 5. 장애 주입용 커널 모듈
+
+지연·손실은 `tc netem`을 쓴다.
+
+```bash
+sudo modprobe sch_netem
+echo sch_netem | sudo tee /etc/modules-load.d/netem.conf
+```
+
+→ 기대: `lsmod | grep sch_netem`에 한 줄 나온다.
+
+## 확인
+
+```bash
+docker run --rm --env-file /etc/orbit-loadtest/agent.env -e VEHICLE_ID=0000-0-Check-0001 -e VEHICLE_MODEL=CHECK -e HW_VERSION=hw -e REGION=kr -e FACTORY=check \
+  -e CHECKIN_INTERVAL=30 -e INITIAL_VERSION=0.0.0 ghcr.io/orbit-cloud-labs/orbit-vehicle-agent:<버전>
+```
+
+→ 기대: `agent starting`, `vehicle registered`가 찍히고 체크인이 돈다. `Ctrl+C`로 끝낸다. 이 확인용 차량은 서버에 등록되어 남는다.
+
+## 정리
+
+앱이 만든 것은 모두 `orbit.loadtest=1` 라벨이 있다.
+
+```bash
+docker ps -aq --filter label=orbit.loadtest=1 | xargs -r docker rm -f
+docker volume ls -q --filter label=orbit.loadtest=1 | xargs -r docker volume rm
+docker network ls -q --filter label=orbit.loadtest=1 | xargs -r docker network rm
+```

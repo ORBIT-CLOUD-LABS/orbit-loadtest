@@ -1,0 +1,75 @@
+# 부하 시험 관리 앱
+
+io에서 차량 에이전트(`orbit-vehicle-agent`)를 차량마다 Docker 컨테이너 하나로 띄우고, Mac에서 띄우기·현황·로그·정리·장애 주입을 한다.
+대규모 서버 부하는 k6(`../k6`)로 따로 준다.
+
+## 구성
+
+```
+Mac 앱 (Go + Wails)
+  └ ssh (Vault SSH 인증서) ─▶ io
+       ├ 네트워크 fleet-0, fleet-1 … (172.30.x.0/22, 1,000대씩)
+       ├ 볼륨 orbit-lt-<차량ID>  (/data, 상태 파일 state.json)
+       ├ 컨테이너 <차량ID>       (--env-file /etc/orbit-loadtest/agent.env)
+       └ 타이머 orbit-lt-timer-<묶음> (유지 시간이 지나면 묶음을 멈춤)
+Mac 앱 ─▶ Grafana API (시험 구간 annotation)
+```
+
+- 앱은 io에 따로 서버를 두지 않는다. 모든 조작은 SSH로 `docker` 명령을 부른다. 연결 하나를 2분 동안 다시 쓴다(`~/.ssh/orbit-loadtest-*`).
+- 앱이 만든 Docker 객체에는 `orbit.loadtest=1` 라벨이 붙고, 앱은 이 라벨이 붙은 것만 다룬다.
+- io 준비는 [../docs/io-setup.md](../docs/io-setup.md).
+
+## 차량 ID
+
+`mmdd-차수-제목-NNNN` (예: `1207-1-LoadTest-0001`).
+
+- `mmdd`: 띄운 날짜(KST)
+- 차수: 그날 몇 번째 묶음인지. io에 남아 있는 묶음을 보고 앱이 올린다. 지운 묶음의 차수는 다시 쓰일 수 있다.
+- 제목: 영문·숫자 1~24자. 에이전트가 ID에 영문·숫자·하이픈만 받고, 하이픈은 구분자라서다.
+- `NNNN`: 묶음 안 번호. 9,999대를 넘으면 자리 수가 늘어난다.
+
+## 기능
+
+| 탭 | 하는 일 |
+| --- | --- |
+| 띄우기 | 제목, 대수, agent 버전(GHCR 태그), 차종·HW·지역·공장 분포(%), 시작 버전, 체크인 주기, 위치 모드, 띄우는 속도(초당 N대), 유지 시간, 메모리·CPU 상한. 프리셋으로 저장·불러오기 |
+| 현황 | 묶음별 상태·버전·성공·실패·실패 이유·재시작, 차량 표(거르기), io CPU·메모리·디스크·네트워크. 묶음·차량 멈추기, 켜기, 지우기, 결과 요약 |
+| 로그 | 차량 한 대 실시간 로그, 묶음 전체 경고·오류 모아 보기 |
+| 장애 주입 | 고른 차량에 지연·손실(tc netem), 네트워크 끊기·다시 붙이기, 강제 종료 뒤 N초 후 다시 켜기 |
+| 설정 | io SSH 호스트, Grafana 주소·토큰(키체인), 이미지, 결과 저장 폴더 |
+
+- **체크인 주기**: 에이전트는 서버가 체크인 응답에 준 `nextCheckInSeconds`를 따른다. 앱의 값은 서버가 주지 않거나 체크인이 실패했을 때만 쓰인다.
+- **멈추기와 지우기**: 멈추기는 컨테이너만 멈추고 상태 볼륨을 남긴다. 다시 켜면 이전 상태에서 이어진다. 유지 시간이 끝날 때도 멈추기다. 지우기는 컨테이너와 볼륨을 함께 지운다.
+- **결과 요약**: `설정 > 결과 저장 폴더`에 `<묶음>.md`, `<묶음>.csv`를 쓴다. 업데이트 소요 시간은 에이전트 로그의 `state changed`(→ `DOWNLOADING`)부터 `update finished`까지다.
+- **Grafana**: 토큰이 키체인에 있으면 띄울 때 `loadtest`, `<묶음>` 태그로 구간을 남기고, 손으로 멈추거나 지우면 끝을 그 시각으로 바꾼다. 토큰은 Grafana 서비스 계정(Editor, annotation 쓰기)에서 만든다.
+- **현황 갱신**: 기본 3초. 상태 파일은 볼륨 폴더를 읽기 전용으로 붙인 `docker:29-cli` 컨테이너 하나로 한 번에 읽는다.
+
+## 쓰기
+
+### 내려받기
+
+GitHub Release `app-v<버전>`의 `orbit-loadtest-mac.zip`을 받아 풀고 `Applications`로 옮긴다.
+서명하지 않은 앱이라 처음 한 번은 아래를 실행하거나, Finder에서 우클릭 → 열기로 연다.
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
+```
+
+### 처음 설정
+
+1. Vault SSH 인증서를 받는다(`orbit-infrastructure/scripts/orbit-ssh-cert.sh`). `ssh io`처럼 이름 하나로 io에 들어가지는지 확인한다.
+2. 앱 `설정`에서 SSH 호스트(기본 `io`)를 맞추고 `io 연결 확인`을 누른다. Docker 버전과 `env-ok`가 나오면 된다.
+3. Grafana 구간 표시를 쓰려면 토큰을 넣고 `키체인에 저장`을 누른다.
+
+## 개발
+
+```bash
+cd app
+go test ./internal/...
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+wails dev     # 개발 실행
+wails build   # build/bin/ 에 .app
+```
+
+- 화면은 `frontend/dist`의 HTML·JS·CSS 그대로다(npm 빌드 없음). Go 메서드는 `window.go.main.App.<이름>`으로 부른다.
+- `app-v<버전>` 태그를 push하면 `.github/workflows/app.yml`이 macOS 러너에서 빌드해 Release에 올린다.
