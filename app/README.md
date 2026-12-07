@@ -66,6 +66,7 @@ xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
 
 - 띄우기 화면은 제목·대수·유지 시간·agent 버전·차량 분포만 보이고, 나머지는 `고급 설정`에 기본값으로 들어 있다.
 - agent 버전을 비우면 GHCR에 올라간 가장 높은 `x.y.z` 태그를 쓴다.
+- 위도·경도를 비우면 차량을 번호 순서대로 서울·대전·부산 근처(약 5km 안)에 나눠 둔다. 캠페인 대시보드 지도에 보이고 Edge 선택도 나뉜다(`route` 모드는 제외).
 - 마지막에 띄운 값(`~/Library/Application Support/orbit-loadtest/last.json`)이 다음 실행 때 채워진다. `기본값으로`는 앱 기본값과 설정의 기본 차량 분포로 되돌린다.
 - 앱 안 `사용법` 탭에 쓰는 순서가 있다.
 

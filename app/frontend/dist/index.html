@@ -63,8 +63,8 @@
                 <option value="route">route</option>
               </select>
             </label>
-            <label>위도 <input name="latitude" placeholder="37.56"></label>
-            <label>경도 <input name="longitude" placeholder="126.97"></label>
+            <label>위도 <input name="latitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
+            <label>경도 <input name="longitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
             <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
             <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
           </div>
@@ -197,6 +197,9 @@
         <li>필요하면 <b>현황</b>에서 차량을 고르고 <b>장애 주입</b>을 건다.</li>
         <li>끝나면 묶음 줄에서 <b>결과 요약</b> → <b>지우기</b>.</li>
       </ol>
+
+      <h2>차량 위치</h2>
+      <p>고급 설정의 위도·경도를 비우면 차량을 번호 순서대로 서울·대전·부산(CDN Edge가 있는 곳) 근처 몇 km 안에 나눠 둔다. 캠페인 대시보드 지도에 보이고, 차량마다 가까운 Edge를 고른다. 위도·경도를 넣으면 모든 차량이 그 자리에서 시작한다.</p>
 
       <h2>차량 ID</h2>
       <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올린다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위다.</p>
