@@ -152,6 +152,7 @@ func TestRunScript(t *testing.T) {
 		"--log-opt max-size=10m --log-opt max-file=3",
 		`'orbit.loadtest.spec={"title":"it'"'"'s"}'`,
 		"'orbit.loadtest.network=fleet-0'",
+		"'orbit.loadtest.factory=ulsan'",
 		"'ghcr.io/x/agent:1.0.0'",
 	} {
 		assert.Contains(t, s, want)
@@ -205,18 +206,18 @@ func shellSyntaxOK(t *testing.T, script string) {
 }
 
 const statusOutput = `#containers
-1207-1-LoadTest-0001	running	1207-1-LoadTest	fleet-0	42
+1207-1-LoadTest-0001	running	1207-1-LoadTest	fleet-0	42	SONATA	CCNC	KR	ULSAN
 1207-1-LoadTest-0002	exited	1207-1-LoadTest	fleet-0	42
 1207-2-Other-0001	running	1207-2-Other	fleet-1
 orbit-lt-timer-1207-1-LoadTest	running
 #restarts
-/1207-1-LoadTest-0001 0
+/1207-1-LoadTest-0001 0 2026-12-07T06:00:00.123456789Z
 /1207-1-LoadTest-0002 3
-/1207-2-Other-0001 0
+/1207-2-Other-0001 0 0001-01-01T00:00:00Z
 #states
 1207-1-LoadTest-0001	{"vehicle_id":"1207-1-LoadTest-0001","status":"IDLE","current_version":"1.1.0","last_update":{"campaign_id":7,"result":"SUCCEEDED","edge_id":"edge-seoul","finished_at":"2026-12-07T01:00:00Z"}}
 1207-1-LoadTest-0002	{"vehicle_id":"1207-1-LoadTest-0002","status":"IDLE","current_version":"1.0.0","last_update":{"campaign_id":7,"result":"FAILED","failure_reason":"DOWNLOAD_FAILED","finished_at":"2026-12-07T01:00:00Z"}}
-1207-2-Other-0001	{"vehicle_id":"1207-2-Other-0001","status":"DOWNLOADING","current_version":"1.0.0","pending_update":{"campaign_id":8,"target_version":"2.0.0","edge_id":"edge-busan"}}
+1207-2-Other-0001	1796605100	{"vehicle_id":"1207-2-Other-0001","status":"DOWNLOADING","current_version":"1.0.0","pending_update":{"campaign_id":8,"target_version":"2.0.0","edge_id":"edge-busan"}}
 #networks
 fleet-0
 fleet-1
@@ -242,7 +243,18 @@ func TestParseStatus(t *testing.T) {
 	assert.Equal(t, "FAILED", v.LastResult)
 	assert.Equal(t, "DOWNLOAD_FAILED", v.FailureReason)
 
+	first := s.Vehicles[0]
+	assert.Equal(t, "SONATA", first.Model)
+	assert.Equal(t, "CCNC", first.HWVersion)
+	assert.Equal(t, "KR", first.Region)
+	assert.Equal(t, "ULSAN", first.Factory)
+	assert.Equal(t, int64(1796623200), first.StartedAt)
+	assert.NotZero(t, first.UpdateFinishedAt)
+	assert.Empty(t, v.Model, "라벨 없는 옛 차량")
+
 	o := s.Vehicles[2]
+	assert.Equal(t, int64(1796605100), o.StateSince)
+	assert.Zero(t, o.StartedAt)
 	assert.Equal(t, "DOWNLOADING", o.Status)
 	assert.Equal(t, "2.0.0", o.TargetVersion)
 	assert.Equal(t, "edge-busan", o.EdgeID)

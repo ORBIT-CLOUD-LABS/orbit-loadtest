@@ -16,6 +16,10 @@ const (
 	LabelAnnotation = "orbit.loadtest.annotation"
 	LabelTimer      = "orbit.loadtest.timer"
 	LabelNetwork    = "orbit.loadtest.network"
+	LabelModel      = "orbit.loadtest.model"
+	LabelHWVersion  = "orbit.loadtest.hw"
+	LabelRegion     = "orbit.loadtest.region"
+	LabelFactory    = "orbit.loadtest.factory"
 	VolumePrefix    = "orbit-lt-"
 	TimerPrefix     = "orbit-lt-timer-"
 	NetworkPrefix   = "fleet-"
@@ -106,6 +110,10 @@ func RunScript(v Vehicle, o RunOptions) string {
 		"--label", q(LabelSpec + "=" + o.SpecJSON),
 		"--label", q(LabelAnnotation + "=" + o.AnnotationID),
 		"--label", q(LabelNetwork + "=" + v.Network),
+		"--label", q(LabelModel + "=" + v.Mix.Model),
+		"--label", q(LabelHWVersion + "=" + v.Mix.HWVersion),
+		"--label", q(LabelRegion + "=" + v.Mix.Region),
+		"--label", q(LabelFactory + "=" + v.Mix.Factory),
 		"--network", q(v.Network),
 		"--env-file", q(o.EnvFile),
 	}
@@ -252,13 +260,15 @@ const (
 // 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
 func StatusScript(dockerCLI string) string {
 	q := remote.Quote
-	readStates := `for d in /v/` + VolumePrefix + `*/_data; do n=${d#/v/` + VolumePrefix + `}; n=${n%/_data}; [ -f "$d/state.json" ] || continue; printf '%s\t' "$n"; tr -d '\n' < "$d/state.json"; echo; done`
+	// 상태 파일마다 "<ID>\t<수정 시각(유닉스 초)>\t<JSON>" 한 줄을 찍는다. 수정 시각은 상태가 바뀐 때다.
+	readStates := `for d in /v/` + VolumePrefix + `*/_data; do n=${d#/v/` + VolumePrefix + `}; n=${n%/_data}; [ -f "$d/state.json" ] || continue; printf '%s\t%s\t' "$n" "$(stat -c %Y "$d/state.json")"; tr -d '\n' < "$d/state.json"; echo; done`
 	return strings.Join([]string{
 		`root=$(docker info -f '{{.DockerRootDir}}')`,
 		"echo '" + sectionContainers + "'",
-		fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}\t{{.State}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}'`, q("label="+LabelApp+"=1"), LabelBatch, LabelNetwork, LabelAnnotation),
+		fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}\t{{.State}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}'`,
+			q("label="+LabelApp+"=1"), LabelBatch, LabelNetwork, LabelAnnotation, LabelModel, LabelHWVersion, LabelRegion, LabelFactory),
 		"echo '" + sectionRestarts + "'",
-		fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
+		fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.StartedAt}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
 		"echo '" + sectionStates + "'",
 		fmt.Sprintf(`docker run --rm -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(dockerCLI), q(readStates)),
 		"echo '" + sectionNetworks + "'",

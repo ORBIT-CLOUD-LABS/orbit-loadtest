@@ -41,6 +41,15 @@ type VehicleStatus struct {
 	EdgeID         string `json:"edgeId"`
 	LastResult     string `json:"lastResult"`
 	FailureReason  string `json:"failureReason"`
+	// 차종·HW·지역·공장은 띄울 때 붙인 라벨이다. 라벨이 없던 옛 차량은 비어 있다.
+	Model     string `json:"model"`
+	HWVersion string `json:"hwVersion"`
+	Region    string `json:"region"`
+	Factory   string `json:"factory"`
+	// 시각은 모두 유닉스 초다. 0은 모름이다.
+	StartedAt        int64 `json:"startedAt"`        // 컨테이너가 마지막으로 켜진 때
+	StateSince       int64 `json:"stateSince"`       // 상태 파일이 마지막으로 바뀐 때
+	UpdateFinishedAt int64 `json:"updateFinishedAt"` // 마지막 업데이트가 끝난 때
 }
 
 // BatchSummary는 묶음 하나의 요약이다.
@@ -85,7 +94,9 @@ func ParseStatus(out string) Snapshot {
 		vehicles  = map[string]*VehicleStatus{}
 		annots    = map[string]string{}
 		restarts  = map[string]int{}
+		started   = map[string]int64{}
 		states    = map[string]AgentState{}
+		changed   = map[string]int64{}
 		snap      Snapshot
 		hostLines []string
 	)
@@ -111,16 +122,29 @@ func ParseStatus(out string) Snapshot {
 			if len(f) > 4 && v.Batch != "" {
 				annots[v.Batch] = f[4]
 			}
+			if len(f) > 8 {
+				v.Model, v.HWVersion, v.Region, v.Factory = f[5], f[6], f[7], f[8]
+			}
 		case sectionRestarts:
 			f := strings.Fields(line)
-			if len(f) == 2 {
+			if len(f) >= 2 {
+				id := strings.TrimPrefix(f[0], "/")
 				n, _ := strconv.Atoi(f[1])
-				restarts[strings.TrimPrefix(f[0], "/")] = n
+				restarts[id] = n
+				if len(f) >= 3 {
+					started[id] = unixOrZero(f[2])
+				}
 			}
 		case sectionStates:
 			id, raw, ok := strings.Cut(line, "\t")
 			if !ok {
 				continue
+			}
+			if ts, rest, ok := strings.Cut(raw, "\t"); ok {
+				if n, err := strconv.ParseInt(ts, 10, 64); err == nil {
+					changed[id] = n
+					raw = rest
+				}
 			}
 			var st AgentState
 			if json.Unmarshal([]byte(raw), &st) == nil {
@@ -138,6 +162,8 @@ func ParseStatus(out string) Snapshot {
 			continue // 타이머 컨테이너
 		}
 		v.Restarts = restarts[id]
+		v.StartedAt = started[id]
+		v.StateSince = changed[id]
 		if st, ok := states[id]; ok {
 			v.Status = st.Status
 			v.CurrentVersion = st.CurrentVersion
@@ -149,6 +175,9 @@ func ParseStatus(out string) Snapshot {
 			if u := st.LastUpdate; u != nil {
 				v.LastResult = u.Result
 				v.FailureReason = u.FailureReason
+				if !u.FinishedAt.IsZero() {
+					v.UpdateFinishedAt = u.FinishedAt.Unix()
+				}
 				if v.EdgeID == "" {
 					v.EdgeID = u.EdgeID
 				}
@@ -208,6 +237,16 @@ func summarize(vs []VehicleStatus, annots map[string]string) []BatchSummary {
 		out = append(out, *byName[n])
 	}
 	return out
+}
+
+// unixOrZero는 Docker 시각(RFC 3339)을 유닉스 초로 바꾼다. 꺼진 적만 있는 컨테이너의
+// 0001-01-01 같은 값이나 못 읽는 값은 0이다.
+func unixOrZero(s string) int64 {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || t.Year() < 2000 {
+		return 0
+	}
+	return t.Unix()
 }
 
 func parseHost(lines []string) Host {
