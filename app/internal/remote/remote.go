@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -30,14 +31,37 @@ type SSH struct {
 // sshArgs는 연결을 재사용하는 옵션을 붙인다. 현황을 몇 초마다 읽고 띄우기를
 // 초마다 보내므로, 매번 새로 접속하면 인증서 확인과 핸드셰이크가 반복된다.
 func (s SSH) sshArgs() []string {
-	return []string{
-		"-T",
-		"-o", "BatchMode=yes",
-		"-o", "ControlMaster=auto",
-		"-o", "ControlPath=~/.ssh/orbit-loadtest-%C",
-		"-o", "ControlPersist=120",
-		s.Host,
-		"sh", "-s",
+	return append(append([]string{"-T"}, controlOpts...), s.Host, "sh", "-s")
+}
+
+var controlOpts = []string{
+	"-o", "BatchMode=yes",
+	"-o", "ConnectTimeout=10",
+	"-o", "ControlMaster=auto",
+	"-o", "ControlPath=~/.ssh/orbit-loadtest-%C",
+	"-o", "ControlPersist=120",
+}
+
+// muxBroken은 공유 연결(master)이 죽고 소켓 파일만 남았을 때 ssh가 내는
+// 메시지인지 본다. 이 상태면 소켓을 지울 때까지 매번 실패하거나 공유 없이
+// 접속한다.
+func muxBroken(stderr string) bool {
+	return strings.Contains(stderr, "mux_client") ||
+		strings.Contains(stderr, "already exists, disabling multiplexing") ||
+		strings.Contains(stderr, "Control socket connect")
+}
+
+// resetControl은 남은 공유 연결 소켓을 지운다. 경로는 ssh -G로 %C를 풀어 얻는다.
+func (s SSH) resetControl(ctx context.Context) {
+	_ = exec.CommandContext(ctx, "ssh", append(append([]string{"-O", "exit"}, controlOpts...), s.Host)...).Run()
+	out, err := exec.CommandContext(ctx, "ssh", append(append([]string{"-G"}, controlOpts...), s.Host)...).Output()
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if path, ok := strings.CutPrefix(line, "controlpath "); ok {
+			_ = os.Remove(strings.TrimSpace(path))
+		}
 	}
 }
 
@@ -52,14 +76,24 @@ func (s SSH) Run(ctx context.Context, script string) (string, error) {
 	if s.Host == "" {
 		return "", fmt.Errorf("ssh host is empty")
 	}
+	out, errOut, err := s.run(ctx, script)
+	if err != nil && muxBroken(errOut) && ctx.Err() == nil {
+		s.resetControl(ctx)
+		out, errOut, err = s.run(ctx, script)
+	}
+	if err != nil {
+		return out, fmt.Errorf("ssh %s: %w: %s", s.Host, err, strings.TrimSpace(errOut))
+	}
+	return out, nil
+}
+
+func (s SSH) run(ctx context.Context, script string) (string, string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := s.command(ctx, script)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return stdout.String(), fmt.Errorf("ssh %s: %w: %s", s.Host, err, strings.TrimSpace(stderr.String()))
-	}
-	return stdout.String(), nil
+	err := cmd.Run()
+	return stdout.String(), stderr.String(), err
 }
 
 // Stream은 Runner를 구현한다.
