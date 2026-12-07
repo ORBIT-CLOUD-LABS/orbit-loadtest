@@ -59,6 +59,12 @@ nav button i { width: 12px; height: 12px; border-radius: 3px; background: var(--
 nav button:hover { background: rgba(30, 58, 138, .5); }
 nav button.active { background: var(--nav-active); color: #fff; font-weight: 600; }
 nav button.active i { background: #fff; }
+.sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; padding: 0 4px; }
+.sidebar-foot button { width: 100%; text-align: left; border: 0; border-radius: var(--r-md); padding: 7px 10px; font-size: 12px; }
+.sidebar-foot .version { background: transparent; color: var(--nav-muted); }
+.sidebar-foot .version:hover { background: rgba(30, 58, 138, .5); color: var(--nav); }
+.sidebar-foot .update { background: var(--accent); color: var(--nav-active); font-weight: 700; }
+.sidebar-foot .update:hover { background: #93c5fd; }
 
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -224,6 +230,8 @@ details[open] summary { margin-bottom: 10px; }
   nav { flex-direction: row; flex-wrap: wrap; }
   nav button { width: auto; padding: 7px 10px; }
   nav button i { display: none; }
+  .sidebar-foot { margin: 0 0 0 auto; flex-direction: row; }
+  .sidebar-foot button { width: auto; }
   .topbar { padding: 10px 14px; }
   .pill { max-width: 55vw; }
   .launch-bar { position: static; }

@@ -51,7 +51,12 @@ jobs:
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
       - name: Build
-        run: wails build -platform darwin/universal -trimpath -clean
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          version=dev
+          case "$REF" in app-v*) version="${REF#app-v}" ;; esac
+          wails build -platform darwin/universal -trimpath -clean -ldflags "-X main.version=$version"
       - name: Dmg
         run: |
           cd build/bin

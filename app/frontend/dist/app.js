@@ -574,6 +574,44 @@ $("#token-save").addEventListener("click", async () => {
   } catch (e) { alertMsg("#token-state", `키체인 저장 실패: ${errText(e)}`, true); }
 });
 
+// ---- 앱 업데이트 ----
+// 시작할 때와 6시간마다 GitHub Release의 최신 버전을 보고, 새 버전이 있으면
+// 사이드바에 업데이트 버튼을 띄운다. 누르면 dmg를 받아 앱을 바꾸고 다시 연다.
+async function checkUpdate(manual = false) {
+  const ver = $("#version-check");
+  const btn = $("#update-btn");
+  if (manual) ver.textContent = "확인 중…";
+  try {
+    const u = await api().CheckUpdate();
+    ver.textContent = `v${u.current}${u.available ? "" : " · 최신"}`;
+    ver.title = `최신 v${u.latest}. 눌러서 다시 확인`;
+    btn.hidden = !u.available;
+    btn.textContent = `업데이트 v${u.latest}`;
+    btn.dataset.latest = u.latest;
+    btn.dataset.current = u.current;
+  } catch (e) {
+    ver.textContent = `v${await api().AppVersion().catch(() => "-")} · 확인 실패`;
+    ver.title = errText(e);
+  }
+}
+$("#version-check").addEventListener("click", () => checkUpdate(true));
+$("#update-btn").addEventListener("click", async () => {
+  const btn = $("#update-btn");
+  const { latest, current } = btn.dataset;
+  if (!(await ask(`v${current} → v${latest}로 업데이트할까요? 새 버전을 받아 바꾸고 앱을 다시 엽니다. 띄운 차량은 io에서 계속 돈다.`, "업데이트"))) return;
+  btn.disabled = true;
+  btn.textContent = "받는 중…";
+  try {
+    await api().InstallUpdate();
+    btn.textContent = "다시 여는 중…";
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = `업데이트 v${latest}`;
+    await ask(`업데이트 실패: ${errText(e)}`, "닫기");
+  }
+});
+setInterval(checkUpdate, 6 * 60 * 60 * 1000);
+
 $("#refresh-now").addEventListener("click", refresh);
 $("#go-status").addEventListener("click", () => $('nav button[data-tab="status"]').click());
 
@@ -590,4 +628,5 @@ function startTimer() {
   await loadPresets();
   refresh();
   startTimer();
+  checkUpdate();
 })();

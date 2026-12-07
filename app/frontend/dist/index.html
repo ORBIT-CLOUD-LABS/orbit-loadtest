@@ -21,6 +21,10 @@
       <button data-tab="settings"><i aria-hidden="true"></i>설정</button>
       <button data-tab="help"><i aria-hidden="true"></i>사용법</button>
     </nav>
+    <div class="sidebar-foot">
+      <button id="update-btn" class="update" hidden></button>
+      <button id="version-check" class="version" title="눌러서 업데이트 확인">v-</button>
+    </div>
   </aside>
   <div class="content">
   <header class="topbar">
@@ -247,6 +251,9 @@
 
       <h2>장애 주입</h2>
       <p>현황 탭에서 고른 차량에만 건다. 지연·손실(걸기/풀기), 네트워크 끊기(끊기/다시 붙이기), 강제 종료 뒤 N초 후 다시 켜기(-1은 켜지 않음).</p>
+
+      <h2>앱 업데이트</h2>
+      <p>새 버전이 나오면 사이드바 아래에 <b>업데이트</b> 버튼이 뜬다. 누르면 새 버전을 받아 앱을 바꾸고 다시 연다. 띄운 차량은 io에서 계속 돈다. 버전 글자를 누르면 바로 다시 확인한다.</p>
 
       <h2>같이 보기</h2>
       <p>현황과 로그는 io에서 매번 읽는다. 키를 등록한 사람은 각자 앱을 켜면 같은 현황을 본다. 부하는 한 사람만 건다.</p>

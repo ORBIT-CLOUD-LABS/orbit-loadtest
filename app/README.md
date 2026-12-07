@@ -55,6 +55,14 @@ GitHub Release `app-v<버전>`의 `orbit-loadtest-mac.dmg`를 열고 앱을 `App
 xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
 ```
 
+### 업데이트
+
+앱은 켤 때와 6시간마다 GitHub Release에서 가장 높은 `app-v<x.y.z>`를 확인한다. 새 버전이 있으면 사이드바 아래에 **업데이트** 버튼이 뜬다. 누르면 dmg를 받아 지금 앱(`.app`)을 바꾸고 다시 연다. 띄운 차량은 io에서 계속 돈다. 사이드바 아래 버전 글자를 누르면 바로 다시 확인한다.
+
+- 앱 버전은 `app-v` 태그 빌드 때 `-ldflags "-X main.version=<x.y.z>"`로 넣는다. 직접 빌드한 앱은 `dev`로 표시된다.
+- dmg로 설치한 `.app`에서만 업데이트한다(`wails dev`에서는 실패로 알린다).
+- 이 버튼은 이 변경이 들어간 버전부터 있다. 그 전 버전에서는 dmg로 한 번 직접 설치한다.
+
 ### 처음 설정
 
 1. Mac 키를 io `orbit` 계정에 등록한다(`ssh-copy-id orbit@io.orbit-labs.space`). `ssh -o BatchMode=yes orbit@io.orbit-labs.space true`가 비밀번호 없이 끝나야 한다.
