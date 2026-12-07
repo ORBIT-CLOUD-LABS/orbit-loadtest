@@ -8,18 +8,18 @@
 </head>
 <body>
   <div class="app">
-  <aside class="sidebar">
+  <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <span class="logo-dot" aria-hidden="true"></span>
+      <img class="logo" src="logo.png" alt="" aria-hidden="true">
       <p><b>ORBIT</b><small>Load Test</small></p>
     </div>
     <nav aria-label="주 메뉴">
-      <button data-tab="launch" class="active"><i aria-hidden="true"></i>띄우기</button>
-      <button data-tab="status"><i aria-hidden="true"></i>현황</button>
-      <button data-tab="logs"><i aria-hidden="true"></i>로그</button>
-      <button data-tab="faults"><i aria-hidden="true"></i>장애 주입</button>
-      <button data-tab="settings"><i aria-hidden="true"></i>설정</button>
-      <button data-tab="help"><i aria-hidden="true"></i>사용법</button>
+      <button data-tab="launch" class="active" title="띄우기"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l4-4"/><path d="M12 15l-3-3 6.5-6.5C17 4 19.5 3.5 20.5 3.5c0 1-.5 3.5-2 5L12 15z"/><path d="M9 12H5.5L8 9h4"/><path d="M12 15v3.5L15 16v-4"/></svg><span class="label">띄우기</span></button>
+      <button data-tab="status" title="현황"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><rect x="5" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="6" width="3" height="11" rx="1"/><rect x="16" y="13" width="3" height="4" rx="1"/></svg><span class="label">현황</span></button>
+      <button data-tab="logs" title="로그"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg><span class="label">로그</span></button>
+      <button data-tab="faults" title="장애 주입"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L5 13.5h6l-1 8 8-11h-6l1-8z"/></svg><span class="label">장애 주입</span></button>
+      <button data-tab="settings" title="설정"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span class="label">설정</span></button>
+      <button data-tab="help" title="사용법"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg><span class="label">사용법</span></button>
     </nav>
     <div class="sidebar-foot">
       <button id="update-btn" class="update" hidden></button>
@@ -28,10 +28,14 @@
   </aside>
   <div class="content">
   <header class="topbar">
-    <h1 id="page-title">띄우기</h1>
+    <div class="topbar-left">
+      <button id="sidebar-toggle" class="icon-btn" aria-label="메뉴 접기·펴기" aria-controls="sidebar" aria-expanded="true" title="메뉴 접기·펴기 (⌘B)"><span></span><span></span><span></span></button>
+      <h1 id="page-title">띄우기</h1>
+    </div>
     <div class="topbar-right">
       <span id="conn" class="pill">io 연결 중…</span>
       <button id="refresh-now" title="io 현황을 지금 다시 읽는다">지금 갱신</button>
+      <button id="theme-toggle" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
     </div>
   </header>
 
@@ -76,12 +80,14 @@
                 <option value="fixed">fixed</option>
                 <option value="wander">wander</option>
                 <option value="route">route</option>
+                <option value="roam">roam</option>
               </select>
             </label>
             <label>위도 <input name="latitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
             <label>경도 <input name="longitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
             <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
             <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
+            <label>roam 속도 (km/h) <input name="roamSpeedKmh" placeholder="90"></label>
           </div>
         </details>
       </form>
@@ -108,6 +114,7 @@
           <option value="">전체</option><option>IDLE</option><option>DOWNLOADING</option><option>INSTALLING</option><option>UNKNOWN</option>
         </select></label>
         <label><input type="checkbox" id="filter-failed"> 실패만</label>
+        <input id="filter-id" type="search" placeholder="차량 ID 찾기" aria-label="차량 ID 찾기">
         <span class="spacer"></span>
         <button id="sel-stop" disabled>고른 차량 멈추기</button>
         <button id="sel-start" disabled>고른 차량 켜기</button>
@@ -120,10 +127,21 @@
       <table id="vehicles" class="dense">
         <thead><tr>
           <th><input type="checkbox" id="sel-all" aria-label="보이는 차량 모두 고르기"></th>
-          <th>차량</th><th>컨테이너</th><th>상태</th><th>현재 버전</th><th>목표</th><th>캠페인</th><th>Edge</th><th>마지막 결과</th><th>실패 이유</th><th>재시작</th><th>네트워크</th>
+          <th data-sort="id">차량</th><th data-sort="container">컨테이너</th><th data-sort="status">상태</th><th data-sort="currentVersion">현재 버전</th><th data-sort="targetVersion">목표</th><th data-sort="campaignId">캠페인</th><th data-sort="edgeId">Edge</th><th data-sort="lastResult">마지막 결과</th><th data-sort="failureReason">실패 이유</th><th data-sort="restarts">재시작</th><th data-sort="network">네트워크</th>
         </tr></thead>
         <tbody></tbody>
       </table>
+      </div>
+      <div class="pager">
+        <button id="sel-filtered" class="link">거른 차량 모두 고르기</button>
+        <button id="sel-clear" class="link">고르기 풀기</button>
+        <span class="spacer"></span>
+        <label>쪽당 <select id="page-size"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select></label>
+        <button id="page-first" aria-label="첫 쪽">«</button>
+        <button id="page-prev" aria-label="이전 쪽">‹</button>
+        <span id="page-info" class="muted"></span>
+        <button id="page-next" aria-label="다음 쪽">›</button>
+        <button id="page-last" aria-label="마지막 쪽">»</button>
       </div>
     </section>
 
@@ -149,18 +167,38 @@
 
     <!-- 장애 주입 -->
     <section id="tab-faults" class="tab">
-      <div class="row count-line"><span>현황 탭에서 고른 차량에만 건다. 지금 고른 차량 <b id="fault-count">0</b>대</span>
-        <span id="fault-none" class="badge warn">고른 차량 없음</span></div>
+      <fieldset class="fault-target">
+        <legend>대상</legend>
+        <label class="radio"><input type="radio" name="fault-target" value="selected" checked> 현황에서 고른 차량 <b id="fault-count">0</b>대</label>
+        <label class="radio"><input type="radio" name="fault-target" value="random"> 묶음
+          <select id="ft-batch"></select> 에서 무작위
+          <input id="ft-percent" type="number" min="1" max="100" value="10" class="narrow">%</label>
+        <label class="radio"><input type="radio" name="fault-target" value="status"> 묶음
+          <select id="ft-batch2"></select> 에서 상태가
+          <select id="ft-status"><option>DOWNLOADING</option><option>INSTALLING</option><option>IDLE</option></select> 인 차량</label>
+        <p class="target-line">→ 대상 <b id="fault-target-count">0</b>대 <span id="fault-none" class="badge warn">대상 없음</span></p>
+      </fieldset>
+
+      <fieldset class="scenario">
+        <legend>시나리오</legend>
+        <label>골라서 한 번에 걸기 <select id="scenario"></select></label>
+        <p id="scenario-desc" class="muted"></p>
+        <button id="scenario-run" class="primary">시나리오 실행</button>
+      </fieldset>
+
       <fieldset>
-        <legend>지연·손실 (tc netem)</legend>
+        <legend>지연·손실·대역 (tc netem)</legend>
         <label>지연 (ms) <input id="netem-delay" type="number" min="0" value="300"></label>
         <label>흔들림 (ms) <input id="netem-jitter" type="number" min="0" value="0"></label>
         <label>손실 (%) <input id="netem-loss" type="number" min="0" max="100" step="0.1" value="0"></label>
+        <label>대역 제한 (kbit/s, 0은 없음) <input id="netem-rate" type="number" min="0" value="0"></label>
+        <label>자동 풀기 (초, 0은 계속) <input id="netem-duration" type="number" min="0" value="0"></label>
         <button id="netem-apply">걸기</button>
         <button id="netem-clear">풀기</button>
       </fieldset>
       <fieldset>
         <legend>네트워크 끊기</legend>
+        <label>자동으로 다시 붙이기 (초, 0은 계속) <input id="net-duration" type="number" min="0" value="0"></label>
         <button id="net-off">끊기</button>
         <button id="net-on">다시 붙이기</button>
       </fieldset>
@@ -169,6 +207,7 @@
         <label>다시 켜기까지 (초, -1은 켜지 않음) <input id="kill-after" type="number" min="-1" value="10"></label>
         <button id="kill">강제 종료</button>
       </fieldset>
+      <h3 class="section">기록 <button id="fault-log-clear" class="link">비우기</button></h3>
       <pre id="fault-out" class="log short"></pre>
     </section>
 
@@ -187,10 +226,10 @@
       </form>
       <h3>기본 차량 분포 <small class="muted">띄우기 화면의 기본값과 기본값으로 버튼에 쓴다</small></h3>
       <div class="grid" id="default-mix">
-        <label>차종 <input data-k="model"></label>
-        <label>HW <input data-k="hwVersion"></label>
+        <label>차종 <input data-k="model" list="models" placeholder="목록에서 고르거나 입력"></label>
+        <label>HW <input data-k="hwVersion" list="hws" placeholder="목록에서 고르거나 입력"></label>
         <label>지역 <input data-k="region"></label>
-        <label>공장 <input data-k="factory"></label>
+        <label>공장 <input data-k="factory" list="factories" placeholder="목록에서 고르거나 입력"></label>
       </div>
       <div class="row">
         <button id="settings-save" class="primary">저장</button>
@@ -233,6 +272,12 @@
 
       <h2>차량 위치</h2>
       <p>고급 설정의 위도·경도를 비우면 차량을 번호 순서대로 서울·대전·부산(CDN Edge가 있는 곳) 근처 몇 km 안에 나눠 둔다. 캠페인 대시보드 지도에 보이고, 차량마다 가까운 Edge를 고른다. 위도·경도를 넣으면 모든 차량이 그 자리에서 시작한다.</p>
+      <table>
+        <tr><th>fixed</th><td>한 자리에 머문다.</td></tr>
+        <tr><th>wander</th><td>출발 지점 둘레 반경(km) 안을 돌아다닌다.</td></tr>
+        <tr><th>route</th><td>서울·대전·부산을 잇는 경로를 속도(km/h)로 오간다. 위도·경도는 쓰지 않는다.</td></tr>
+        <tr><th>roam</th><td>남한 육지 안 무작위 지점(차량 ID로 정해짐)에서 출발해 방향을 조금씩 틀며 속도(km/h)로 돌아다닌다. 위도·경도는 쓰지 않는다. agent 1.1.0 이상.</td></tr>
+      </table>
 
       <h2>차량 ID</h2>
       <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올린다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위다.</p>
@@ -250,7 +295,7 @@
       주요 로그: <code>vehicle registered</code>(등록), <code>state changed</code>(상태 전환), <code>update finished</code>(업데이트 결과), <code>update result reported</code>(보고). 체크인이 성공하면 로그를 남기지 않는다.</p>
 
       <h2>장애 주입</h2>
-      <p>현황 탭에서 고른 차량에만 건다. 지연·손실(걸기/풀기), 네트워크 끊기(끊기/다시 붙이기), 강제 종료 뒤 N초 후 다시 켜기(-1은 켜지 않음).</p>
+      <p>대상은 현황에서 고른 차량, 묶음에서 무작위 비율, 묶음에서 특정 상태(예: DOWNLOADING)인 차량 가운데 고른다. 지연·흔들림·손실·대역 제한(tc netem), 네트워크 끊기, 강제 종료 뒤 N초 후 다시 켜기를 건다. 자동 풀기 시간을 넣으면 io에서 스스로 풀어 앱을 닫아도 된다. <b>시나리오</b>는 대상과 장애를 묶어 둔 것(불안정한 모바일망, 느린 회선, 다운로드 중 끊김, 설치 중 전원 꺼짐, 대량 재부팅 등)으로 한 번에 건다. 건 내용은 아래 기록에 시각과 함께 남는다.</p>
 
       <h2>앱 업데이트</h2>
       <p>새 버전이 나오면 사이드바 아래에 <b>업데이트</b> 버튼이 뜬다. 누르면 새 버전을 받아 앱을 바꾸고 다시 연다. 띄운 차량은 io에서 계속 돈다. 버전 글자를 누르면 바로 다시 확인한다.</p>
@@ -268,6 +313,11 @@
   </main>
   </div>
   </div>
+
+  <!-- 현대차 차종·HW·공장 제안값. 목록에 없는 값도 직접 넣을 수 있다 -->
+  <datalist id="models"><option value="AVANTE">아반떼</option><option value="SONATA">쏘나타</option><option value="GRANDEUR">그랜저</option><option value="CASPER">캐스퍼</option><option value="VENUE">베뉴</option><option value="KONA">코나</option><option value="TUCSON">투싼</option><option value="SANTA-FE">싼타페</option><option value="PALISADE">팰리세이드</option><option value="STARIA">스타리아</option><option value="PORTER">포터</option><option value="IONIQ5">아이오닉 5</option><option value="IONIQ6">아이오닉 6</option><option value="IONIQ9">아이오닉 9</option><option value="NEXO">넥쏘</option></datalist>
+  <datalist id="hws"><option value="CCNC">ccNC 커넥티드 카 내비게이션 콕핏</option><option value="CCIC">ccIC 커넥티드 카 인포테인먼트 콕핏</option><option value="GEN5W">5세대 와이드 내비게이션</option><option value="GEN5">5세대 내비게이션</option><option value="hw1">시험용 1</option><option value="hw2">시험용 2</option></datalist>
+  <datalist id="factories"><option value="ULSAN">울산</option><option value="ASAN">아산</option><option value="JEONJU">전주</option><option value="HMMA">미국 앨라배마</option><option value="HMGMA">미국 조지아</option><option value="HMMC">체코</option><option value="HMTR">튀르키예</option><option value="HMI">인도 첸나이</option><option value="HMB">브라질</option><option value="HMMI">인도네시아</option><option value="HMGICS">싱가포르</option><option value="BHMC">중국 베이징</option></datalist>
 
   <div id="ask" class="modal" hidden>
     <div class="modal-box">

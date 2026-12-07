@@ -47,18 +47,130 @@ function ask(text, okLabel = "확인") {
 $$("nav button").forEach((b) => b.addEventListener("click", () => {
   $$("nav button").forEach((x) => x.classList.toggle("active", x === b));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${b.dataset.tab}`));
-  $("#page-title").textContent = b.textContent.trim();
+  $("#page-title").textContent = b.querySelector(".label").textContent.trim();
   if (b.dataset.tab === "faults") $("#fault-count").textContent = state.selected.size;
 }));
+
+// ---- 도움말 툴팁 ----
+// 입력 칸 이름 옆에 ?를 붙이고, 마우스를 올리거나 Tab으로 가면 설명을 보여 준다.
+const HELP = {
+  "#preset": "자주 쓰는 띄우기 값을 이름으로 저장해 두고 불러온다. Mac에만 저장된다.",
+  "[name=title]": "묶음 이름과 차량 ID에 들어간다(영문·숫자 24자까지). 예: LoadTest → 1207-1-LoadTest-0001",
+  "[name=count]": "이번 묶음에서 띄울 차량 수. 차량마다 컨테이너 하나다.",
+  "[name=durationMinutes]": "이 시간이 지나면 묶음의 컨테이너를 자동으로 멈춘다(지우지 않음). 0이면 직접 멈출 때까지 돈다.",
+  "[name=agentVersion]": "차량 agent 이미지 태그. 비우면 GHCR의 가장 높은 x.y.z를 쓴다. roam 모드는 1.1.0 이상.",
+  "[name=initialVersion]": "차량이 처음 등록할 때 알리는 펌웨어 버전. 캠페인의 대상 버전보다 낮아야 업데이트를 받는다.",
+  "[name=checkInInterval]": "서버가 다음 체크인 시각을 주지 않거나 체크인이 실패했을 때만 쓰는 주기(초).",
+  "[name=ratePerSecond]": "1초에 새로 띄우는 차량 수. 크게 하면 등록 요청이 한꺼번에 몰린다.",
+  "[name=memoryMb]": "컨테이너 하나의 메모리 상한(MB). 실제 사용은 대기 중 약 10MB, 다운로드 중에는 더 쓴다.",
+  "[name=cpus]": "컨테이너 하나가 쓸 수 있는 CPU 코어 수(0.2 = 한 코어의 20%).",
+  "[name=locationMode]": "fixed: 한 자리. wander: 출발점 둘레 반경 안. route: 서울·대전·부산 경로를 오감. roam: 남한 육지 안 무작위 출발·이동.",
+  "[name=latitude]": "fixed·wander의 출발 위도. 위도·경도를 비우면 차량을 서울·대전·부산 근처에 나눈다.",
+  "[name=longitude]": "fixed·wander의 출발 경도. 위도·경도를 비우면 차량을 서울·대전·부산 근처에 나눈다.",
+  "[name=wanderRadiusKm]": "wander 모드에서 출발점에서 벗어나는 최대 거리(km). 비우면 1.",
+  "[name=routeSpeedKmh]": "route 모드에서 경로를 따라가는 속도(km/h). 비우면 90.",
+  "[name=roamSpeedKmh]": "roam 모드에서 돌아다니는 속도(km/h). 비우면 90.",
+  "#filter-batch": "차량 표를 묶음 하나로 좁힌다.",
+  "#filter-status": "agent 상태로 좁힌다. UNKNOWN은 상태 파일을 아직 못 읽은 차량이다.",
+  "#log-vehicle": "실시간 로그를 볼 차량 ID. 목록에서 고르거나 입력하고 Enter.",
+  "#err-batch": "경고·오류 로그를 모을 묶음.",
+  "#err-since": "최근 몇 분 동안의 로그만 모은다. 0이면 전체.",
+  "#netem-delay": "고른 차량의 네트워크에 더할 지연(ms).",
+  "#netem-jitter": "지연에 더하는 흔들림 폭(ms).",
+  "#netem-loss": "버릴 패킷 비율(%).",
+  "#netem-rate": "차량 네트워크 대역을 이 속도(kbit/s)로 묶는다. 1000 = 1Mbps. 다운로드가 느린 환경을 흉내 낸다.",
+  "#netem-duration": "이 시간이 지나면 io에서 스스로 푼다. 앱을 닫아도 풀린다. 0이면 풀기를 누를 때까지 계속.",
+  "#net-duration": "이 시간이 지나면 io에서 원래 네트워크에 스스로 다시 붙인다. 0이면 다시 붙이기를 누를 때까지.",
+  "#ft-percent": "묶음에서 실행 중인 차량 가운데 이 비율만 무작위로 고른다. 누를 때마다 새로 고른다.",
+  "#ft-status": "누르는 순간 이 상태인 차량만 고른다. 예: DOWNLOADING이면 다운로드 중 끊김을 볼 수 있다.",
+  "#scenario": "대상과 장애를 함께 정해 둔 묶음. 고르면 아래 칸에 값이 채워지고, 시나리오 실행으로 한 번에 건다.",
+  "#kill-after": "강제 종료 뒤 다시 켜기까지 기다릴 시간(초). -1이면 다시 켜지 않는다.",
+  "[name=sshHost]": "io에 붙는 SSH 대상. Mac 키가 io에 등록돼 있어야 한다. 예: orbit@io.orbit-labs.space",
+  "[name=grafanaUrl]": "시험 구간 annotation과 결과 요약 링크에 쓰는 Grafana 주소.",
+  "[name=otaUrl]": "지우기 때 차량을 서버 DB에서 지울 OTA 서버 주소.",
+  "[name=agentImage]": "차량 agent 이미지(태그 제외). 띄울 때 agent 버전을 붙인다.",
+  "[name=dockerCliImage]": "유지 시간이 끝나면 묶음을 멈추는 타이머 컨테이너 이미지.",
+  "[name=netshootImage]": "지연·손실을 걸 때 차량 네트워크에 붙는 도구 이미지.",
+  "[name=envFile]": "io에 있는 등록 키·OTA 주소 파일. 모든 차량 컨테이너가 읽는다.",
+  "[name=reportDir]": "결과 요약(Markdown·CSV)을 저장할 Mac 폴더.",
+  "[name=refreshSeconds]": "현황을 io에서 다시 읽는 주기(초). io 부하 때문에 30초보다 짧게 할 수 없다.",
+  "#default-mix [data-k=model]": "띄우기 화면과 기본값으로 버튼의 기본 차종.",
+  "#default-mix [data-k=hwVersion]": "띄우기 화면과 기본값으로 버튼의 기본 HW 버전.",
+  "#default-mix [data-k=region]": "띄우기 화면과 기본값으로 버튼의 기본 지역.",
+  "#default-mix [data-k=factory]": "띄우기 화면과 기본값으로 버튼의 기본 공장.",
+};
+const MIX_HELP = [
+  "차종. 캠페인 대상 조건의 차종과 같아야 업데이트를 받는다.",
+  "HW 버전. 캠페인 대상 조건의 HW와 같아야 한다.",
+  "지역. 캠페인 대상 조건의 지역과 같아야 한다.",
+  "공장. 캠페인에 공장 조건이 없으면 아무 값이나 된다.",
+  "이 조합으로 띄울 비율(%). 모든 줄의 합이 100이어야 한다.",
+];
+function tip(text) {
+  const t = document.createElement("span");
+  t.className = "help-tip";
+  t.tabIndex = 0;
+  t.textContent = "?";
+  t.dataset.tip = text;
+  t.setAttribute("aria-label", text);
+  return t;
+}
+function addHelpTips() {
+  for (const [sel, text] of Object.entries(HELP)) {
+    const el = $(sel);
+    const label = el?.closest("label");
+    if (!label || label.querySelector(".help-tip")) continue;
+    if (label.classList.contains("radio")) { label.insertBefore(tip(text), el); continue; }
+    // 세로 칸(이름 위, 입력 아래)에서는 이름과 ?를 한 줄로 묶어 이름 바로 옆에 둔다.
+    const head = document.createElement("span");
+    head.className = "lbl";
+    while (label.firstChild && label.firstChild !== el && label.firstChild.nodeType === Node.TEXT_NODE) head.append(label.firstChild);
+    head.append(tip(text));
+    label.insertBefore(head, label.firstChild);
+  }
+  $$("#mix thead th").forEach((th, i) => { if (MIX_HELP[i]) th.append(" ", tip(MIX_HELP[i])); });
+}
+addHelpTips();
+
+// ---- 테마 ----
+// 자동(Mac 설정 따름) → 밝게 → 어둡게 순서로 바꾼다. 고른 값은 다음에 켤 때도 쓴다.
+const THEMES = { auto: "◐ 자동", light: "☀︎ 밝게", dark: "☾ 어둡게" };
+const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const pref = localStorage.getItem("theme") || "auto";
+  const dark = pref === "dark" || (pref === "auto" && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("#theme-toggle").textContent = THEMES[pref];
+}
+$("#theme-toggle").addEventListener("click", () => {
+  const order = Object.keys(THEMES);
+  const cur = localStorage.getItem("theme") || "auto";
+  localStorage.setItem("theme", order[(order.indexOf(cur) + 1) % order.length]);
+  applyTheme();
+});
+darkQuery.addEventListener("change", applyTheme);
+applyTheme();
+
+// ---- 사이드바 접기 ----
+function setSidebar(collapsed) {
+  $(".app").classList.toggle("collapsed", collapsed);
+  $("#sidebar-toggle").setAttribute("aria-expanded", String(!collapsed));
+  localStorage.setItem("sidebarCollapsed", collapsed ? "1" : "");
+}
+setSidebar(localStorage.getItem("sidebarCollapsed") === "1");
+$("#sidebar-toggle").addEventListener("click", () => setSidebar(!$(".app").classList.contains("collapsed")));
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); $("#sidebar-toggle").click(); }
+});
 
 // ---- 분포 ----
 function addMixRow(m = { model: "", hwVersion: "", region: "", factory: "", percent: 100 }) {
   const tr = document.createElement("tr");
   tr.innerHTML = `
-    <td><input data-k="model" value="${esc(m.model)}"></td>
-    <td><input data-k="hwVersion" value="${esc(m.hwVersion)}"></td>
+    <td><input data-k="model" list="models" placeholder="고르거나 입력" value="${esc(m.model)}"></td>
+    <td><input data-k="hwVersion" list="hws" placeholder="고르거나 입력" value="${esc(m.hwVersion)}"></td>
     <td><input data-k="region" value="${esc(m.region)}"></td>
-    <td><input data-k="factory" value="${esc(m.factory)}"></td>
+    <td><input data-k="factory" list="factories" placeholder="고르거나 입력" value="${esc(m.factory)}"></td>
     <td><input data-k="percent" type="number" min="1" max="100" value="${esc(m.percent)}"></td>
     <td><button type="button" class="danger">빼기</button></td>`;
   tr.querySelector("button").addEventListener("click", () => { tr.remove(); updateLaunchHints(); });
@@ -97,7 +209,7 @@ function readSpec() {
   const spec = {};
   for (const el of f.elements) {
     if (!el.name) continue;
-    spec[el.name] = el.value.trim();
+    spec[el.name] = el.disabled ? "" : el.value.trim();
   }
   for (const k of numFields) spec[k] = parseInt(spec[k] || "0", 10);
   spec.cpus = parseFloat(spec.cpus || "0");
@@ -117,14 +229,37 @@ function writeSpec(spec) {
   }
   $("#mix tbody").innerHTML = "";
   (spec.mix && spec.mix.length ? spec.mix : defaultMix()).forEach(addMixRow);
+  updateLocationFields();
   updateLaunchHints();
 }
+
+// 위치 모드마다 쓰는 칸만 켠다. route·roam은 위도·경도를 쓰지 않고, 반경·속도는 그 모드에서만 쓴다.
+// 꺼진 칸은 값을 남겨 두되 띄울 때 보내지 않는다(readSpec).
+const LOCATION_FIELDS = {
+  latitude: ["fixed", "wander"],
+  longitude: ["fixed", "wander"],
+  wanderRadiusKm: ["wander"],
+  routeSpeedKmh: ["route"],
+  roamSpeedKmh: ["roam"],
+};
+function updateLocationFields() {
+  const f = $("#launch-form");
+  const mode = f.elements.locationMode.value || "fixed";
+  for (const [name, modes] of Object.entries(LOCATION_FIELDS)) {
+    const el = f.elements[name];
+    const on = modes.includes(mode);
+    el.disabled = !on;
+    el.closest("label").classList.toggle("off", !on);
+    el.title = on ? "" : `${mode} 모드에서는 쓰지 않는다`;
+  }
+}
+$("#launch-form").elements.locationMode.addEventListener("change", updateLocationFields);
 
 // 띄우기 기본값이다. agent 버전을 비우면 앱이 GHCR 최신 버전을 쓴다.
 const DEFAULT_SPEC = {
   title: "LoadTest", count: 10, durationMinutes: 30, agentVersion: "",
   initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, memoryMb: 64, cpus: 0.2,
-  locationMode: "fixed", latitude: "", longitude: "", wanderRadiusKm: "", routeSpeedKmh: "",
+  locationMode: "fixed", latitude: "", longitude: "", wanderRadiusKm: "", routeSpeedKmh: "", roamSpeedKmh: "",
 };
 
 function defaultMix() {
@@ -364,46 +499,94 @@ async function batchAction(batch, act, btn) {
 }
 
 function renderBatchOptions(batches) {
-  for (const sel of ["#filter-batch", "#err-batch"]) {
+  for (const sel of ["#filter-batch", "#err-batch", "#ft-batch", "#ft-batch2"]) {
     const el = $(sel);
     const cur = el.value;
     const first = sel === "#filter-batch" ? `<option value="">전체</option>` : "";
     el.innerHTML = first + batches.map((b) => `<option>${esc(b.name)}</option>`).join("");
     el.value = cur;
+    if (el.selectedIndex < 0 && el.options.length) el.selectedIndex = 0;
   }
 }
 
-function renderVehicles(vs) {
+// 차량 표: 거르기 → 정렬 → 쪽 나누기. 쪽·정렬은 현황을 다시 읽어도 유지한다.
+state.page = 0;
+state.sort = { key: "id", dir: 1 };
+const NUMERIC_SORT = new Set(["campaignId", "restarts"]);
+
+function filteredVehicles(vs) {
   const fb = $("#filter-batch").value;
   const fs = $("#filter-status").value;
   const ff = $("#filter-failed").checked;
-  const rows = vs.filter((v) => (!fb || v.batch === fb) && (!fs || (v.status || "UNKNOWN") === fs) && (!ff || v.lastResult === "FAILED"));
+  const q = $("#filter-id").value.trim().toLowerCase();
+  const rows = vs.filter((v) => (!fb || v.batch === fb) && (!fs || (v.status || "UNKNOWN") === fs) &&
+    (!ff || v.lastResult === "FAILED") && (!q || v.id.toLowerCase().includes(q)));
+  const { key, dir } = state.sort;
+  const val = (v) => (key === "status" ? v.status || "UNKNOWN" : v[key] ?? "");
+  rows.sort((a, b) => {
+    const x = val(a), y = val(b);
+    const c = NUMERIC_SORT.has(key) ? (Number(x) || 0) - (Number(y) || 0) : String(x).localeCompare(String(y), "ko", { numeric: true });
+    return c * dir || a.id.localeCompare(b.id, "ko", { numeric: true });
+  });
+  return rows;
+}
+
+function renderVehicles(vs) {
+  const rows = filteredVehicles(vs);
   const ids = new Set(vs.map((v) => v.id));
   for (const id of state.selected) if (!ids.has(id)) state.selected.delete(id);
-  // 1,000대가 넘으면 표가 무거워지므로 1,000줄까지만 그린다.
-  const shown = rows.slice(0, 1000);
+  const size = parseInt($("#page-size").value, 10);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
+  state.page = Math.min(state.page, pages - 1);
+  const from = state.page * size;
+  const shown = rows.slice(from, from + size);
   $("#vehicles tbody").innerHTML = shown.map((v) => `<tr class="${v.lastResult === "FAILED" ? "failed" : ""}">
     <td><input type="checkbox" data-id="${esc(v.id)}" ${state.selected.has(v.id) ? "checked" : ""}></td>
     <td class="mono">${esc(v.id)}</td><td>${containerBadge(v.container)}</td><td>${badge(v.status || "UNKNOWN", STATUS_CLASS[v.status || "UNKNOWN"] ?? "")}</td>
     <td>${esc(v.currentVersion)}</td><td>${esc(v.targetVersion)}</td><td>${v.campaignId || ""}</td>
     <td>${esc(v.edgeId)}</td><td>${v.lastResult ? badge(v.lastResult, RESULT_CLASS[v.lastResult] ?? "") : ""}</td><td class="reason" title="${esc(v.failureReason)}">${esc(v.failureReason)}</td>
     <td class="${v.restarts ? "error" : ""}">${v.restarts}</td><td>${v.network ? badge(v.network, "warn") : ""}</td></tr>`).join("") +
-    (rows.length > shown.length ? `<tr><td colspan="12" class="muted">${(rows.length - shown.length).toLocaleString()}대 더 있음 (거르기로 좁힌다)</td></tr>` : "") +
     (!rows.length ? `<tr><td colspan="12" class="empty">${vs.length ? "거르기에 맞는 차량이 없다" : "차량이 없다"}</td></tr>` : "");
   state.counts = { shown: rows.length, total: vs.length };
+  state.filteredIds = rows.map((v) => v.id);
   $$("#vehicles tbody input[type=checkbox]").forEach((c) => c.addEventListener("change", () => {
     if (c.checked) state.selected.add(c.dataset.id); else state.selected.delete(c.dataset.id);
     updateSelection();
   }));
   state.visibleIds = shown.map((v) => v.id);
+  $("#page-info").textContent = rows.length
+    ? `${(from + 1).toLocaleString()}–${(from + shown.length).toLocaleString()} / ${rows.length.toLocaleString()} (${state.page + 1}/${pages}쪽)`
+    : "";
+  $("#page-first").disabled = $("#page-prev").disabled = state.page === 0;
+  $("#page-next").disabled = $("#page-last").disabled = state.page >= pages - 1;
+  $$("#vehicles th[data-sort]").forEach((th) => {
+    const on = th.dataset.sort === state.sort.key;
+    th.classList.toggle("sorted", on);
+    th.dataset.dir = on ? (state.sort.dir > 0 ? "▲" : "▼") : "";
+    th.setAttribute("aria-sort", on ? (state.sort.dir > 0 ? "ascending" : "descending") : "none");
+  });
   updateSelection();
 }
 
-["#filter-batch", "#filter-status", "#filter-failed"].forEach((s) => $(s).addEventListener("change", () => state.snapshot && renderVehicles(state.snapshot.vehicles || [])));
+const redrawVehicles = () => state.snapshot && renderVehicles(state.snapshot.vehicles || []);
+["#filter-batch", "#filter-status", "#filter-failed", "#page-size"].forEach((s) => $(s).addEventListener("change", () => { state.page = 0; redrawVehicles(); }));
+$("#filter-id").addEventListener("input", () => { state.page = 0; redrawVehicles(); });
+const gotoPage = (fn) => () => { state.page = Math.max(0, fn(state.page)); redrawVehicles(); $(".table-wrap").scrollTop = 0; };
+$("#page-first").addEventListener("click", gotoPage(() => 0));
+$("#page-prev").addEventListener("click", gotoPage((p) => p - 1));
+$("#page-next").addEventListener("click", gotoPage((p) => p + 1));
+$("#page-last").addEventListener("click", gotoPage(() => 1e9));
+$$("#vehicles th[data-sort]").forEach((th) => th.addEventListener("click", () => {
+  const key = th.dataset.sort;
+  state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : 1 };
+  state.page = 0;
+  redrawVehicles();
+}));
+$("#sel-filtered").addEventListener("click", () => { (state.filteredIds || []).forEach((id) => state.selected.add(id)); redrawVehicles(); });
+$("#sel-clear").addEventListener("click", () => { state.selected.clear(); redrawVehicles(); });
 $("#sel-all").addEventListener("change", (e) => {
   (state.visibleIds || []).forEach((id) => (e.target.checked ? state.selected.add(id) : state.selected.delete(id)));
-  renderVehicles(state.snapshot?.vehicles || []);
-  updateSelection();
+  redrawVehicles();
 });
 
 // 고른 차량 수를 현황 줄, 장애 주입 탭, 버튼 상태에 맞춘다.
@@ -415,8 +598,7 @@ function updateSelection() {
   const c = state.counts || { shown: 0, total: 0 };
   $("#vehicle-count").textContent = `표시 ${c.shown.toLocaleString()} / 전체 ${c.total.toLocaleString()} · 고름 ${n.toLocaleString()}`;
   ["#sel-stop", "#sel-start", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
-  $$("#tab-faults fieldset button").forEach((b) => { b.disabled = n === 0; });
-  $("#fault-none").hidden = n > 0;
+  updateFaultTarget();
 }
 
 async function vehicleAction(action) {
@@ -475,29 +657,117 @@ $("#err-load").addEventListener("click", async () => {
 });
 
 // ---- 장애 주입 ----
-function faultIds() {
-  const ids = [...state.selected];
-  if (!ids.length) { $("#fault-out").textContent = "현황 탭에서 차량을 먼저 고른다"; return null; }
-  return ids;
+// 대상은 현황에서 고른 차량, 묶음의 무작위 비율, 묶음의 특정 상태 차량 가운데 하나다.
+// 자동 풀기는 io에서 따로 돌기 때문에 앱을 닫아도 정해진 시간에 풀린다.
+function faultTargets() {
+  const mode = $("input[name=fault-target]:checked").value;
+  const vs = state.snapshot?.vehicles || [];
+  if (mode === "selected") return [...state.selected];
+  if (mode === "status") {
+    const b = $("#ft-batch2").value, st = $("#ft-status").value;
+    return vs.filter((v) => v.batch === b && (v.status || "UNKNOWN") === st && v.container === "running").map((v) => v.id);
+  }
+  const b = $("#ft-batch").value;
+  const pool = vs.filter((v) => v.batch === b && v.container === "running").map((v) => v.id);
+  const n = Math.max(0, Math.round(pool.length * Math.min(100, Math.max(0, parseFloat($("#ft-percent").value) || 0)) / 100));
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  return pool.slice(0, n);
 }
-async function fault(label, fn) {
-  const ids = faultIds();
-  if (!ids) return;
-  $("#fault-out").textContent = `${label}: ${ids.length}대 진행 중…`;
+
+function updateFaultTarget() {
+  const mode = $("input[name=fault-target]:checked").value;
+  const vs = state.snapshot?.vehicles || [];
+  let n;
+  if (mode === "random") {
+    const pool = vs.filter((v) => v.batch === $("#ft-batch").value && v.container === "running").length;
+    n = Math.round(pool * Math.min(100, Math.max(0, parseFloat($("#ft-percent").value) || 0)) / 100);
+  } else n = faultTargets().length;
+  $("#fault-target-count").textContent = n.toLocaleString();
+  $("#fault-none").hidden = n > 0;
+  $$("#tab-faults fieldset:not(.fault-target) button").forEach((b) => { b.disabled = n === 0; });
+}
+["#ft-batch", "#ft-batch2", "#ft-status", "#ft-percent"].forEach((s) => $(s).addEventListener("input", updateFaultTarget));
+$$("input[name=fault-target]").forEach((r) => r.addEventListener("change", updateFaultTarget));
+
+function faultLog(text, isErr = false) {
+  const out = $("#fault-out");
+  out.textContent = `${new Date().toLocaleTimeString()}  ${isErr ? "✕ " : ""}${text}\n` + out.textContent;
+}
+$("#fault-log-clear").addEventListener("click", () => { $("#fault-out").textContent = ""; });
+
+async function fault(label, fn, ids = faultTargets()) {
+  if (!ids.length) return faultLog(`${label}: 대상 차량이 없다`, true);
+  if (!(await ask(`${ids.length.toLocaleString()}대에 ${label}을(를) 걸까요?`, "걸기"))) return;
+  faultLog(`${label}: ${ids.length.toLocaleString()}대 진행 중…`);
   try {
     const r = await fn(ids);
-    $("#fault-out").textContent = r && r.ok !== undefined ? `${label}: 성공 ${r.ok}, 실패 ${r.failed}` : `${label}: 완료`;
-  } catch (e) { $("#fault-out").textContent = `${label}: ${errText(e)}`; }
+    faultLog(r && r.ok !== undefined ? `${label}: 성공 ${r.ok}, 실패 ${r.failed}` : `${label}: 완료`, !!(r && r.failed));
+  } catch (e) { faultLog(`${label}: ${errText(e)}`, true); }
 }
-$("#netem-apply").addEventListener("click", () => fault("지연·손실", (ids) => api().InjectNetem(ids, {
-  delayMs: parseInt($("#netem-delay").value || "0", 10),
-  jitterMs: parseInt($("#netem-jitter").value || "0", 10),
-  lossPercent: parseFloat($("#netem-loss").value || "0"),
-})));
+
+const num = (sel, f = parseInt) => f($(sel).value || "0", 10) || 0;
+const after = (sec) => (sec > 0 ? `, ${sec}초 뒤 자동 풀기` : "");
+function netemLabel(n, sec) {
+  const p = [];
+  if (n.delayMs) p.push(`지연 ${n.delayMs}${n.jitterMs ? "±" + n.jitterMs : ""}ms`);
+  if (n.lossPercent) p.push(`손실 ${n.lossPercent}%`);
+  if (n.rateKbit) p.push(`대역 ${n.rateKbit}kbit/s`);
+  return `${p.join(" · ")}${after(sec)}`;
+}
+function readNetem() {
+  return { delayMs: num("#netem-delay"), jitterMs: num("#netem-jitter"), lossPercent: num("#netem-loss", parseFloat), rateKbit: num("#netem-rate") };
+}
+$("#netem-apply").addEventListener("click", () => {
+  const n = readNetem(), sec = num("#netem-duration");
+  fault(netemLabel(n, sec), (ids) => api().InjectNetem(ids, n, sec));
+});
 $("#netem-clear").addEventListener("click", () => fault("지연·손실 풀기", (ids) => api().ClearNetem(ids)));
-$("#net-off").addEventListener("click", () => fault("네트워크 끊기", (ids) => api().Disconnect(ids)));
+$("#net-off").addEventListener("click", () => { const sec = num("#net-duration"); fault(`네트워크 끊기${after(sec)}`, (ids) => api().Disconnect(ids, sec)); });
 $("#net-on").addEventListener("click", () => fault("다시 붙이기", (ids) => api().Reconnect(ids)));
-$("#kill").addEventListener("click", () => fault("강제 종료", (ids) => api().KillAndRestart(ids, parseInt($("#kill-after").value || "0", 10))));
+$("#kill").addEventListener("click", () => { const s = num("#kill-after"); fault(`강제 종료${s >= 0 ? `, ${s}초 뒤 다시 켜기` : ""}`, (ids) => api().KillAndRestart(ids, s)); });
+
+// 시나리오: 대상과 장애를 한 번에 정한다. 고르면 아래 칸에도 값이 채워져 손으로 바꿔 쓸 수 있다.
+const SCENARIOS = [
+  { name: "불안정한 모바일망", desc: "무작위 30%에 지연 300±150ms, 손실 3%를 5분 동안 건다.",
+    target: { mode: "random", percent: 30 }, kind: "netem", netem: { delayMs: 300, jitterMs: 150, lossPercent: 3, rateKbit: 0 }, sec: 300 },
+  { name: "느린 회선 (1Mbps)", desc: "무작위 20%의 대역을 1Mbps로 묶고 지연 80ms를 10분 동안 건다. 다운로드 시간이 길어지는지 본다.",
+    target: { mode: "random", percent: 20 }, kind: "netem", netem: { delayMs: 80, jitterMs: 0, lossPercent: 0, rateKbit: 1000 }, sec: 600 },
+  { name: "심한 패킷 손실", desc: "무작위 10%에 손실 20%를 2분 동안 건다. 재시도와 실패 처리를 본다.",
+    target: { mode: "random", percent: 10 }, kind: "netem", netem: { delayMs: 0, jitterMs: 0, lossPercent: 20, rateKbit: 0 }, sec: 120 },
+  { name: "터널 통과 (60초 끊김)", desc: "무작위 20%의 네트워크를 끊고 60초 뒤 다시 붙인다.",
+    target: { mode: "random", percent: 20 }, kind: "disconnect", sec: 60 },
+  { name: "다운로드 중 끊김", desc: "지금 DOWNLOADING인 차량을 모두 끊고 30초 뒤 다시 붙인다. 이어받기나 재시도를 본다.",
+    target: { mode: "status", status: "DOWNLOADING" }, kind: "disconnect", sec: 30 },
+  { name: "설치 중 전원 꺼짐", desc: "지금 INSTALLING인 차량을 강제 종료하고 20초 뒤 다시 켠다. 설치 복구를 본다.",
+    target: { mode: "status", status: "INSTALLING" }, kind: "kill", sec: 20 },
+  { name: "대량 재부팅", desc: "무작위 10%를 강제 종료하고 30초 뒤 다시 켠다. 재등록·체크인이 몰리는지 본다.",
+    target: { mode: "random", percent: 10 }, kind: "kill", sec: 30 },
+];
+$("#scenario").innerHTML = SCENARIOS.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join("");
+function applyScenario() {
+  const s = SCENARIOS[$("#scenario").value];
+  $("#scenario-desc").textContent = s.desc;
+  $(`input[name=fault-target][value=${s.target.mode}]`).checked = true;
+  if (s.target.percent) $("#ft-percent").value = s.target.percent;
+  if (s.target.status) $("#ft-status").value = s.target.status;
+  if (s.kind === "netem") {
+    $("#netem-delay").value = s.netem.delayMs; $("#netem-jitter").value = s.netem.jitterMs;
+    $("#netem-loss").value = s.netem.lossPercent; $("#netem-rate").value = s.netem.rateKbit; $("#netem-duration").value = s.sec;
+  }
+  if (s.kind === "disconnect") $("#net-duration").value = s.sec;
+  if (s.kind === "kill") $("#kill-after").value = s.sec;
+  updateFaultTarget();
+}
+$("#scenario").addEventListener("change", applyScenario);
+$("#scenario-run").addEventListener("click", () => {
+  const s = SCENARIOS[$("#scenario").value];
+  const ids = faultTargets();
+  const label = `[${s.name}]`;
+  if (s.kind === "netem") return fault(`${label} ${netemLabel(s.netem, s.sec)}`, (x) => api().InjectNetem(x, s.netem, s.sec), ids);
+  if (s.kind === "disconnect") return fault(`${label} 네트워크 끊기${after(s.sec)}`, (x) => api().Disconnect(x, s.sec), ids);
+  return fault(`${label} 강제 종료, ${s.sec}초 뒤 다시 켜기`, (x) => api().KillAndRestart(x, s.sec), ids);
+});
+$("#scenario-desc").textContent = SCENARIOS[0].desc;
 
 // ---- 설정 ----
 async function loadSettings() {
