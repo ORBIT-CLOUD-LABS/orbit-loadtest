@@ -1265,12 +1265,15 @@ $("#fw-make").addEventListener("click", async () => {
 function showFirmware(files) {
   fwLast = files.length ? files[files.length - 1].path : "";
   $("#fw-reveal").disabled = !fwLast;
-  const copyBtn = (i, k, label) => files[i][k] ? `<button type="button" data-copy="${i}" data-k="${k}" data-label="${label}">${label}</button>` : "";
+  // 값 칸 안에 앞부분과 복사 버튼을 함께 둬서 표가 카드 폭을 넘지 않게 한다.
+  const copyCell = (i, k, n) => {
+    const v = files[i][k];
+    if (!v) return `<td>-</td>`;
+    return `<td class="mono copy-cell" title="${esc(v)}"><span>${esc(v.slice(0, n))}…</span><button type="button" class="mini-btn" data-copy="${i}" data-k="${k}" data-label="복사">복사</button></td>`;
+  };
   const tb = $("#fw-files tbody");
   tb.innerHTML = files.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${esc(f.model)}</td><td>${esc(f.version)}</td><td class="num">${bytes(f.size)}</td>
-    <td class="mono" title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 16))}…</td><td>${esc(f.keyId || "-")}</td>
-    <td class="mono" title="${esc(f.signature || "")}">${f.signature ? esc(f.signature.slice(0, 16)) + "…" : "-"}</td>
-    <td>${copyBtn(i, "sha256", "sha256 복사")} ${copyBtn(i, "signature", "서명 복사")}</td></tr>`).join("");
+    ${copyCell(i, "sha256", 12)}<td>${esc(f.keyId || "-")}</td>${copyCell(i, "signature", 12)}</tr>`).join("");
   tb.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
     const ok = await window.runtime.ClipboardSetText(files[b.dataset.copy][b.dataset.k]);
     b.textContent = ok === false ? "복사 실패" : "복사됨";
