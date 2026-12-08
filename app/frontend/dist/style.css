@@ -310,6 +310,10 @@ details[open] summary { margin-bottom: 10px; }
 .modal[hidden] { display: none; }
 .modal-box { background: var(--surface); border-radius: var(--r-xl); padding: 18px 20px; min-width: 320px; max-width: 520px; box-shadow: 0 12px 32px var(--shadow); }
 .modal-box p { margin: 0 0 8px; color: var(--fg); line-height: 1.55; }
+.modal-box #ask-input { width: 100%; margin-bottom: 10px; }
+/* Grafana 구간 버튼: 열려 있으면 빨간 점과 경과 시간을 보여 준다(색만으로 구분하지 않음). */
+button.annot { font-variant-numeric: tabular-nums; white-space: nowrap; }
+button.annot.on { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); font-weight: 700; }
 .empty { color: var(--muted); padding: 18px; text-align: center; }
 
 /* ---- 좁은 창: 사이드바를 위쪽 가로 막대로 ---- */

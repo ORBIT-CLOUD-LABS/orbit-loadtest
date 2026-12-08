@@ -90,6 +90,37 @@ func (s Store) LoadConfig() (Config, error) {
 	return c, nil
 }
 
+// Annotation은 앱에서 시작하고 아직 마감하지 않은 Grafana 구간이다. 앱을 껐다
+// 켜도 이어서 마감할 수 있게 annotation.json에 둔다.
+type Annotation struct {
+	ID        string `json:"id"`
+	Text      string `json:"text"`
+	StartedAt int64  `json:"startedAt"`
+}
+
+// OpenAnnotation은 열린 구간을 읽는다. 없으면 ok가 false다.
+func (s Store) OpenAnnotation() (a Annotation, ok bool, err error) {
+	if err := s.read("annotation.json", &a); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return a, false, nil
+		}
+		return a, false, err
+	}
+	return a, a.ID != "", nil
+}
+
+// SaveOpenAnnotation은 열린 구간을 저장한다.
+func (s Store) SaveOpenAnnotation(a Annotation) error { return s.write("annotation.json", a) }
+
+// ClearOpenAnnotation은 마감한 구간을 지운다.
+func (s Store) ClearOpenAnnotation() error {
+	err := os.Remove(filepath.Join(s.Dir, "annotation.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // LastSpec은 마지막으로 띄운 부하 설정을 반환한다. 없으면 ok가 false다.
 func (s Store) LastSpec() (spec fleet.Spec, ok bool, err error) {
 	if err := s.read("last.json", &spec); err != nil {

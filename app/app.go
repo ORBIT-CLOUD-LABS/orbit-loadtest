@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 const (
 	eventLaunch = "launch:progress"
 	eventLog    = "logs:line"
+	eventDelete = "delete:progress"
 )
 
 // App은 프런트(frontend/dist)가 부르는 메서드를 가진다. Wails가 공개 메서드를
@@ -257,22 +259,7 @@ func (a *App) Launch(spec fleet.Spec) (string, error) {
 	if err := a.store.SaveLastSpec(asEntered); err != nil {
 		runtime.LogWarningf(a.ctx, "save last spec: %v", err)
 	}
-	annotationID := ""
-	if g, ok := a.grafana(); ok {
-		start := time.Now()
-		var end time.Time
-		if spec.DurationMinutes > 0 {
-			end = start.Add(time.Duration(spec.DurationMinutes) * time.Minute)
-		}
-		text := fmt.Sprintf("부하 시험 %s: %d대, agent %s", p.Batch, spec.Count, spec.AgentVersion)
-		gctx, gcancel := context.WithTimeout(a.ctx, 10*time.Second)
-		id, gerr := g.Create(gctx, text, []string{"loadtest", p.Batch}, start, end)
-		gcancel()
-		if gerr != nil {
-			runtime.LogWarningf(a.ctx, "grafana annotation: %v", gerr)
-		}
-		annotationID = id
-	}
+	// Grafana 구간 표시는 띄우기와 따로, 위쪽 "구간 시작·마감" 버튼으로 남긴다.
 	lctx, lcancel := context.WithCancel(a.ctx)
 	a.mu.Lock()
 	if a.launches == nil {
@@ -282,7 +269,7 @@ func (a *App) Launch(spec fleet.Spec) (string, error) {
 	a.mu.Unlock()
 	go func() {
 		defer a.CancelLaunch(p.Batch)
-		err := m.Launch(lctx, p, spec, annotationID, func(pr fleet.Progress) {
+		err := m.Launch(lctx, p, spec, "", func(pr fleet.Progress) {
 			runtime.EventsEmit(a.ctx, eventLaunch, pr)
 		})
 		// 중단은 Launch가 Canceled로 이미 알렸다.
@@ -328,17 +315,13 @@ func (a *App) Status() (fleet.Snapshot, error) {
 
 // ---- 멈추기·켜기·지우기 ----
 
-// StopBatch는 묶음을 멈추고, Grafana 구간 끝을 지금으로 바꾼다.
+// StopBatch는 묶음을 멈춘다.
 func (a *App) StopBatch(batch string) error {
 	// 띄우기가 아직 돌면 멈춘 뒤에도 새 차량이 뜨므로 먼저 멈춘다.
 	a.CancelLaunch(batch)
 	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
 	defer cancel()
-	if err := a.manager().StopBatch(ctx, batch); err != nil {
-		return err
-	}
-	a.endAnnotation(batch)
-	return nil
+	return a.manager().StopBatch(ctx, batch)
 }
 
 // StartBatch는 멈춘 묶음을 다시 켠다.
@@ -348,20 +331,33 @@ func (a *App) StartBatch(batch string) error {
 	return a.manager().StartBatch(ctx, batch)
 }
 
-// DeleteBatch는 묶음의 컨테이너와 상태 볼륨을 지우고, 그 차량들을 OTA 서버
-// DB에서도 지운다. 컨테이너를 먼저 지워 지운 차량이 다시 체크인·등록하지 않게
-// 한다. 반환값은 서버 삭제 결과 한 줄이다.
+// DeleteProgress는 지우기 진행이다. delete:progress 이벤트로 보낸다.
+type DeleteProgress struct {
+	// Key는 지우는 대상이다: 묶음 이름, 또는 고른 차량이면 "selected".
+	Key   string `json:"key"`
+	Done  int    `json:"done"`
+	Total int    `json:"total"`
+}
+
+func (a *App) deleteProgress(key string) func(fleet.DeleteProgress) {
+	return func(p fleet.DeleteProgress) {
+		runtime.EventsEmit(a.ctx, eventDelete, DeleteProgress{Key: key, Done: p.Done, Total: p.Total})
+	}
+}
+
+// DeleteBatch는 묶음의 컨테이너와 상태 볼륨을 fleet.DeleteChunk대씩 나눠
+// 지우고, 그 차량들을 OTA 서버 DB에서도 지운다. 컨테이너를 먼저 지워 지운
+// 차량이 다시 체크인·등록하지 않게 한다. 반환값은 서버 삭제 결과 한 줄이다.
 func (a *App) DeleteBatch(batch string) (string, error) {
 	a.CancelLaunch(batch)
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
 	defer cancel()
-	a.endAnnotation(batch)
 	m := a.manager()
 	ids, err := m.BatchVehicleIDs(ctx, batch)
 	if err != nil {
 		return "", err
 	}
-	if err := m.DeleteBatch(ctx, batch); err != nil {
+	if err := m.DeleteBatch(ctx, batch, ids, a.deleteProgress(batch)); err != nil {
 		return "", err
 	}
 	return a.deleteOnServer(ctx, ids), nil
@@ -369,39 +365,80 @@ func (a *App) DeleteBatch(batch string) (string, error) {
 
 // VehicleAction은 고른 차량을 stop, start, delete 한다. delete면 OTA 서버
 // DB에서도 지우고 그 결과 한 줄을 돌려준다.
+// 지우기는 fleet.DeleteChunk대씩 나눠 한다.
 func (a *App) VehicleAction(action string, ids []string) (string, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
 	defer cancel()
-	if err := a.manager().Vehicles(ctx, action, ids); err != nil {
-		return "", err
-	}
 	if action != "delete" {
-		return "", nil
+		return "", a.manager().Vehicles(ctx, action, ids)
+	}
+	if err := a.manager().DeleteVehicles(ctx, ids, a.deleteProgress("selected")); err != nil {
+		return "", err
 	}
 	return a.deleteOnServer(ctx, ids), nil
 }
 
-func (a *App) endAnnotation(batch string) {
+// ---- Grafana 구간 표시 ----
+
+// OpenAnnotation은 지금 열려 있는(시작만 하고 마감하지 않은) 구간이다. 없으면 nil이다.
+func (a *App) OpenAnnotation() (*store.Annotation, error) {
+	an, ok, err := a.store.OpenAnnotation()
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &an, nil
+}
+
+// StartAnnotation은 지금 시각에 Grafana 구간 시작을 남긴다. 태그는 loadtest라
+// 대시보드의 "부하 시험" annotation에 보인다. text가 비면 기본 글을 쓴다.
+// 이미 열린 구간이 있으면 새로 만들지 않는다.
+func (a *App) StartAnnotation(text string) (*store.Annotation, error) {
+	if open, err := a.OpenAnnotation(); err != nil || open != nil {
+		if err == nil {
+			err = fmt.Errorf("이미 시작한 구간이 있다: %s", open.Text)
+		}
+		return nil, err
+	}
 	g, ok := a.grafana()
 	if !ok {
-		return
+		return nil, fmt.Errorf("설정에 Grafana 토큰이 없다")
 	}
-	a.mu.Lock()
-	var id string
-	for _, b := range a.lastStatus.Batches {
-		if b.Name == batch {
-			id = b.AnnotationID
-		}
-	}
-	a.mu.Unlock()
-	if id == "" {
-		return
+	now := time.Now()
+	if text = strings.TrimSpace(text); text == "" {
+		text = "부하 시험 " + now.Format("01-02 15:04")
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 	defer cancel()
-	if err := g.SetEnd(ctx, id, time.Now()); err != nil {
-		runtime.LogWarningf(a.ctx, "grafana annotation end: %v", err)
+	id, err := g.Create(ctx, text, []string{"loadtest"}, now, time.Time{})
+	if err != nil {
+		return nil, err
 	}
+	an := store.Annotation{ID: id, Text: text, StartedAt: now.Unix()}
+	if err := a.store.SaveOpenAnnotation(an); err != nil {
+		return nil, fmt.Errorf("구간은 Grafana에 남겼지만(id %s) 앱에 기억하지 못했다: %w", id, err)
+	}
+	return &an, nil
+}
+
+// EndAnnotation은 열린 구간의 끝을 지금으로 바꿔 Grafana에 구간으로 남긴다.
+func (a *App) EndAnnotation() error {
+	an, ok, err := a.store.OpenAnnotation()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("시작한 구간이 없다")
+	}
+	g, gok := a.grafana()
+	if !gok {
+		return fmt.Errorf("설정에 Grafana 토큰이 없다")
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+	defer cancel()
+	if err := g.SetEnd(ctx, an.ID, time.Now()); err != nil {
+		return err
+	}
+	return a.store.ClearOpenAnnotation()
 }
 
 // ---- 로그 ----
