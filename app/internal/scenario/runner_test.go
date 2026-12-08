@@ -1,0 +1,230 @@
+package scenario
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
+)
+
+type fakeOTA struct {
+	next     int64
+	reg      []ota.NewCampaign
+	status   map[int64]string
+	others   []ota.Campaign
+	stats    map[int64]ota.Stats
+	noFW     string
+	failName string
+}
+
+func (f *fakeOTA) Artifacts(_ context.Context, model string) ([]ota.Artifact, error) {
+	var out []ota.Artifact
+	for i, v := range []string{"1.1.0", "1.2.0", "1.3.0"} {
+		if model+" "+v == f.noFW {
+			continue
+		}
+		out = append(out, ota.Artifact{ArtifactID: int64(100 + i), Model: model, Version: v, Status: "ACTIVE"})
+	}
+	return out, nil
+}
+
+func (f *fakeOTA) RegisterCampaign(_ context.Context, nc ota.NewCampaign) (int64, error) {
+	if nc.Name == f.failName {
+		return 0, &ota.APIError{Status: 409, Code: "ACTIVE_CAMPAIGN_EXISTS"}
+	}
+	f.next++
+	f.reg = append(f.reg, nc)
+	f.status[f.next] = ota.StatusActive
+	return f.next, nil
+}
+
+func (f *fakeOTA) Campaigns(context.Context, string) ([]ota.Campaign, error) { return f.others, nil }
+
+func (f *fakeOTA) SetCampaignStatus(_ context.Context, id int64, s string) error {
+	f.status[id] = s
+	return nil
+}
+
+func (f *fakeOTA) CampaignStats(_ context.Context, id int64) (ota.Stats, error) {
+	return f.stats[id], nil
+}
+
+type env struct {
+	ota    *fakeOTA
+	snap   fleet.Snapshot
+	now    time.Time
+	events []string
+	runner *Runner
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{ota: &fakeOTA{status: map[int64]string{}, stats: map[int64]ota.Stats{}}, now: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
+	e.snap.Host = fleet.Host{DiskTotalBytes: 100, DiskUsedBytes: 40}
+	for i := range 10 {
+		model := "SONATA"
+		if i >= 6 {
+			model = "AVANTE"
+		}
+		e.snap.Vehicles = append(e.snap.Vehicles, fleet.VehicleStatus{ID: fmt.Sprintf("v%d", i), Model: model, CurrentVersion: "1.0.0", Container: "running"})
+	}
+	// 대상이 아닌 차종은 세지 않는다
+	e.snap.Vehicles = append(e.snap.Vehicles, fleet.VehicleStatus{ID: "x", Model: "CASPER", CurrentVersion: "1.0.0", Container: "running"})
+	e.runner = NewRunner(Deps{
+		OTA:      func() (OTA, error) { return e.ota, nil },
+		Snapshot: func(context.Context) (fleet.Snapshot, error) { return e.snap, nil },
+		Now:      func() time.Time { return e.now },
+		Emit:     func(ev string, data any) { e.events = append(e.events, ev) },
+	}, State{})
+	return e
+}
+
+func (e *env) upgrade(n int, version string) {
+	for i := range e.snap.Vehicles[:n] {
+		e.snap.Vehicles[i].CurrentVersion = version
+	}
+}
+
+func testScenario() Scenario {
+	s := New()
+	s.Title = "test"
+	s.Models = []ModelTarget{{Model: "SONATA"}, {Model: "AVANTE", HWVersions: []string{"CCNC"}}}
+	s.Phases = []Phase{
+		{Version: "1.1.0", Start: StartRule{Mode: StartAfter}, Reminders: []Reminder{{AfterMinutes: 1, Text: "rp-cdn-1 내리기"}}},
+		{Version: "1.2.0", Start: StartRule{Mode: StartOverlap, OverlapPercent: 50}},
+		{Version: "1.3.0", Start: StartRule{Mode: StartAfter, Confirm: true}},
+	}
+	s.AutoPause.StallMinutes = 0
+	return s
+}
+
+func TestValidate(t *testing.T) {
+	s := testScenario()
+	assert.Empty(t, s.Validate())
+	s.Phases[1].Version = "1.0.5"
+	s.Phases[0].Start.Mode = StartOverlap
+	s.Models = append(s.Models, ModelTarget{Model: "SONATA"})
+	p := s.Validate()
+	assert.Contains(t, p, "2단계 버전 1.0.5는 앞 버전 1.1.0보다 높아야 합니다")
+	assert.Contains(t, p, "1단계는 겹쳐 시작할 수 없습니다")
+	assert.Contains(t, p, "차종 SONATA가 두 번 있습니다")
+}
+
+func TestLoadSave(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.campaign")
+	s := testScenario()
+	require.NoError(t, Save(path, s))
+	got, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, s, got)
+	assert.Equal(t, "P2-SONATA-1.2.0", s.CampaignName(2, "SONATA", "1.2.0"))
+	assert.Equal(t, -1, CompareVersions("1.9.0", "1.10.0"))
+}
+
+func TestRunnerPhases(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	// 테스트 차량은 HW가 비어 있어 HW 조건을 빼야 AVANTE 4대도 센다.
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", s))
+	require.Len(t, e.ota.reg, 2)
+	assert.Equal(t, "P1-SONATA-1.1.0", e.ota.reg[0].Name)
+	assert.Equal(t, e.now.Add(3*time.Minute), e.ota.reg[0].StartAt)
+	assert.Equal(t, e.now.Add(123*time.Minute), e.ota.reg[0].EndAt)
+
+	// 2단계는 1단계 50% 진행 뒤 겹쳐 시작한다
+	e.now = e.now.Add(5 * time.Minute)
+	e.upgrade(4, "1.1.0")
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, 4, st.Phases[0].Done)
+	assert.Equal(t, 10, st.Phases[0].Total)
+	assert.Equal(t, PhaseWaiting, st.Phases[1].Status)
+	assert.Contains(t, e.events, EventReminder, "시작 후 1분 알림")
+	e.upgrade(5, "1.1.0")
+	e.runner.Tick(ctx)
+	st = e.runner.State()
+	assert.Equal(t, PhaseRunning, st.Phases[1].Status)
+	assert.Len(t, e.ota.reg, 4)
+
+	// 1·2단계가 끝나도 3단계는 사람 확인을 기다린다
+	e.upgrade(10, "1.2.0")
+	e.runner.Tick(ctx)
+	st = e.runner.State()
+	assert.Equal(t, PhaseDone, st.Phases[0].Status)
+	assert.Equal(t, PhaseDone, st.Phases[1].Status)
+	require.NotNil(t, st.Next)
+	assert.True(t, st.Next.Ready)
+	assert.True(t, st.Next.NeedsConfirm)
+	assert.Len(t, e.ota.reg, 4)
+	require.NoError(t, e.runner.StartNext(ctx, false))
+	assert.Len(t, e.ota.reg, 6)
+
+	e.upgrade(10, "1.3.0")
+	e.runner.Tick(ctx)
+	st = e.runner.State()
+	assert.True(t, st.Finished)
+	assert.False(t, st.Running)
+}
+
+func TestRunnerAutoPauseAndStop(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	s.AutoPause = AutoPause{DiskPercent: 90, RestartingVehicles: 1, FailurePercent: 5}
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.snap.Vehicles[0].Container = "restarting"
+	e.snap.Vehicles[1].Container = "restarting"
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	require.True(t, st.Paused)
+	assert.Contains(t, st.Pause.Reason, "재시작 중 차량 2대")
+	assert.Equal(t, ota.StatusPaused, e.ota.status[1])
+
+	require.NoError(t, e.runner.Resume(ctx))
+	assert.Equal(t, ota.StatusActive, e.ota.status[1])
+	e.snap.Vehicles[0].Container, e.snap.Vehicles[1].Container = "running", "running"
+	e.ota.stats[1] = ota.Stats{Succeeded: 18, Failed: 3}
+	e.runner.Tick(ctx)
+	st = e.runner.State()
+	require.True(t, st.Paused)
+	assert.Contains(t, st.Pause.Reason, "업데이트 실패 14.3%")
+
+	require.NoError(t, e.runner.Stop(ctx))
+	assert.Equal(t, ota.StatusInactive, e.ota.status[1])
+	assert.Equal(t, ota.StatusInactive, e.ota.status[2])
+	assert.ErrorIs(t, e.runner.Pause(ctx), ErrNotRunning)
+}
+
+func TestRunnerStartFailsRollsBack(t *testing.T) {
+	e := newEnv(t)
+	e.ota.noFW = "AVANTE 1.1.0"
+	err := e.runner.Start(context.Background(), "a", testScenario())
+	require.ErrorContains(t, err, "AVANTE 1.1.0 펌웨어 없음")
+	assert.Equal(t, ota.StatusInactive, e.ota.status[1], "먼저 등록한 SONATA 캠페인은 되돌린다")
+	assert.False(t, e.runner.State().Running)
+}
+
+func TestOtherCampaignBlocksNext(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.ota.others = []ota.Campaign{{CampaignID: 99, Name: "manual", Model: "SONATA", Status: ota.StatusActive}}
+	e.upgrade(10, "1.1.0")
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	require.NotNil(t, st.Next)
+	assert.False(t, st.Next.Ready)
+	assert.Len(t, e.ota.reg, 2)
+}

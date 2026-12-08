@@ -23,6 +23,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/report"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/selfupdate"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/vaultsign"
@@ -47,6 +48,9 @@ type App struct {
 	cfg        store.Config
 	stopLogs   context.CancelFunc
 	lastStatus fleet.Snapshot
+	// lastStatusAt은 lastStatus를 읽은 때다. 시나리오 실행기가 오래된 현황인지 본다.
+	lastStatusAt time.Time
+	scenario     *scenario.Runner
 	// launches는 진행 중인 띄우기를 묶음 이름으로 찾아 멈추는 함수다. mu로 지킨다.
 	launches map[string]context.CancelFunc
 }
@@ -60,6 +64,7 @@ func (a *App) startup(ctx context.Context) {
 		runtime.LogErrorf(ctx, "load config: %v", err)
 	}
 	a.cfg = cfg
+	a.startScenarioRunner()
 }
 
 func (a *App) config() store.Config {
@@ -209,7 +214,7 @@ func (a *App) CheckConnection() (string, error) {
 	defer cancel()
 	out, err := a.runner().Run(ctx, "docker version --format '{{.Server.Version}}'; test -r "+remote.Quote(a.config().EnvFile)+" && echo env-ok || echo env-missing\n")
 	if err != nil {
-		return "", fmt.Errorf("%w (키 접속이 안 되면 ssh-copy-id로 Mac 키를 io에 등록한다)", err)
+		return "", fmt.Errorf("%w (키로 접속이 안 되면 설정 → 연결의 Mac 공개 키 io에 등록을 누릅니다)", err)
 	}
 	return out, nil
 }
@@ -314,6 +319,7 @@ func (a *App) Status() (fleet.Snapshot, error) {
 	}
 	a.mu.Lock()
 	a.lastStatus = s
+	a.lastStatusAt = time.Now()
 	a.mu.Unlock()
 	return s, nil
 }

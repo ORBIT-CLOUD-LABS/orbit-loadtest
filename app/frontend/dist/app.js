@@ -36,7 +36,7 @@ function ask(text, okLabel = "확인", input) {
     $("#ask-text").textContent = text;
     $("#ask-ok").textContent = okLabel;
     field.hidden = !input;
-    if (input) { field.value = input.value || ""; field.placeholder = input.placeholder || ""; }
+    if (input) { field.value = input.value || ""; field.placeholder = input.placeholder || ""; field.type = input.password ? "password" : "text"; }
     box.hidden = false;
     const done = (v) => { box.hidden = true; $("#ask-ok").onclick = null; $("#ask-cancel").onclick = null; field.onkeydown = null; resolve(v); };
     const ok = () => done(input ? field.value : true);
@@ -50,73 +50,128 @@ function ask(text, okLabel = "확인", input) {
 }
 
 // ---- 탭 ----
-$$("nav button").forEach((b) => b.addEventListener("click", () => {
-  $$("nav button").forEach((x) => x.classList.toggle("active", x === b));
-  $$(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${b.dataset.tab}`));
-  $("#page-title").textContent = b.querySelector(".label").textContent.trim();
-  if (b.dataset.tab === "faults") $("#fault-count").textContent = state.selected.size;
-}));
+// 사이드바 메뉴와 화면 안의 바로 가기(data-goto)가 같은 탭 전환을 쓴다.
+// 차량 띄우기·사용법은 메뉴에 없는 탭이라 가까운 메뉴(차량·없음)를 켜 둔다.
+const TABS = {
+  home: { title: "홈", nav: "home" },
+  vehicles: { title: "차량", nav: "vehicles" },
+  launch: { title: "차량 띄우기", nav: "vehicles", sub: "프리셋 · 분포 · 대수를 정해 io에 띄웁니다" },
+  campaign: { title: "캠페인", nav: "campaign" },
+  faults: { title: "장애 주입", nav: "faults" },
+  logs: { title: "로그", nav: "logs" },
+  settings: { title: "설정", nav: "settings" },
+  help: { title: "사용법", nav: "" },
+};
+state.tab = "home";
+function showTab(name) {
+  const t = TABS[name];
+  if (!t) return;
+  state.tab = name;
+  $$("nav button").forEach((x) => x.classList.toggle("active", x.dataset.tab === t.nav));
+  $$(".tab").forEach((x) => x.classList.toggle("active", x.id === `tab-${name}`));
+  $("#page-title").textContent = t.title;
+  $("#campaign-seg").hidden = name !== "campaign";
+  $("#head-launch").hidden = name !== "vehicles";
+  if (name === "faults") updateFaultTarget();
+  updatePageSub();
+  hideHeatTip();
+  $("main").scrollTop = 0;
+  window.scrollTo(0, 0);
+}
+// updatePageSub는 제목 아래 한 줄을 탭에 맞춰 쓴다.
+function updatePageSub() {
+  const t = TABS[state.tab];
+  let sub = t.sub || "";
+  const vs = state.snapshot?.vehicles;
+  if (vs && (state.tab === "home")) {
+    const running = vs.filter((v) => v.container === "running").length;
+    sub = `io 차량 ${running.toLocaleString()} / ${vs.length.toLocaleString()}대 실행 중`;
+  }
+  if (vs && state.tab === "vehicles") {
+    const c = state.counts || { shown: 0, total: 0 };
+    sub = `표시 ${c.shown.toLocaleString()} / 전체 ${c.total.toLocaleString()} · 선택 ${state.selected.size.toLocaleString()}`;
+  }
+  if (state.tab === "campaign") sub = window.campaignSub?.() || "";
+  $("#page-sub").textContent = sub;
+}
+$$("nav button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-goto]");
+  if (g && !g.disabled) showTab(g.dataset.goto);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const g = e.target.closest?.("article[data-goto]");
+  if (g) showTab(g.dataset.goto);
+});
+// 캠페인 탭 안의 실행·만들기·펌웨어 나누기.
+function showCampaignPane(sub) {
+  $$("#campaign-seg button").forEach((b) => b.classList.toggle("on", b.dataset.sub === sub));
+  $$(".camp-pane").forEach((p) => { p.hidden = p.id !== `camp-${sub}`; });
+  updatePageSub();
+}
+$$("#campaign-seg button").forEach((b) => b.addEventListener("click", () => showCampaignPane(b.dataset.sub)));
 
 // ---- 도움말 툴팁 ----
 // 입력 칸 이름 옆에 ?를 붙이고, 마우스를 올리거나 Tab으로 가면 설명을 보여 준다.
 const HELP = {
-  "#preset": "자주 쓰는 띄우기 값을 이름으로 저장해 두고 불러온다. Mac에만 저장된다.",
-  "[name=title]": "묶음 이름과 차량 ID에 들어간다(영문·숫자 24자까지). 예: LoadTest → 1207-1-LoadTest-0001",
-  "[name=count]": "이번 묶음에서 띄울 차량 수. 차량마다 컨테이너 하나다.",
-  "[name=durationMinutes]": "이 시간이 지나면 묶음의 컨테이너를 자동으로 멈춘다(지우지 않음). 0이면 직접 멈출 때까지 돈다.",
-  "[name=agentVersion]": "차량 agent 이미지 태그. 비우면 GHCR의 가장 높은 x.y.z를 쓴다. roam 모드는 1.1.0 이상.",
-  "[name=initialVersion]": "차량이 처음 등록할 때 알리는 펌웨어 버전. 캠페인의 대상 버전보다 낮아야 업데이트를 받는다.",
-  "[name=checkInInterval]": "서버가 다음 체크인 시각을 주지 않거나 체크인이 실패했을 때만 쓰는 주기(초).",
-  "[name=ratePerSecond]": "1초에 새로 띄우는 차량 수. 크게 하면 등록 요청이 한꺼번에 몰린다.",
-  "[name=phases]": "대수를 몇 단계로 나눠 띄울지. 한 단계를 다 띄우면 io 부하가 내려갈 때까지 기다렸다가 다음 단계를 띄운다. 1이면 나누지 않는다.",
-  "[name=phaseLoadPercent]": "다음 단계를 띄우는 기준. io CPU 부하(1분 평균을 코어 수로 나눈 %)가 이 값 이하이고 이 묶음에 재시작 중인 차량이 없으면 시작한다. 단계를 띄운 뒤 30초 쉬고 10초마다 본다. 5분이 지나도 안 되면 오류에 남기고 넘어간다. 0이면 기다리지 않는다.",
-  "[name=memoryMb]": "컨테이너 하나의 메모리 상한(MB). 실제 사용은 대기 중 약 10MB, 다운로드 중에는 더 쓴다.",
-  "[name=cpus]": "컨테이너 하나가 쓸 수 있는 CPU 코어 수(0.2 = 한 코어의 20%).",
-  "[name=locationMode]": "fixed: 한 자리. wander: 출발점 둘레 반경 안. route: 서울·대전·부산 경로를 오감. roam: 남한 육지 안 무작위 출발·이동.",
-  "[name=latitude]": "fixed·wander의 출발 위도. 위도·경도를 비우면 차량을 서울·대전·부산 근처에 나눈다.",
-  "[name=longitude]": "fixed·wander의 출발 경도. 위도·경도를 비우면 차량을 서울·대전·부산 근처에 나눈다.",
-  "[name=wanderRadiusKm]": "wander 모드에서 출발점에서 벗어나는 최대 거리(km). 비우면 1.",
-  "[name=routeSpeedKmh]": "route 모드에서 경로를 따라가는 속도(km/h). 비우면 90.",
-  "[name=roamSpeedKmh]": "roam 모드에서 돌아다니는 속도(km/h). 비우면 90.",
-  "#filter-batch": "차량 표를 묶음 하나로 좁힌다.",
-  "#filter-status": "agent 상태로 좁힌다. UNKNOWN은 상태 파일을 아직 못 읽은 차량이다.",
-  "#filter-container": "컨테이너 상태로 좁힌다. restarting은 재시작을 기다리는 차량이다.",
-  "#filter-model": "차종으로 좁힌다.",
-  "#pick-range": "차량 ID 끝 번호 범위(예: 2501-2850). 지금 거른 차량 안에서 고른다.",
-  "#pick-n": "앞·뒤·무작위로 고를 대수. 지금 거른 차량의 정렬 순서를 따른다.",
-  "#log-vehicle": "실시간 로그를 볼 차량 ID. 목록에서 고르거나 입력하고 Enter.",
-  "#err-batch": "경고·오류 로그를 모을 묶음.",
-  "#err-since": "최근 몇 분 동안의 로그만 모은다. 0이면 전체.",
-  "#netem-delay": "고른 차량의 네트워크에 더할 지연(ms).",
-  "#netem-jitter": "지연에 더하는 흔들림 폭(ms).",
-  "#netem-loss": "버릴 패킷 비율(%).",
-  "#netem-rate": "차량 네트워크 대역을 이 속도(kbit/s)로 묶는다. 1000 = 1Mbps. 다운로드가 느린 환경을 흉내 낸다.",
-  "#netem-duration": "이 시간이 지나면 io에서 스스로 푼다. 앱을 닫아도 풀린다. 0이면 풀기를 누를 때까지 계속.",
-  "#net-duration": "이 시간이 지나면 io에서 원래 네트워크에 스스로 다시 붙인다. 0이면 다시 붙이기를 누를 때까지.",
-  "#ft-percent": "묶음에서 실행 중인 차량 가운데 이 비율만 무작위로 고른다. 누를 때마다 새로 고른다.",
-  "#ft-status": "누르는 순간 이 상태인 차량만 고른다. 예: DOWNLOADING이면 다운로드 중 끊김을 볼 수 있다.",
-  "#scenario": "대상과 장애를 함께 정해 둔 묶음. 고르면 아래 칸에 값이 채워지고, 시나리오 실행으로 한 번에 건다.",
-  "#kill-after": "강제 종료 뒤 다시 켜기까지 기다릴 시간(초). -1이면 다시 켜지 않는다.",
-  "[name=sshHost]": "io에 붙는 SSH 대상. Mac 키가 io에 등록돼 있어야 한다. 예: orbit@io.orbit-labs.space",
-  "[name=grafanaUrl]": "시험 구간 annotation과 결과 요약 링크에 쓰는 Grafana 주소.",
-  "[name=otaUrl]": "지우기 때 차량을 서버 DB에서 지울 OTA 서버 주소.",
-  "[name=agentImage]": "차량 agent 이미지(태그 제외). 띄울 때 agent 버전을 붙인다.",
-  "[name=dockerCliImage]": "유지 시간이 끝나면 묶음을 멈추는 타이머 컨테이너 이미지.",
-  "[name=netshootImage]": "지연·손실을 걸 때 차량 네트워크에 붙는 도구 이미지.",
-  "[name=envFile]": "io에 있는 등록 키·OTA 주소 파일. 모든 차량 컨테이너가 읽는다.",
-  "[name=reportDir]": "결과 요약(Markdown·CSV)을 저장할 Mac 폴더.",
-  "[name=refreshSeconds]": "현황을 io에서 다시 읽는 주기(초). 기본 30초, 최소 5초. 차량이 수천 대일 때 짧게 하면 io dockerd가 CPU를 다 쓴다.",
-  "#default-mix [data-k=model]": "띄우기 화면과 기본값으로 버튼의 기본 차종.",
-  "#default-mix [data-k=hwVersion]": "띄우기 화면과 기본값으로 버튼의 기본 HW 버전.",
-  "#default-mix [data-k=region]": "띄우기 화면과 기본값으로 버튼의 기본 지역.",
-  "#default-mix [data-k=factory]": "띄우기 화면과 기본값으로 버튼의 기본 공장.",
+  "#preset": "자주 쓰는 띄우기 값을 이름으로 저장해 두고 불러옵니다. Mac에만 저장됩니다.",
+  "[name=title]": "묶음 이름과 차량 ID에 들어갑니다(영문·숫자 24자까지). 예: LoadTest → 1207-1-LoadTest-0001",
+  "[name=count]": "이번 묶음에서 띄울 차량 수입니다. 차량마다 컨테이너 하나입니다.",
+  "[name=durationMinutes]": "이 시간이 지나면 묶음의 컨테이너를 자동으로 멈춥니다(지우지 않음). 0이면 직접 멈출 때까지 돕니다.",
+  "[name=agentVersion]": "차량 agent 이미지 태그입니다. 비우면 GHCR의 가장 높은 x.y.z를 씁니다. roam 모드는 1.1.0 이상입니다.",
+  "[name=initialVersion]": "차량이 처음 등록할 때 알리는 펌웨어 버전입니다. 캠페인의 대상 버전보다 낮아야 업데이트를 받습니다.",
+  "[name=checkInInterval]": "서버가 다음 체크인 시각을 주지 않거나 체크인이 실패했을 때만 쓰는 주기(초)입니다.",
+  "[name=ratePerSecond]": "1초에 새로 띄우는 차량 수입니다. 크게 하면 등록 요청이 한꺼번에 몰립니다.",
+  "[name=phases]": "대수를 몇 단계로 나눠 띄울지 정합니다. 한 단계를 다 띄우면 io 부하가 내려갈 때까지 기다렸다가 다음 단계를 띄웁니다. 1이면 나누지 않습니다.",
+  "[name=phaseLoadPercent]": "다음 단계를 띄우는 기준입니다. io CPU 부하(1분 평균을 코어 수로 나눈 %)가 이 값 이하이고 이 묶음에 재시작 중인 차량이 없으면 시작합니다. 단계를 띄운 뒤 30초 쉬고 10초마다 봅니다. 5분이 지나도 안 되면 오류에 남기고 넘어갑니다. 0이면 기다리지 않습니다.",
+  "[name=memoryMb]": "컨테이너 하나의 메모리 상한(MB)입니다. 실제 사용은 대기 중 약 10MB, 다운로드 중에는 더 씁니다.",
+  "[name=cpus]": "컨테이너 하나가 쓸 수 있는 CPU 코어 수입니다(0.2 = 한 코어의 20%).",
+  "[name=locationMode]": "fixed: 한 자리. wander: 출발점 둘레 반경 안. route: 서울·대전·부산 경로 왕복. roam: 남한 육지 안 무작위 출발·이동.",
+  "[name=latitude]": "fixed·wander의 출발 위도입니다. 위도·경도를 비우면 차량을 서울·대전·부산 근처에 나눕니다.",
+  "[name=longitude]": "fixed·wander의 출발 경도입니다. 위도·경도를 비우면 차량을 서울·대전·부산 근처에 나눕니다.",
+  "[name=wanderRadiusKm]": "wander 모드에서 출발점에서 벗어나는 최대 거리(km)입니다. 비우면 1입니다.",
+  "[name=routeSpeedKmh]": "route 모드에서 경로를 따라가는 속도(km/h)입니다. 비우면 90입니다.",
+  "[name=roamSpeedKmh]": "roam 모드에서 돌아다니는 속도(km/h)입니다. 비우면 90입니다.",
+  "#filter-batch": "차량 표를 묶음 하나로 좁힙니다.",
+  "#filter-status": "agent 상태로 좁힙니다. UNKNOWN은 상태 파일을 아직 못 읽은 차량입니다.",
+  "#filter-container": "컨테이너 상태로 좁힙니다. restarting은 재시작을 기다리는 차량입니다.",
+  "#filter-model": "차종으로 좁힙니다.",
+  "#pick-range": "차량 ID 끝 번호 범위입니다(예: 2501-2850). 지금 거른 차량 안에서 고릅니다.",
+  "#pick-n": "앞·뒤·무작위로 고를 대수입니다. 지금 거른 차량의 정렬 순서를 따릅니다.",
+  "#log-vehicle": "실시간 로그를 볼 차량 ID입니다. 목록에서 고르거나 입력하고 Enter를 누릅니다.",
+  "#err-batch": "경고·오류 로그를 모을 묶음입니다.",
+  "#err-since": "최근 몇 분 동안의 로그만 모읍니다. 0이면 전체입니다.",
+  "#netem-delay": "고른 차량의 네트워크에 더할 지연(ms)입니다.",
+  "#netem-jitter": "지연에 더하는 흔들림 폭(ms)입니다.",
+  "#netem-loss": "버릴 패킷 비율(%)입니다.",
+  "#netem-rate": "차량 네트워크 대역을 이 속도(kbit/s)로 묶습니다. 1000 = 1Mbps. 다운로드가 느린 환경을 흉내 냅니다.",
+  "#netem-duration": "이 시간이 지나면 io에서 스스로 풉니다. 앱을 닫아도 풀립니다. 0이면 풀기를 누를 때까지 계속됩니다.",
+  "#net-duration": "이 시간이 지나면 io에서 원래 네트워크에 스스로 다시 붙입니다. 0이면 다시 붙이기를 누를 때까지 끊겨 있습니다.",
+  "#ft-percent": "묶음에서 실행 중인 차량 가운데 이 비율만 무작위로 고릅니다. 누를 때마다 새로 고릅니다.",
+  "#ft-status": "누르는 순간 이 상태인 차량만 고릅니다. 예: DOWNLOADING이면 다운로드 중 끊김을 볼 수 있습니다.",
+  "#scenario": "대상과 장애를 함께 정해 둔 묶음입니다. 고르면 아래 칸에 값이 채워지고, 시나리오 실행으로 한 번에 겁니다.",
+  "#kill-after": "강제 종료 뒤 다시 켜기까지 기다릴 시간(초)입니다. -1이면 다시 켜지 않습니다.",
+  "[name=sshHost]": "io에 붙는 SSH 대상입니다. Mac 키가 io에 등록되어 있어야 합니다(아래 Mac 공개 키). 예: orbit@io.orbit-labs.space",
+  "[name=grafanaUrl]": "시험 구간 annotation과 결과 요약 링크에 쓰는 Grafana 주소입니다.",
+  "[name=otaUrl]": "지우기 때 차량을 서버 DB에서 지울 OTA 서버 주소입니다.",
+  "[name=agentImage]": "차량 agent 이미지(태그 제외)입니다. 띄울 때 agent 버전을 붙입니다.",
+  "[name=dockerCliImage]": "유지 시간이 끝나면 묶음을 멈추는 타이머 컨테이너 이미지입니다.",
+  "[name=netshootImage]": "지연·손실을 걸 때 차량 네트워크에 붙는 도구 이미지입니다.",
+  "[name=envFile]": "io에 있는 등록 키·OTA 주소 파일입니다. 모든 차량 컨테이너가 읽습니다.",
+  "[name=reportDir]": "결과 요약(Markdown·CSV)을 저장할 Mac 폴더입니다.",
+  "[name=refreshSeconds]": "현황을 io에서 다시 읽는 주기(초)입니다. 기본 30초, 최소 5초입니다. 차량이 수천 대일 때 짧게 하면 io dockerd가 CPU를 다 씁니다.",
+  "#default-mix [data-k=model]": "띄우기 화면과 기본값으로 버튼의 기본 차종입니다.",
+  "#default-mix [data-k=hwVersion]": "띄우기 화면과 기본값으로 버튼의 기본 HW 버전입니다.",
+  "#default-mix [data-k=region]": "띄우기 화면과 기본값으로 버튼의 기본 지역입니다.",
+  "#default-mix [data-k=factory]": "띄우기 화면과 기본값으로 버튼의 기본 공장입니다.",
 };
 const MIX_HELP = [
-  "차종. 캠페인 대상 조건의 차종과 같아야 업데이트를 받는다.",
-  "HW 버전. 캠페인 대상 조건의 HW와 같아야 한다.",
-  "지역. 캠페인 대상 조건의 지역과 같아야 한다.",
-  "공장. 캠페인에 공장 조건이 없으면 아무 값이나 된다.",
-  "이 조합으로 띄울 비율(%). 모든 줄의 합이 100이어야 한다.",
+  "차종입니다. 캠페인 대상 조건의 차종과 같아야 업데이트를 받습니다.",
+  "HW 버전입니다. 캠페인 대상 조건의 HW와 같아야 합니다.",
+  "지역입니다. 캠페인 대상 조건의 지역과 같아야 합니다.",
+  "공장입니다. 캠페인에 공장 조건이 없으면 아무 값이나 됩니다.",
+  "이 조합으로 띄울 비율(%)입니다. 모든 줄의 합이 100이어야 합니다.",
 ];
 function tip(text) {
   const t = document.createElement("span");
@@ -146,13 +201,15 @@ addHelpTips();
 
 // ---- 테마 ----
 // 자동(Mac 설정 따름) → 밝게 → 어둡게 순서로 바꾼다. 고른 값은 다음에 켤 때도 쓴다.
-const THEMES = { auto: "◐ 자동", light: "☀︎ 밝게", dark: "☾ 어둡게" };
+const THEMES = { auto: "◐", light: "☀︎", dark: "☾" };
+const THEME_NAMES = { auto: "자동(Mac 설정)", light: "밝게", dark: "어둡게" };
 const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 function applyTheme() {
   const pref = localStorage.getItem("theme") || "auto";
   const dark = pref === "dark" || (pref === "auto" && darkQuery.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("#theme-toggle").textContent = THEMES[pref];
+  $("#theme-toggle").title = `화면 테마: ${THEME_NAMES[pref]}. 눌러서 바꾸기`;
 }
 $("#theme-toggle").addEventListener("click", () => {
   const order = Object.keys(THEMES);
@@ -174,6 +231,39 @@ $("#sidebar-toggle").addEventListener("click", () => setSidebar(!$(".app").class
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); $("#sidebar-toggle").click(); }
 });
+
+// ---- 화면 배율 ----
+// ⌘+ / ⌘- 로 화면 전체를 키우고 줄인다. ⌘0은 100%로 되돌린다. 다음에 켤 때도 쓴다.
+const ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+function applyZoom(z) {
+  document.documentElement.style.zoom = String(z);
+  localStorage.setItem("zoom", String(z));
+}
+applyZoom(parseFloat(localStorage.getItem("zoom")) || 1);
+document.addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const cur = parseFloat(localStorage.getItem("zoom")) || 1;
+  let i = ZOOMS.findIndex((z) => Math.abs(z - cur) < 0.001);
+  if (i < 0) i = ZOOMS.indexOf(1);
+  let next = null;
+  if (e.key === "=" || e.key === "+") next = ZOOMS[Math.min(ZOOMS.length - 1, i + 1)];
+  else if (e.key === "-" || e.key === "_") next = ZOOMS[Math.max(0, i - 1)];
+  else if (e.key === "0") next = 1;
+  if (next === null) return;
+  e.preventDefault();
+  applyZoom(next);
+  toast(`화면 배율 ${Math.round(next * 100)}%`);
+});
+
+// toast는 화면 아래에 잠깐 알림을 띄운다.
+let toastTimer = null;
+function toast(text, ms = 1800) {
+  const t = $("#toast");
+  t.textContent = text;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
 
 // ---- 분포 ----
 function addMixRow(m = { model: "", hwVersion: "", region: "", factory: "", percent: 100 }) {
@@ -267,7 +357,7 @@ function updateLocationFields() {
     const on = modes.includes(mode);
     el.disabled = !on;
     el.closest("label").classList.toggle("off", !on);
-    el.title = on ? "" : `${mode} 모드에서는 쓰지 않는다`;
+    el.title = on ? "" : `${mode} 모드에서는 쓰지 않음`;
   }
 }
 $("#launch-form").elements.locationMode.addEventListener("change", updateLocationFields);
@@ -312,12 +402,12 @@ $("#preset-load").addEventListener("click", () => {
 });
 $("#preset-save").addEventListener("click", async () => {
   const name = $("#preset-name").value.trim() || $("#preset").value;
-  if (!name) return alertMsg("#launch-msg", "프리셋 이름을 넣는다");
+  if (!name) return alertMsg("#launch-msg", "프리셋 이름을 넣어 주십시오", true);
   try {
     await api().SavePreset(name, readSpec());
     await loadPresets();
     $("#preset").value = name;
-    alertMsg("#launch-msg", `프리셋 ${name} 저장`);
+    alertMsg("#launch-msg", `프리셋 ${name} 저장됨`);
   } catch (e) { alertMsg("#launch-msg", errText(e), true); }
 });
 $("#preset-delete").addEventListener("click", async () => {
@@ -327,7 +417,7 @@ $("#preset-delete").addEventListener("click", async () => {
     await api().DeletePreset(name);
     await loadPresets();
     $("#preset-name").value = "";
-    alertMsg("#launch-msg", `프리셋 ${name} 삭제`);
+    alertMsg("#launch-msg", `프리셋 ${name} 삭제됨`);
   } catch (e) { alertMsg("#launch-msg", errText(e), true); }
 });
 
@@ -343,7 +433,7 @@ $("#launch").addEventListener("click", async () => {
   if (!$("#launch-form").reportValidity()) return;
   const spec = readSpec();
   const sum = spec.mix.reduce((a, m) => a + m.percent, 0);
-  if (sum !== 100) return alertMsg("#launch-msg", `분포 비율 합이 ${sum}%다. 100으로 맞춘다`, true);
+  if (sum !== 100) return alertMsg("#launch-msg", `분포 비율 합이 ${sum}%입니다. 100으로 맞춰 주십시오`, true);
   const ver = spec.agentVersion || "최신";
   const phaseText = spec.phases > 1
     ? `${spec.phases}단계로 나눠${spec.phaseLoadPercent > 0 ? ` (단계 사이 io CPU 부하 ${spec.phaseLoadPercent}% 이하·재시작 0까지, 최대 5분 대기)` : ""} `
@@ -352,7 +442,7 @@ $("#launch").addEventListener("click", async () => {
   $("#launch").disabled = true;
   try {
     const batch = await api().Launch(spec);
-    alertMsg("#launch-msg", `묶음 ${batch} 띄우는 중. 진행은 아래, 차량은 현황에서 본다`);
+    alertMsg("#launch-msg", `묶음 ${batch} 띄우는 중. 진행은 아래, 차량은 차량 화면에서 봅니다`);
   } catch (e) {
     alertMsg("#launch-msg", errText(e), true);
     $("#launch").disabled = false;
@@ -384,7 +474,7 @@ window.runtime.EventsOn("launch:progress", (p) => {
 $("#launch-progress").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-cancel-launch]");
   if (!b) return;
-  if (!(await ask(`${b.dataset.cancelLaunch} 띄우기를 중단할까요? 이미 뜬 차량은 그대로 돈다.`, "중단"))) return;
+  if (!(await ask(`${b.dataset.cancelLaunch} 띄우기를 중단할까요? 이미 뜬 차량은 그대로 돕니다.`, "중단"))) return;
   b.disabled = true;
   await api().CancelLaunch(b.dataset.cancelLaunch);
 });
@@ -397,17 +487,19 @@ async function refresh() {
   try {
     const s = await api().Status();
     state.snapshot = s;
-    $("#conn").textContent = `io 연결됨 · ${new Date().toLocaleTimeString()} 갱신`;
-    $("#conn").title = "";
+    $("#conn").textContent = `io 연결됨 · ${new Date().toLocaleTimeString("ko-KR", { hour12: false })}`;
+    $("#conn").title = "마지막 갱신 시각";
     $("#conn").classList.remove("error");
     $("#conn").classList.add("ok");
     renderHost(s.host);
     renderBatches(s.batches || []);
     renderVehicles(s.vehicles || []);
     renderBatchOptions(s.batches || []);
+    renderHeatmaps();
+    updatePageSub();
     $("#vehicle-ids").innerHTML = (s.vehicles || []).map((v) => `<option value="${esc(v.id)}">`).join("");
   } catch (e) {
-    $("#conn").textContent = `io 연결 실패: ${errText(e)}`;
+    $("#conn").textContent = "io 연결 실패";
     $("#conn").title = errText(e);
     $("#conn").classList.remove("ok");
     $("#conn").classList.add("error");
@@ -423,11 +515,11 @@ const NIC_MBPS = 1000;
 
 // meter는 값 카드에 사용률 막대를 붙인다. 70% 이상은 주의, 90% 이상은 위험으로
 // 색과 글자를 함께 바꾼다(색만으로 구분하지 않음). big을 주면 큰 글자를 비율 대신 그 값으로 쓴다.
-function meter(label, pct, text, big) {
+function meter(label, pct, text, big, hint = "") {
   const p = Math.max(0, Math.min(100, pct || 0));
   const level = p >= 90 ? "crit" : p >= 70 ? "warn" : "ok";
   const tag = level === "crit" ? `<span class="lvl crit">▲ 위험</span>` : level === "warn" ? `<span class="lvl warn">▲ 주의</span>` : "";
-  return `<div class="card meter-card lv-${level}" title="${esc(label)} ${p.toFixed(0)}%">
+  return `<div class="card meter-card lv-${level}" title="${esc(hint || `${label} ${p.toFixed(0)}%`)}">
     <div class="k">${esc(label)} ${tag}</div>
     <div class="v"><span class="pct">${big ?? `${p.toFixed(0)}%`}</span> <span class="sub">${text}</span></div>
     <div class="meter" role="meter" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p.toFixed(0)}"><i style="width:${p}%"></i></div>
@@ -450,22 +542,23 @@ function renderHost(h) {
   const nics = (h.nics || []).join("+");
   const speed = h.netSpeedMbps > 0 ? h.netSpeedMbps : NIC_MBPS;
   const speedText = speed >= 1000 ? `${speed / 1000}Gbps` : `${speed}Mbps`;
-  const netLabel = `유선 네트워크(${nics ? nics + ", " : ""}${speedText} 기준)`;
+  const netLabel = "유선 네트워크";
   const net = !nics
-    ? `<div class="card"><div class="k">유선 네트워크</div><div class="v">-</div><div class="sub">켜진 유선 NIC를 못 찾음</div></div>`
+    ? `<div class="card"><div class="k">유선 네트워크</div><div class="v">-</div><div class="sub">켜진 유선 NIC 없음</div></div>`
     : rx === null
-    ? `<div class="card"><div class="k">${esc(netLabel)}</div><div class="v">-</div><div class="sub">다음 갱신 때 계산</div></div>`
-    : meter(netLabel, pct(Math.max(rx, tx), speed), `수신 ${rx.toFixed(1)} / 송신 ${tx.toFixed(1)} Mbps`);
+    ? `<div class="card" title="${esc(nics)} · ${speedText} 기준"><div class="k">${esc(netLabel)}</div><div class="v">-</div><div class="sub">다음 갱신 때 계산</div></div>`
+    : meter(netLabel, pct(Math.max(rx, tx), speed), `수신 ${rx.toFixed(0)} · 송신 ${rx >= 0 ? tx.toFixed(0) : "-"} Mbps`, undefined, `${nics} · ${speedText} 기준`);
   // 띄우기 화면에도 같은 내용을 그린다. 같은 현황 결과를 쓰므로 io 조회는 늘지 않는다.
   const html = `
-    ${meter("CPU 부하(1분)", pct(h.load1, h.cpus), `${h.load1.toFixed(2)} / ${h.cpus}코어`)}
+    ${meter("CPU 부하", pct(h.load1, h.cpus), `${h.load1.toFixed(2)} / ${h.cpus}코어`, undefined, "1분 평균 부하 ÷ 코어 수")}
     ${meter("메모리", pct(memUsed, h.memTotalBytes), `${bytes(memUsed)} / ${bytes(h.memTotalBytes)}`)}
-    ${meter("디스크(Docker)", pct(h.diskUsedBytes, h.diskTotalBytes), `${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}`)}
+    ${meter("디스크", pct(h.diskUsedBytes, h.diskTotalBytes), `${bytes(h.diskUsedBytes)} / ${bytes(h.diskTotalBytes)}`, undefined, "Docker 저장 위치 기준")}
     ${net}
     ${tempCard(h)}
     ${vehicleCard(state.snapshot.vehicles || [])}`;
   $("#host").innerHTML = html;
-  $("#launch-host").innerHTML = html;
+  const lh = $("#launch-host");
+  if (lh) lh.innerHTML = html;
 }
 
 // TEMP_CRIT_C는 CPU가 위험 온도를 알려 주지 않을 때 쓰는 기준이다(Intel 데스크톱 TjMax 100°C).
@@ -475,7 +568,7 @@ const TEMP_CRIT_C = 100;
 // 주의·위험이 되니 위험 온도 100°C면 70°C·90°C다.
 function tempCard(h) {
   if (!(h.tempC > 0)) {
-    return `<div class="card"><div class="k">CPU 온도</div><div class="v">-</div><div class="sub">io에서 온도 센서를 읽지 못함</div></div>`;
+    return `<div class="card"><div class="k">CPU 온도</div><div class="v">-</div><div class="sub">온도 센서 읽기 실패</div></div>`;
   }
   const crit = h.tempCritC > 0 ? h.tempCritC : TEMP_CRIT_C;
   return meter("CPU 온도", (h.tempC * 100) / crit, `위험 ${crit.toFixed(0)}°C`, `${h.tempC.toFixed(0)}°C`);
@@ -483,9 +576,10 @@ function tempCard(h) {
 
 function vehicleCard(vs) {
   const running = vs.filter((v) => v.container === "running").length;
-  return `<div class="card"><div class="k">차량 (실행 중 / 전체)</div>
-    <div class="v">${running.toLocaleString()} <span class="sub">/ ${vs.length.toLocaleString()}대</span></div>
-    <div class="meter"><i style="width:${vs.length ? (running * 100) / vs.length : 0}%"></i></div></div>`;
+  return `<div class="card meter-card lv-ok vehicles-card" title="실행 중 / 전체">
+    <div class="k">차량</div>
+    <div class="v"><span class="pct">${running.toLocaleString()}대</span> <span class="sub">전체 ${vs.length.toLocaleString()}대</span></div>
+    <div class="meter ok"><i style="width:${vs.length ? (running * 100) / vs.length : 0}%"></i></div></div>`;
 }
 
 function kv(m) {
@@ -505,69 +599,74 @@ function countBadges(m, classOf) {
 }
 
 function renderBatches(batches) {
+  $("#batch-head").textContent = batches.length ? `묶음 ${batches.length}개` : "묶음";
   if (!batches.length) {
-    $("#batches").innerHTML = `<div class="empty">띄운 묶음이 없다. 띄우기 탭에서 시작한다.</div>`;
-    $("#launch-batches").innerHTML = `<div class="empty">띄운 묶음이 없다.</div>`;
+    $("#batches").innerHTML = `<div class="card empty">띄운 묶음이 없습니다. 차량 화면의 차량 띄우기로 시작합니다.</div>`;
     return;
   }
-  const html = batches.map((b) => {
+  $("#batches").innerHTML = batches.map((b) => {
     const done = b.succeeded + b.failed;
-    const sp = b.total ? (b.succeeded * 100) / b.total : 0;
-    const fp = b.total ? (b.failed * 100) / b.total : 0;
+    const target = Math.max(b.target || 0, b.total);
+    const sp = target ? (b.succeeded * 100) / target : 0;
+    const fp = target ? (b.failed * 100) / target : 0;
+    const launching = target > b.total ? ` · 목표 ${target.toLocaleString()}` : "";
     return `<article class="batch">
       <header>
         <b>${esc(b.name)}</b>
-        ${badge(`실행 ${b.running.toLocaleString()}/${b.total.toLocaleString()}`, b.running === b.total ? "ok" : "warn")}
+        ${badge(`실행 ${b.running.toLocaleString()} / ${b.total.toLocaleString()}${launching}`, b.running === b.total ? "ok" : "warn")}
         ${b.restarts ? badge(`재시작 ${b.restarts}`, "warn") : ""}
         <span class="actions" data-batch="${esc(b.name)}">
+          <button data-act="report">결과 요약</button>
           <button data-act="stop">멈추기</button>
           <button data-act="start">켜기</button>
-          <button data-act="report">결과 요약</button>
           <button data-act="delete" class="danger">지우기</button>
         </span>
       </header>
-      <div class="split" role="img" aria-label="성공 ${b.succeeded}, 실패 ${b.failed}, 전체 ${b.total}">
+      <div class="split" role="img" aria-label="성공 ${b.succeeded}, 실패 ${b.failed}, 목표 ${target}">
         <i class="s" style="width:${sp}%"></i><i class="f" style="width:${fp}%"></i>
       </div>
+      <p class="result-line"><span class="s">성공 ${b.succeeded.toLocaleString()}</span><span class="f">실패 ${b.failed.toLocaleString()}</span><span class="muted">결과 없음 ${(b.total - done).toLocaleString()}</span></p>
       <dl>
-        <div><dt>업데이트 결과</dt><dd>성공 <b>${b.succeeded.toLocaleString()}</b> · 실패 <b class="${b.failed ? "error" : ""}">${b.failed.toLocaleString()}</b> · 결과 없음 ${(b.total - done).toLocaleString()}</dd></div>
         <div><dt>상태</dt><dd>${countBadges(b.byStatus, (k) => STATUS_CLASS[k] ?? "")}</dd></div>
         <div><dt>버전</dt><dd>${countBadges(b.byVersion)}</dd></div>
         ${b.failed ? `<div><dt>실패 이유</dt><dd>${countBadges(b.byFailure, () => "bad")}</dd></div>` : ""}
       </dl>
     </article>`;
   }).join("");
-  $("#batches").innerHTML = html;
-  $("#launch-batches").innerHTML = html;
-  $$("#batches .actions button, #launch-batches .actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest(".actions").dataset.batch, btn.dataset.act, btn)));
+  $$("#batches .actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest(".actions").dataset.batch, btn.dataset.act, btn)));
 }
 
 async function batchAction(batch, act, btn) {
-  if (act === "stop" && !(await ask(`${batch}의 컨테이너를 모두 멈출까요? 상태와 받은 펌웨어는 남는다.`, "멈추기"))) return;
+  const msg = state.tab === "home" ? "#status-msg-home" : "#status-msg";
+  if (act === "stop" && !(await ask(`${batch}의 컨테이너를 모두 멈출까요? 상태와 받은 펌웨어는 남습니다.`, "멈추기"))) return;
+  if (act === "delete" && !(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없습니다.`, "지우기"))) return;
   if (btn) btn.disabled = true;
-  alertMsg("#status-msg", `${batch} 처리 중…`);
+  alertMsg(msg, `${batch} 처리 중…`);
   try {
     if (act === "stop") await api().StopBatch(batch);
     if (act === "start") await api().StartBatch(batch);
     if (act === "delete") {
-      if (!(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
-      alertMsg("#status-msg", `${batch} 지우는 중… (${DELETE_CHUNK}대씩)`);
+      alertMsg(msg, `${batch} 지우는 중… (${DELETE_CHUNK}대씩)`);
       const server = await api().DeleteBatch(batch);
-      alertMsg("#status-msg", `${batch} 지움. ${server}`);
+      alertMsg(msg, `${batch} 삭제됨. ${server}`);
       refresh();
       return;
     }
     if (act === "report") {
       const path = await api().ExportReport(batch);
-      alertMsg("#status-msg", `결과 저장: ${path}`);
+      alertMsg(msg, `결과 저장됨: ${path}`);
       return;
     }
-    alertMsg("#status-msg", `${batch} ${act === "stop" ? "멈춤" : "켬"}`);
+    alertMsg(msg, `${batch} ${act === "stop" ? "멈춤" : "켜짐"}`);
     refresh();
-  } catch (e) { alertMsg("#status-msg", errText(e), true); } finally { if (btn) btn.disabled = false; }
+  } catch (e) { alertMsg(msg, errText(e), true); } finally { if (btn) btn.disabled = false; }
 }
 
 function renderBatchOptions(batches) {
+  const cur = $("#filter-batch").value;
+  const all = (state.snapshot?.vehicles || []).length;
+  $("#batch-chips").innerHTML = `<button data-b="" class="${cur ? "" : "on"}">전체 ${all.toLocaleString()}</button>` +
+    batches.map((b) => `<button data-b="${esc(b.name)}" class="${cur === b.name ? "on" : ""}">${esc(b.name)} ${b.total.toLocaleString()}</button>`).join("");
   for (const sel of ["#filter-batch", "#err-batch", "#ft-batch", "#ft-batch2"]) {
     const el = $(sel);
     const cur = el.value;
@@ -577,6 +676,16 @@ function renderBatchOptions(batches) {
     if (el.selectedIndex < 0 && el.options.length) el.selectedIndex = 0;
   }
 }
+
+$("#batch-chips").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-b]");
+  if (!b) return;
+  $("#filter-batch").value = b.dataset.b;
+  $$("#batch-chips button").forEach((x) => x.classList.toggle("on", x === b));
+  state.page = 0;
+  redrawVehicles();
+  renderHeatmaps();
+});
 
 // 차량 표: 거르기 → 정렬 → 쪽 나누기. 쪽·정렬은 현황을 다시 읽어도 유지한다.
 state.page = 0;
@@ -602,10 +711,11 @@ function stuckClass(v, now) {
 }
 function attrs(v) {
   const p = [v.model, v.hwVersion, v.region, v.factory].filter(Boolean);
-  return p.length ? esc(p.join(" · ")) : `<span class="muted" title="이 기능 전에 띄운 차량은 라벨이 없다">-</span>`;
+  return p.length ? esc(p.join(" · ")) : `<span class="muted" title="이 기능 전에 띄운 차량은 라벨 없음">-</span>`;
 }
 
-function filteredVehicles(vs) {
+// vehicleFilter는 차량 화면의 묶음·거르기 조건을 함수 하나로 만든다. 표와 히트맵이 함께 쓴다.
+function vehicleFilter() {
   const fb = $("#filter-batch").value;
   const fs = $("#filter-status").value;
   const ff = $("#filter-failed").checked;
@@ -613,9 +723,13 @@ function filteredVehicles(vs) {
   const fm = $("#filter-model").value;
   const fr = $("#filter-restarted").checked;
   const q = $("#filter-id").value.trim().toLowerCase();
-  const rows = vs.filter((v) => (!fb || v.batch === fb) && (!fs || (v.status || "UNKNOWN") === fs) &&
+  return (v) => (!fb || v.batch === fb) && (!fs || (v.status || "UNKNOWN") === fs) &&
     (!ff || v.lastResult === "FAILED") && (!fc || v.container === fc) && (!fm || v.model === fm) &&
-    (!fr || v.restarts > 0) && (!q || v.id.toLowerCase().includes(q)));
+    (!fr || v.restarts > 0) && (!q || v.id.toLowerCase().includes(q));
+}
+
+function filteredVehicles(vs) {
+  const rows = vs.filter(vehicleFilter());
   const { key, dir } = state.sort;
   const val = (v) => (key === "status" ? v.status || "UNKNOWN" : v[key] ?? "");
   rows.sort((a, b) => {
@@ -650,7 +764,7 @@ function renderVehicles(vs) {
     <td>${esc(v.edgeId)}</td><td>${v.lastResult ? badge(v.lastResult, RESULT_CLASS[v.lastResult] ?? "") : ""}</td><td class="num">${ago(v.updateFinishedAt, now)}</td>
     <td class="reason" title="${esc(v.failureReason)}">${esc(v.failureReason)}</td>
     <td class="${v.restarts ? "error" : ""}">${v.restarts}</td><td>${v.network ? badge(v.network, "warn") : ""}</td></tr>`).join("") +
-    (!rows.length ? `<tr><td colspan="16" class="empty">${vs.length ? "거르기에 맞는 차량이 없다" : "차량이 없다"}</td></tr>` : "");
+    (!rows.length ? `<tr><td colspan="16" class="empty">${vs.length ? "거르기에 맞는 차량 없음" : "차량 없음"}</td></tr>` : "");
   state.counts = { shown: rows.length, total: vs.length };
   state.filteredIds = rows.map((v) => v.id);
 
@@ -707,12 +821,12 @@ $("#vehicles tbody").addEventListener("click", (e) => {
 function pick(ids) {
   ids.forEach((id) => state.selected.add(id));
   redrawVehicles();
-  alertMsg("#status-msg", `${ids.length.toLocaleString()}대를 더 골랐다`);
+  alertMsg("#status-msg", `${ids.length.toLocaleString()}대 더 선택됨`);
 }
 const pickN = () => Math.max(0, parseInt($("#pick-n").value, 10) || 0);
 $("#pick-range-btn").addEventListener("click", () => {
   const m = $("#pick-range").value.trim().match(/^(\d+)\s*[-~]\s*(\d+)$/) || $("#pick-range").value.trim().match(/^(\d+)$/);
-  if (!m) return alertMsg("#status-msg", "번호 범위는 2501-2850처럼 넣는다", true);
+  if (!m) return alertMsg("#status-msg", "번호 범위는 2501-2850처럼 넣어 주십시오", true);
   const lo = Number(m[1]), hi = Number(m[2] ?? m[1]);
   const [a, b] = lo <= hi ? [lo, hi] : [hi, lo];
   pick((state.filteredIds || []).filter((id) => {
@@ -732,9 +846,9 @@ $("#pick-random").addEventListener("click", () => {
 });
 
 const redrawVehicles = () => state.snapshot && renderVehicles(state.snapshot.vehicles || []);
-["#filter-batch", "#filter-status", "#filter-failed", "#filter-container", "#filter-model", "#filter-restarted", "#page-size"].forEach((s) => $(s).addEventListener("change", () => { state.page = 0; redrawVehicles(); }));
-$("#filter-id").addEventListener("input", () => { state.page = 0; redrawVehicles(); });
-const gotoPage = (fn) => () => { state.page = Math.max(0, fn(state.page)); redrawVehicles(); $(".table-wrap").scrollTop = 0; };
+["#filter-batch", "#filter-status", "#filter-failed", "#filter-container", "#filter-model", "#filter-restarted", "#page-size"].forEach((s) => $(s).addEventListener("change", () => { state.page = 0; redrawVehicles(); renderHeatmaps(); }));
+$("#filter-id").addEventListener("input", () => { state.page = 0; redrawVehicles(); renderHeatmaps(); });
+const gotoPage = (fn) => () => { state.page = Math.max(0, fn(state.page)); redrawVehicles(); const tw = $(".table-wrap"); if (tw) tw.scrollTop = 0; };
 $("#page-first").addEventListener("click", gotoPage(() => 0));
 $("#page-prev").addEventListener("click", gotoPage((p) => p - 1));
 $("#page-next").addEventListener("click", gotoPage((p) => p + 1));
@@ -758,20 +872,24 @@ function updateSelection() {
   $("#fault-count").textContent = n.toLocaleString();
   const shown = state.visibleIds || [];
   $("#sel-all").checked = shown.length > 0 && shown.every((id) => state.selected.has(id));
-  const c = state.counts || { shown: 0, total: 0 };
-  $("#vehicle-count").textContent = `표시 ${c.shown.toLocaleString()} / 전체 ${c.total.toLocaleString()} · 고름 ${n.toLocaleString()}`;
+  $("#selection-bar").hidden = n === 0;
+  $("#selection-count").textContent = `${n.toLocaleString()}대 선택됨`;
   ["#sel-stop", "#sel-start", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
+  $("#sel-log").disabled = n !== 1;
+  $("#sel-log").title = n === 1 ? "" : "한 대만 골랐을 때 씁니다";
+  updatePageSub();
   updateFaultTarget();
 }
 
 async function vehicleAction(action) {
   const ids = [...state.selected];
-  if (!ids.length) return alertMsg("#status-msg", "차량을 고른다", true);
-  if (action === "delete" && !(await ask(`${ids.length}대의 컨테이너를 지우고, 서버 DB에서도 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
+  if (!ids.length) return alertMsg("#status-msg", "차량을 먼저 골라 주십시오", true);
+  if (action === "delete" && !(await ask(`${ids.length}대의 컨테이너를 지우고, 서버 DB에서도 지울까요? 되돌릴 수 없습니다.`, "지우기"))) return;
   try {
     if (action === "delete") alertMsg("#status-msg", `${ids.length}대 지우는 중… (${DELETE_CHUNK}대씩)`);
     const server = await api().VehicleAction(action, ids);
-    alertMsg("#status-msg", `${ids.length}대 ${action} 완료${server ? ". " + server : ""}`);
+    const done = { stop: "멈춤", start: "켜짐", delete: "삭제됨" }[action] || "완료";
+    alertMsg("#status-msg", `${ids.length}대 ${done}${server ? ". " + server : ""}`);
     if (action === "delete") { state.selected.clear(); updateSelection(); }
     refresh();
   } catch (e) { alertMsg("#status-msg", errText(e), true); }
@@ -779,6 +897,7 @@ async function vehicleAction(action) {
 $("#sel-stop").addEventListener("click", () => vehicleAction("stop"));
 $("#sel-start").addEventListener("click", () => vehicleAction("start"));
 $("#sel-delete").addEventListener("click", () => vehicleAction("delete"));
+$("#sel-log").addEventListener("click", () => { const [id] = [...state.selected]; if (id) openVehicleLog(id); });
 
 // 지우기는 io에서 50대씩 나눠 하고, 한 번 끝날 때마다 진행을 알린다(fleet.DeleteChunk).
 const DELETE_CHUNK = 50;
@@ -786,6 +905,180 @@ window.runtime.EventsOn("delete:progress", (p) => {
   const what = p.key === "selected" ? "고른 차량" : p.key;
   alertMsg("#status-msg", `${what} 지우는 중… ${p.done} / ${p.total}대${p.done === p.total ? " (서버 DB 지우는 중)" : ""}`);
 });
+
+// ---- 차량 상태 히트맵 ----
+// 묶음마다 목표 대수(띄우기 값의 count)만큼 칸을 두고, 차량 ID 끝 번호 자리에 상태 색을 채운다.
+// 아직 안 뜬 자리(띄우는 중·중단·지운 차량)는 점선 칸이다. 홈은 전부, 차량 화면은 묶음·거르기 조건에
+// 맞는 차량만 진하게 보인다. 칸에 올리면 차량 정보, 누르면 로그 화면에서 그 차량 로그를 연다.
+// 범례 순서: 뜨기 전 → 꺼짐 → 생성 → 재시작 → 대기 → 다운로드 → 설치 → 결과.
+const HEAT = [
+  { k: "empty", label: "아직 안 뜸" },
+  { k: "off", label: "꺼짐", color: "linear-gradient(to top right, transparent calc(50% - .75px), var(--grey500) calc(50% - .75px), var(--grey500) calc(50% + .75px), transparent calc(50% + .75px)), var(--grey200)", ring: "var(--grey500)" },
+  { k: "created", label: "생성 중", ring: "var(--yellow300)" },
+  { k: "restarting", label: "재시작 중", color: "var(--orange50)", ring: "var(--orange400)" },
+  { k: "idle", label: "대기", ring: "var(--green300)" },
+  { k: "down", label: "다운로드 중", color: "var(--violet400)" },
+  { k: "inst", label: "설치 중", color: "var(--orange400)" },
+  { k: "ok", label: "성공", color: "var(--green400)" },
+  { k: "bad", label: "실패", color: "var(--red400)" },
+  { k: "unk", label: "상태 모름", color: "var(--grey400)", optional: true },
+];
+const HEAT_BY_KEY = Object.fromEntries(HEAT.map((h) => [h.k, h]));
+const STATUS_TEXT = { IDLE: "대기", DOWNLOADING: "다운로드 중", INSTALLING: "설치 중", UNKNOWN: "상태 모름" };
+const CONTAINER_TEXT = { created: "생성 중", restarting: "재시작 중", exited: "꺼짐", dead: "꺼짐", paused: "일시 정지", removing: "지우는 중" };
+// 큰 묶음은 칸을 작게 그린다.
+const HEAT_SMALL_FROM = 1500;
+
+// heatStyle은 칸 색이다. 생성 중·대기는 테두리만, 재시작 중은 옅은 바탕에 테두리, 꺼짐은 빗금 하나로 구분한다.
+function heatStyle(h) {
+  return `--h:${h.color || "transparent"}${h.ring ? `;box-shadow:inset 0 0 0 1.5px ${h.ring}` : ""}`;
+}
+
+function heatKind(v) {
+  if (v.container === "created") return "created";
+  if (v.container === "restarting") return "restarting";
+  if (v.container !== "running") return "off";
+  if (v.status === "DOWNLOADING") return "down";
+  if (v.status === "INSTALLING") return "inst";
+  if (v.lastResult === "FAILED") return "bad";
+  if (v.lastResult === "SUCCEEDED") return "ok";
+  if (!v.status || v.status === "UNKNOWN") return "unk";
+  return "idle";
+}
+// slotOf는 차량 ID 끝 번호(1부터)를 칸 자리로 쓴다. 번호를 못 읽으면 0이다.
+function slotOf(id) {
+  const n = parseInt(String(id).split("-").pop(), 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+state.heat = {};
+function renderHeatmaps() {
+  $$(".heat").forEach(renderHeatmap);
+}
+function renderHeatmap(card) {
+  const scope = card.dataset.heat;
+  const folded = localStorage.getItem(`heatFolded:${scope}`) === "1";
+  card.classList.toggle("folded", folded);
+  const fold = card.querySelector(".heat-fold");
+  fold.setAttribute("aria-expanded", String(!folded));
+  fold.querySelector("span").textContent = folded ? "펼치기" : "접기";
+  const snap = state.snapshot;
+  if (!snap) return;
+  const onlyBatch = scope === "vehicles" ? $("#filter-batch").value : "";
+  const match = scope === "vehicles" ? vehicleFilter() : () => true;
+  const byBatch = new Map();
+  for (const v of snap.vehicles || []) {
+    if (!byBatch.has(v.batch)) byBatch.set(v.batch, []);
+    byBatch.get(v.batch).push(v);
+  }
+  const counts = Object.fromEntries(HEAT.map((h) => [h.k, 0]));
+  const cells = [];
+  const rows = [];
+  for (const b of snap.batches || []) {
+    if (onlyBatch && b.name !== onlyBatch) continue;
+    const slots = [];
+    const extra = [];
+    for (const v of byBatch.get(b.name) || []) {
+      const n = slotOf(v.id);
+      if (n && !slots[n - 1]) slots[n - 1] = v;
+      else extra.push(v);
+    }
+    const size = Math.max(b.target || 0, b.total, slots.length);
+    // 번호를 못 읽거나 겹친 차량은 빈 자리에 차례로 넣는다.
+    for (let i = 0; i < size && extra.length; i++) if (!slots[i]) slots[i] = extra.shift();
+    const html = [];
+    for (let i = 0; i < size; i++) {
+      const v = slots[i];
+      const idx = cells.length;
+      cells.push({ v, batch: b.name, slot: i + 1 });
+      if (!v) {
+        counts.empty++;
+        html.push(`<i class="vacant" data-i="${idx}"></i>`);
+        continue;
+      }
+      const k = heatKind(v);
+      const on = match(v);
+      if (on) counts[k]++;
+      html.push(`<i class="${on ? "" : "dim"}" style="${heatStyle(HEAT_BY_KEY[k])}" data-i="${idx}"></i>`);
+    }
+    const launching = size > b.total ? " · 띄우는 중" : "";
+    rows.push(`<div class="heat-row"><div class="lab"><b title="${esc(b.name)}">${esc(b.name)}</b>
+      <small>${b.running.toLocaleString()} / ${size.toLocaleString()} 실행${launching}</small></div>
+      <div class="heat-cells${size >= HEAT_SMALL_FROM ? " small" : ""}">${html.join("")}</div></div>`);
+  }
+  state.heat[scope] = cells;
+  card.querySelector(".heat-legend").innerHTML = HEAT.filter((h) => !h.optional || counts[h.k] > 0).map((h) =>
+    `<span><i class="${h.k === "empty" ? "vacant" : ""}" style="${heatStyle(h)}"></i>${h.label} <b>${counts[h.k].toLocaleString()}</b></span>`).join("");
+  card.querySelector(".heat-body").innerHTML = rows.length ? rows.join("") : `<p class="heat-empty">띄운 차량이 없습니다</p>`;
+}
+
+function heatTipHTML(c) {
+  const now = state.snapshot?.host?.time || 0;
+  if (!c.v) return `<b>${esc(c.batch)} · ${c.slot.toLocaleString()}번 자리</b><div class="dim">아직 안 뜸</div>`;
+  const v = c.v;
+  const st = v.container === "running" ? STATUS_TEXT[v.status || "UNKNOWN"] || v.status : CONTAINER_TEXT[v.container] || v.container || "컨테이너 없음";
+  const ver = v.targetVersion && v.targetVersion !== v.currentVersion
+    ? `${esc(v.currentVersion || "-")} → ${esc(v.targetVersion)}` : esc(v.currentVersion || "-");
+  const result = v.lastResult === "FAILED" ? ` · 실패 ${esc(v.failureReason || "")}` : v.lastResult === "SUCCEEDED" ? " · 마지막 업데이트 성공" : "";
+  const attrsText = [v.model, v.hwVersion, v.region, v.factory].filter(Boolean).join(" · ");
+  const times = [
+    v.container === "running" && v.startedAt ? `켜진 지 ${ago(v.startedAt, now)}` : "",
+    v.stateSince ? `상태 바뀐 지 ${ago(v.stateSince, now)}` : "",
+  ].filter(Boolean).join(" · ");
+  return `<b>${esc(v.id)}</b>
+    <div>${esc(st)} · ${ver}${v.campaignId ? ` · 캠페인 ${v.campaignId}` : ""}${result}</div>
+    <div class="dim">${esc(attrsText || "라벨 없음")}${v.restarts ? ` · 재시작 ${v.restarts}` : ""}${v.edgeId ? ` · ${esc(v.edgeId)}` : ""}</div>
+    ${times ? `<div class="dim">${times}</div>` : ""}
+    <div class="go">셀을 클릭하여 로그로 이동</div>`;
+}
+function hideHeatTip() { $("#heat-tip").hidden = true; }
+function heatCellAt(e) {
+  const cell = e.target.closest?.(".heat-cells i[data-i]");
+  if (!cell) return null;
+  const card = cell.closest(".heat");
+  return { cell, card, c: (state.heat[card.dataset.heat] || [])[Number(cell.dataset.i)] };
+}
+document.addEventListener("mouseover", (e) => {
+  const hit = heatCellAt(e);
+  if (!hit || !hit.c) {
+    hideHeatTip();
+    return;
+  }
+  const tip = $("#heat-tip");
+  if (tip.parentElement !== hit.card) hit.card.appendChild(tip);
+  tip.innerHTML = heatTipHTML(hit.c);
+  tip.hidden = false;
+  // 카드 안 좌표로 놓는다(화면 배율과 상관없음). 오른쪽이 모자라면 칸 왼쪽에 둔다.
+  let x = 0, y = 0;
+  for (let el = hit.cell; el && el !== hit.card; el = el.offsetParent) { x += el.offsetLeft; y += el.offsetTop; }
+  const w = tip.offsetWidth;
+  const right = x + hit.cell.offsetWidth + 10;
+  const left = right + w > hit.card.clientWidth ? x - w - 10 : right;
+  tip.style.left = `${Math.max(8, left)}px`;
+  tip.style.top = `${Math.max(8, y - 12)}px`;
+});
+document.addEventListener("click", (e) => {
+  const hit = heatCellAt(e);
+  if (hit?.c?.v) {
+    hideHeatTip();
+    openVehicleLog(hit.c.v.id);
+    return;
+  }
+  const fold = e.target.closest(".heat-fold");
+  if (fold) {
+    const card = fold.closest(".heat");
+    const key = `heatFolded:${card.dataset.heat}`;
+    localStorage.setItem(key, localStorage.getItem(key) === "1" ? "" : "1");
+    renderHeatmap(card);
+  }
+});
+
+// openVehicleLog는 로그 화면으로 넘어가 그 차량 로그를 따라 본다.
+function openVehicleLog(id) {
+  showTab("logs");
+  $("#log-vehicle").value = id;
+  $("#log-follow").click();
+}
 
 // ---- 로그 ----
 // 줄마다 전체 글을 나누면 로그가 빠를 때 화면이 멈춘다. 줄 수를 세다가 넘으면 한 번에 자른다.
@@ -806,7 +1099,7 @@ $("#log-follow").addEventListener("click", () => {
   if (!id) return;
   $("#log-out").textContent = "";
   logLines = 0;
-  $("#log-state").textContent = `${id} 따라 보는 중`;
+  $("#log-state").textContent = `${id} 보는 중`;
   $("#log-state").className = "badge busy";
   api().FollowLogs(id).catch((e) => { $("#log-out").textContent = errText(e); });
 });
@@ -855,7 +1148,7 @@ function updateFaultTarget() {
   } else n = faultTargets().length;
   $("#fault-target-count").textContent = n.toLocaleString();
   $("#fault-none").hidden = n > 0;
-  $$("#tab-faults fieldset:not(.fault-target) button").forEach((b) => { b.disabled = n === 0; });
+  $$("#tab-faults .fault-box button").forEach((b) => { b.disabled = n === 0; });
 }
 ["#ft-batch", "#ft-batch2", "#ft-status", "#ft-percent"].forEach((s) => $(s).addEventListener("input", updateFaultTarget));
 $$("input[name=fault-target]").forEach((r) => r.addEventListener("change", updateFaultTarget));
@@ -867,7 +1160,7 @@ function faultLog(text, isErr = false) {
 $("#fault-log-clear").addEventListener("click", () => { $("#fault-out").textContent = ""; });
 
 async function fault(label, fn, ids = faultTargets()) {
-  if (!ids.length) return faultLog(`${label}: 대상 차량이 없다`, true);
+  if (!ids.length) return faultLog(`${label}: 대상 차량 없음`, true);
   if (!(await ask(`${ids.length.toLocaleString()}대에 ${label}을(를) 걸까요?`, "걸기"))) return;
   faultLog(`${label}: ${ids.length.toLocaleString()}대 진행 중…`);
   try {
@@ -899,19 +1192,19 @@ $("#kill").addEventListener("click", () => { const s = num("#kill-after"); fault
 
 // 시나리오: 대상과 장애를 한 번에 정한다. 고르면 아래 칸에도 값이 채워져 손으로 바꿔 쓸 수 있다.
 const SCENARIOS = [
-  { name: "불안정한 모바일망", desc: "무작위 30%에 지연 300±150ms, 손실 3%를 5분 동안 건다.",
+  { name: "불안정한 모바일망", desc: "무작위 30%에 지연 300±150ms, 손실 3%를 5분 동안 겁니다.",
     target: { mode: "random", percent: 30 }, kind: "netem", netem: { delayMs: 300, jitterMs: 150, lossPercent: 3, rateKbit: 0 }, sec: 300 },
-  { name: "느린 회선 (1Mbps)", desc: "무작위 20%의 대역을 1Mbps로 묶고 지연 80ms를 10분 동안 건다. 다운로드 시간이 길어지는지 본다.",
+  { name: "느린 회선 (1Mbps)", desc: "무작위 20%의 대역을 1Mbps로 묶고 지연 80ms를 10분 동안 겁니다. 다운로드 시간이 길어지는지 봅니다.",
     target: { mode: "random", percent: 20 }, kind: "netem", netem: { delayMs: 80, jitterMs: 0, lossPercent: 0, rateKbit: 1000 }, sec: 600 },
-  { name: "심한 패킷 손실", desc: "무작위 10%에 손실 20%를 2분 동안 건다. 재시도와 실패 처리를 본다.",
+  { name: "심한 패킷 손실", desc: "무작위 10%에 손실 20%를 2분 동안 겁니다. 재시도와 실패 처리를 봅니다.",
     target: { mode: "random", percent: 10 }, kind: "netem", netem: { delayMs: 0, jitterMs: 0, lossPercent: 20, rateKbit: 0 }, sec: 120 },
-  { name: "터널 통과 (60초 끊김)", desc: "무작위 20%의 네트워크를 끊고 60초 뒤 다시 붙인다.",
+  { name: "터널 통과 (60초 끊김)", desc: "무작위 20%의 네트워크를 끊고 60초 뒤 다시 붙입니다.",
     target: { mode: "random", percent: 20 }, kind: "disconnect", sec: 60 },
-  { name: "다운로드 중 끊김", desc: "지금 DOWNLOADING인 차량을 모두 끊고 30초 뒤 다시 붙인다. 이어받기나 재시도를 본다.",
+  { name: "다운로드 중 끊김", desc: "지금 DOWNLOADING인 차량을 모두 끊고 30초 뒤 다시 붙입니다. 이어받기나 재시도를 봅니다.",
     target: { mode: "status", status: "DOWNLOADING" }, kind: "disconnect", sec: 30 },
-  { name: "설치 중 전원 꺼짐", desc: "지금 INSTALLING인 차량을 강제 종료하고 20초 뒤 다시 켠다. 설치 복구를 본다.",
+  { name: "설치 중 전원 꺼짐", desc: "지금 INSTALLING인 차량을 강제 종료하고 20초 뒤 다시 켭니다. 설치 복구를 봅니다.",
     target: { mode: "status", status: "INSTALLING" }, kind: "kill", sec: 20 },
-  { name: "대량 재부팅", desc: "무작위 10%를 강제 종료하고 30초 뒤 다시 켠다. 재등록·체크인이 몰리는지 본다.",
+  { name: "대량 재부팅", desc: "무작위 10%를 강제 종료하고 30초 뒤 다시 켭니다. 재등록·체크인이 몰리는지 봅니다.",
     target: { mode: "random", percent: 10 }, kind: "kill", sec: 30 },
 ];
 $("#scenario").innerHTML = SCENARIOS.map((s, i) => `<option value="${i}">${esc(s.name)}</option>`).join("");
@@ -957,14 +1250,14 @@ $("#fw-make").addEventListener("click", async () => {
   const models = $("#fw-models").value, versions = $("#fw-versions").value;
   const size = parseInt($("#fw-size").value || "0", 10) || 0;
   const n = fwCount(models) * fwCount(versions);
-  if (n > 0 && size > 0 && !(await ask(`${n}개 × ${size}MB = ${n * size}MB를 ${$("#fw-dir").value}에 만들까요? 같은 이름이 있으면 덮어쓴다.`, "만들기"))) return;
+  if (n > 0 && size > 0 && !(await ask(`${n}개 × ${size}MB = ${n * size}MB를 ${$("#fw-dir").value}에 만들까요? 같은 이름이 있으면 덮어씁니다.`, "만들기"))) return;
   btn.disabled = true;
   alertMsg("#fw-msg", "만드는 중…");
   const sign = $("#fw-sign").checked;
   try {
     const files = await api().GenerateFirmware(models, versions, size, $("#fw-dir").value.trim(), sign);
     showFirmware(files);
-    alertMsg("#fw-msg", `${files.length}개 만듦${sign ? " · 서명함" : ""}. 목록은 같은 폴더의 firmware.csv`);
+    alertMsg("#fw-msg", `${files.length}개 만들어짐${sign ? " · 서명됨" : ""}. 목록은 같은 폴더의 firmware.csv`);
   } catch (e) {
     alertMsg("#fw-msg", errText(e), true);
   } finally { btn.disabled = false; state.config = await api().GetConfig().catch(() => state.config); }
@@ -983,9 +1276,18 @@ function showFirmware(files) {
     b.textContent = ok === false ? "복사 실패" : "복사됨";
     setTimeout(() => { b.textContent = b.dataset.label; }, 1500);
   }));
-  $("#fw-files").hidden = !files.length;
+  $("#fw-result").hidden = !files.length;
+  $("#fw-count").textContent = `만든 파일 ${files.length}개`;
+  $("#fw-signed").hidden = !files.length || !files.every((f) => f.signature);
 }
 $("#fw-reveal").addEventListener("click", () => api().RevealInFinder(fwLast).catch((e) => alertMsg("#fw-msg", errText(e), true)));
+// 서명은 파일마다 다르다. 만든 폴더의 firmware.csv(서명 포함)를 Finder에서 고른 곳에 저장한다.
+$("#fw-csv").addEventListener("click", async () => {
+  try {
+    const path = await api().ExportFirmwareCSV(fwLast);
+    if (path) toast(`CSV 저장됨: ${path}`, 3000);
+  } catch (e) { alertMsg("#fw-msg", errText(e), true); }
+});
 
 // ---- 설정 ----
 async function loadSettings() {
@@ -1010,22 +1312,24 @@ $("#settings-save").addEventListener("click", async () => {
     await api().SaveConfig(c);
     state.config = c;
     startTimer();
-    alertMsg("#settings-msg", "저장했다");
+    alertMsg("#settings-msg", "저장되었습니다");
   } catch (e) { alertMsg("#settings-msg", errText(e), true); }
 });
 $("#conn-check").addEventListener("click", async () => {
   alertMsg("#settings-msg", "확인 중…");
   try {
     const out = await api().CheckConnection();
-    alertMsg("#settings-msg", `Docker ${out.trim().replace("\n", ", ")}`);
+    alertMsg("#settings-msg", `연결됨 · Docker ${out.trim().replace("\n", ", ")}`);
   } catch (e) { alertMsg("#settings-msg", errText(e), true); }
 });
 async function showTokenState(note = "") {
   const el = $("#token-state");
   try {
     const has = await api().HasGrafanaToken();
-    el.textContent = has ? `저장됨${note}` : "없음 (Grafana 구간 표시를 건너뜀)";
+    el.textContent = has ? `저장됨${note}` : "없음";
+    el.title = has ? "" : "없으면 Grafana 구간 표시를 건너뜁니다";
     el.classList.toggle("ok", has);
+    el.classList.toggle("warn", !has);
     el.classList.remove("error");
   } catch (e) {
     el.textContent = `키체인 확인 실패: ${errText(e)}`;
@@ -1036,8 +1340,10 @@ async function showAdminTokenState(note = "") {
   const el = $("#admin-token-state");
   try {
     const has = await api().HasAdminToken();
-    el.textContent = has ? `저장됨${note}` : "없음 (지우기 때 서버 차량은 남음)";
+    el.textContent = has ? `저장됨${note}` : "없음";
+    el.title = has ? "" : "없으면 지우기 때 서버 차량이 남고, 캠페인 시나리오를 실행할 수 없습니다";
     el.classList.toggle("ok", has);
+    el.classList.toggle("warn", !has);
     el.classList.remove("error");
   } catch (e) {
     el.textContent = `키체인 확인 실패: ${errText(e)}`;
@@ -1046,21 +1352,65 @@ async function showAdminTokenState(note = "") {
 }
 $("#admin-token-save").addEventListener("click", async () => {
   const t = $("#admin-token").value.trim();
-  if (!t) return alertMsg("#admin-token-state", "토큰을 넣는다", true);
+  if (!t) return alertMsg("#admin-token-state", "토큰을 넣어 주십시오", true);
   try {
     await api().SetAdminToken(t);
     $("#admin-token").value = "";
-    await showAdminTokenState(` (${new Date().toLocaleTimeString()}에 저장)`);
+    await showAdminTokenState(` · ${new Date().toLocaleTimeString("ko-KR", { hour12: false })}`);
   } catch (e) { alertMsg("#admin-token-state", `키체인 저장 실패: ${errText(e)}`, true); }
 });
 $("#token-save").addEventListener("click", async () => {
   const t = $("#token").value.trim();
-  if (!t) return alertMsg("#token-state", "토큰을 넣는다", true);
+  if (!t) return alertMsg("#token-state", "토큰을 넣어 주십시오", true);
   try {
     await api().SetGrafanaToken(t);
     $("#token").value = "";
-    await showTokenState(` (${new Date().toLocaleTimeString()}에 저장)`);
+    await showTokenState(` · ${new Date().toLocaleTimeString("ko-KR", { hour12: false })}`);
   } catch (e) { alertMsg("#token-state", `키체인 저장 실패: ${errText(e)}`, true); }
+});
+
+// 경로 칸 옆 Finder 버튼. 파일·폴더를 고르면 칸에 넣고, 저장은 저장 버튼으로 한다.
+$$("[data-pick-file], [data-pick-dir]").forEach((b) => b.addEventListener("click", async () => {
+  const name = b.dataset.pickFile || b.dataset.pickDir;
+  const el = $("#settings-form").elements[name];
+  try {
+    const path = b.dataset.pickFile ? await api().ChooseFile("파일 선택", el.value) : await api().ChooseDir("폴더 선택", el.value);
+    if (path) el.value = path;
+  } catch (e) { alertMsg("#settings-msg", errText(e), true); }
+}));
+
+// Mac 공개 키를 io의 authorized_keys에 넣는다. 키가 없으면 만들고, 지금 SSH로 못 붙으면
+// io 비밀번호를 한 번 물어 그걸로 붙어 넣는다. 비밀번호는 저장하지 않는다.
+async function showSSHKeyState() {
+  const el = $("#sshkey-state");
+  try {
+    const st = await api().SSHKeyState();
+    el.textContent = st.registered ? "등록됨" : st.exists ? "미등록" : "키 없음";
+    el.title = st.path || "";
+    el.className = `badge ${st.registered ? "ok" : "warn"}`;
+  } catch (e) {
+    el.textContent = "확인 실패";
+    el.title = errText(e);
+    el.className = "badge bad";
+  }
+}
+$("#sshkey-register").addEventListener("click", async () => {
+  const btn = $("#sshkey-register");
+  btn.disabled = true;
+  try {
+    let r = await api().RegisterSSHKey("");
+    if (r.needPassword) {
+      const pw = await ask(`${r.host}에 SSH 키로 붙지 못했습니다. io 비밀번호를 한 번 넣으면 공개 키를 등록합니다. 비밀번호는 저장하지 않습니다.`, "등록", { placeholder: "io 비밀번호", password: true });
+      if (pw === false) return;
+      r = await api().RegisterSSHKey(pw);
+    }
+    alertMsg("#settings-msg", r.message);
+  } catch (e) {
+    alertMsg("#settings-msg", errText(e), true);
+  } finally {
+    btn.disabled = false;
+    showSSHKeyState();
+  }
 });
 
 // ---- 앱 업데이트 ----
@@ -1074,8 +1424,9 @@ async function checkUpdate(manual = false) {
     const u = await api().CheckUpdate();
     ver.textContent = `v${u.current}${u.available ? "" : " · 최신"}`;
     ver.title = `최신 v${u.latest}. 눌러서 다시 확인`;
-    btn.hidden = !u.available;
-    btn.textContent = `업데이트 v${u.latest}`;
+    $("#update-card").hidden = !u.available;
+    $("#update-versions").textContent = `v${u.current} → v${u.latest}`;
+    btn.textContent = "업데이트 및 재시작";
     btn.dataset.latest = u.latest;
     btn.dataset.current = u.current;
   } catch (e) {
@@ -1087,7 +1438,7 @@ $("#version-check").addEventListener("click", () => checkUpdate(true));
 $("#update-btn").addEventListener("click", async () => {
   const btn = $("#update-btn");
   const { latest, current } = btn.dataset;
-  if (!(await ask(`v${current} → v${latest}로 업데이트할까요? 새 버전을 받아 바꾸고 앱을 다시 엽니다. 띄운 차량은 io에서 계속 돈다.`, "업데이트"))) return;
+  if (!(await ask(`v${current} → v${latest}로 업데이트할까요? 새 버전을 받아 바꾸고 앱을 다시 엽니다. 띄운 차량은 io에서 계속 돕니다.`, "업데이트"))) return;
   btn.disabled = true;
   btn.textContent = "받는 중…";
   try {
@@ -1095,14 +1446,13 @@ $("#update-btn").addEventListener("click", async () => {
     btn.textContent = "다시 여는 중…";
   } catch (e) {
     btn.disabled = false;
-    btn.textContent = `업데이트 v${latest}`;
+    btn.textContent = "업데이트 및 재시작";
     await ask(`업데이트 실패: ${errText(e)}`, "닫기");
   }
 });
 setInterval(checkUpdate, 6 * 60 * 60 * 1000);
 
 $("#refresh-now").addEventListener("click", refresh);
-$("#go-status").addEventListener("click", () => $('nav button[data-tab="status"]').click());
 
 // startTimer는 다음 갱신을 지금부터 갱신 주기 뒤로 잡는다. setInterval로 두면
 // io가 바빠 현황 한 번이 주기보다 오래 걸릴 때 겹친 틱이 건너뛰어져 실제 주기가
@@ -1149,13 +1499,13 @@ function showAnnot() {
   btn.classList.toggle("on", !!openAnnot);
   if (!openAnnot) {
     btn.textContent = "구간 시작";
-    btn.title = "Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작한다";
+    btn.title = "Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작합니다";
     return;
   }
   const sec = Math.max(0, Math.floor(Date.now() / 1000) - openAnnot.startedAt);
   const hh = Math.floor(sec / 3600), mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0"), ss = String(sec % 60).padStart(2, "0");
-  btn.textContent = `● 구간 마감 ${hh ? hh + ":" : ""}${mm}:${ss}`;
-  btn.title = `${openAnnot.text} (${new Date(openAnnot.startedAt * 1000).toLocaleTimeString()} 시작). 누르면 지금 시각으로 마감한다`;
+  btn.textContent = `● 구간 기록 중 ${hh ? hh + ":" : ""}${mm}:${ss}`;
+  btn.title = `${openAnnot.text} (${new Date(openAnnot.startedAt * 1000).toLocaleTimeString()} 시작). 누르면 지금 시각으로 마감합니다`;
 }
 setInterval(() => { if (openAnnot) showAnnot(); }, 1000);
 $("#annot-btn").addEventListener("click", async () => {
@@ -1188,6 +1538,8 @@ async function loadAnnot() {
 (async () => {
   loadAnnot();
   await loadSettings();
+  showSSHKeyState();
+  renderHeatmaps();
   await loadLaunchDefaults();
   await loadPresets();
   refresh();

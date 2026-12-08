@@ -11,354 +11,484 @@
   <aside class="sidebar" id="sidebar">
     <div class="brand">
       <img class="logo" src="logo.png" alt="" aria-hidden="true">
-      <p><b>ORBIT</b><small>Load Test</small></p>
+      <p><b>ORBIT</b><small>부하 시험</small></p>
     </div>
     <nav aria-label="주 메뉴">
-      <button data-tab="launch" class="active" title="띄우기"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19l4-4"/><path d="M12 15l-3-3 6.5-6.5C17 4 19.5 3.5 20.5 3.5c0 1-.5 3.5-2 5L12 15z"/><path d="M9 12H5.5L8 9h4"/><path d="M12 15v3.5L15 16v-4"/></svg><span class="label">띄우기</span></button>
-      <button data-tab="status" title="현황"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><rect x="5" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="6" width="3" height="11" rx="1"/><rect x="16" y="13" width="3" height="4" rx="1"/></svg><span class="label">현황</span></button>
-      <button data-tab="logs" title="로그"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg><span class="label">로그</span></button>
+      <button data-tab="home" class="active" title="홈"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V19h12V9.5"/><path d="M10 19v-5h4v5"/></svg><span class="label">홈</span></button>
+      <button data-tab="vehicles" title="차량"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v-3.5l2-5h12l2 5V16"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r=".8" fill="currentColor"/><circle cx="16.5" cy="13" r=".8" fill="currentColor"/></svg><span class="label">차량</span></button>
+      <button data-tab="campaign" title="캠페인"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V8M10 18V5M15 18v-7M20 18V9"/><path d="M3 20h18"/></svg><span class="label">캠페인</span></button>
       <button data-tab="faults" title="장애 주입"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L5 13.5h6l-1 8 8-11h-6l1-8z"/></svg><span class="label">장애 주입</span></button>
+      <button data-tab="logs" title="로그"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg><span class="label">로그</span></button>
       <button data-tab="settings" title="설정"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span class="label">설정</span></button>
-      <button data-tab="help" title="사용법"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg><span class="label">사용법</span></button>
     </nav>
     <div class="sidebar-foot">
-      <button id="update-btn" class="update" hidden></button>
-      <button id="version-check" class="version" title="눌러서 업데이트 확인">v-</button>
+      <div id="update-card" class="update-card" hidden>
+        <p class="update-head"><i aria-hidden="true"></i>새 버전 감지됨</p>
+        <p id="update-versions" class="update-ver mono"></p>
+        <button id="update-btn" type="button">업데이트 및 재시작</button>
+      </div>
+      <div class="version-row">
+        <button id="version-check" class="version" title="눌러서 업데이트 확인">v-</button>
+        <button type="button" id="go-help" class="link-quiet" data-goto="help">사용법</button>
+      </div>
     </div>
   </aside>
   <div class="content">
   <header class="topbar">
     <div class="topbar-left">
-      <button id="sidebar-toggle" class="icon-btn" aria-label="메뉴 접기·펴기" aria-controls="sidebar" aria-expanded="true" title="메뉴 접기·펴기 (⌘B)"><span></span><span></span><span></span></button>
-      <h1 id="page-title">띄우기</h1>
+      <button id="sidebar-toggle" class="icon-btn" aria-label="사이드바 접기·펼치기" aria-controls="sidebar" aria-expanded="true" title="사이드바 접기·펼치기 (⌘B)"><span></span><span></span><span></span></button>
+      <div class="title-block">
+        <h1 id="page-title">홈</h1>
+        <p id="page-sub" class="page-sub"></p>
+      </div>
+      <div id="campaign-seg" class="seg" role="tablist" hidden>
+        <button data-sub="run" class="on" role="tab">실행</button>
+        <button data-sub="edit" role="tab">만들기</button>
+        <button data-sub="fw" role="tab">펌웨어</button>
+      </div>
     </div>
     <div class="topbar-right">
       <span id="conn" class="pill">io 연결 중…</span>
-      <label class="refresh-every" title="현황을 io에서 다시 읽는 주기. 차량이 수천 대일 때 짧게 하면 io가 바빠진다">갱신
+      <div class="refresh" title="현황을 io에서 다시 읽는 주기. 차량이 수천 대일 때 짧게 하면 io가 바빠집니다">
         <select id="refresh-every" aria-label="현황 갱신 주기">
-          <option value="5">5초</option><option value="30">30초</option><option value="60">1분</option><option value="120">2분</option><option value="300">5분</option>
-        </select></label>
-      <button id="refresh-now" title="io 현황을 지금 다시 읽는다">지금 갱신</button>
-      <button id="annot-btn" class="annot" title="Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작하거나 마감한다">구간 시작</button>
-      <button id="theme-toggle" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
+          <option value="5">5초마다</option><option value="30">30초마다</option><option value="60">1분마다</option><option value="120">2분마다</option><option value="300">5분마다</option>
+        </select>
+        <button id="refresh-now" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신">↻</button>
+      </div>
+      <button id="annot-btn" class="annot" title="Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작하거나 마감">구간 시작</button>
+      <button id="head-launch" class="primary" data-goto="launch" hidden>차량 띄우기</button>
+      <button id="theme-toggle" class="icon-only" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
     </div>
   </header>
 
   <main>
-    <!-- 띄우기 -->
-    <section id="tab-launch" class="tab active">
-      <div class="row">
-        <label>프리셋
-          <select id="preset"><option value="">(새로)</option></select>
-        </label>
-        <button id="preset-load">불러오기</button>
-        <input id="preset-name" placeholder="프리셋 이름">
-        <button id="preset-save">저장</button>
-        <button id="preset-delete" class="danger">삭제</button>
-      </div>
-
-      <form id="launch-form">
-        <div class="grid">
-          <label>제목 (영문·숫자) <input name="title" required pattern="[A-Za-z0-9]{1,24}"></label>
-          <label>대수 <input name="count" type="number" min="1"></label>
-          <label>유지 시간 (분, 0은 끝없음) <input name="durationMinutes" type="number" min="0"></label>
-          <label>단계 <span class="range-row"><input name="phases" type="range" min="1" max="10" step="1"><output id="phases-out">1단계</output></span></label>
-          <label>다음 단계 시작: io CPU 부하 (%) 이하 <input name="phaseLoadPercent" type="number" min="0" max="100"></label>
-          <label>agent 버전 <input name="agentVersion" id="agent-version" placeholder="비우면 최신"></label>
+    <!-- 홈 -->
+    <section id="tab-home" class="tab active">
+      <div id="host" class="cards metrics"></div>
+      <article class="card heat" data-heat="home">
+        <div class="heat-head"><h3>차량 상태</h3><div class="heat-legend"></div>
+          <button type="button" class="heat-fold mini-btn" aria-expanded="true"><span>접기</span><i class="chev-ud" aria-hidden="true"></i></button></div>
+        <div class="heat-body"></div>
+      </article>
+      <div class="cols">
+        <div class="col-main">
+          <div class="sec-head"><h2 id="batch-head">묶음</h2><button type="button" class="link" data-goto="vehicles">차량 화면에서 보기</button></div>
+          <div id="batches"></div>
         </div>
-
-        <h3>차량 분포 <span id="mix-sum" class="badge ok">합 100%</span> <small class="muted">캠페인 대상 조건과 같은 값이어야 업데이트를 받는다</small></h3>
-        <table id="mix">
-          <thead><tr><th>차종</th><th>HW</th><th>지역</th><th>공장</th><th>%</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table>
-        <button type="button" id="mix-add">분포 추가</button>
-
-        <details id="advanced">
-          <summary>고급 설정 <small class="muted">기본값 그대로 써도 된다</small></summary>
-          <div class="grid">
-            <label>시작 버전 <input name="initialVersion"></label>
-            <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1"></label>
-            <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1"></label>
-            <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16"></label>
-            <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01"></label>
-            <label>위치 모드
-              <select name="locationMode">
-                <option value="fixed">fixed</option>
-                <option value="wander">wander</option>
-                <option value="route">route</option>
-                <option value="roam">roam</option>
-              </select>
-            </label>
-            <label>위도 <input name="latitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
-            <label>경도 <input name="longitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
-            <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
-            <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
-            <label>roam 속도 (km/h) <input name="roamSpeedKmh" placeholder="90"></label>
-          </div>
-        </details>
-      </form>
-
-      <div class="row launch-bar">
-        <button id="launch" class="primary">띄우기</button>
-        <button id="launch-reset">기본값으로</button>
-        <span id="launch-est" class="muted"></span>
-        <span id="launch-msg" class="msg"></span>
+        <div class="col-side">
+          <article id="home-scenario" class="card hero-card" data-goto="campaign" tabindex="0">
+            <p class="k">진행 중인 시나리오 <span class="chev" aria-hidden="true">›</span></p>
+            <p id="home-scenario-title" class="hero-title">없음</p>
+            <div class="meter on-hero" id="home-scenario-meter" hidden><i style="width:0%"></i></div>
+            <p id="home-scenario-sub" class="sub">캠페인 탭에서 시나리오를 열고 실행합니다</p>
+          </article>
+          <article class="card list-card">
+            <p class="k">바로 가기</p>
+            <button type="button" class="list-row" data-goto="launch"><span><b>차량 띄우기</b><small>프리셋 · 분포 · 대수</small></span><span class="chev">›</span></button>
+            <button type="button" class="list-row" data-goto="campaign"><span><b>캠페인 시나리오 실행</b><small>단계별 일괄 배포</small></span><span class="chev">›</span></button>
+            <button type="button" class="list-row" data-goto="faults"><span><b>장애 주입</b><small>지연 · 끊기 · 강제 종료</small></span><span class="chev">›</span></button>
+            <button type="button" class="list-row" data-goto="settings"><span><b>결과 저장 폴더</b><small>결과 요약은 묶음 카드의 결과 요약 버튼</small></span><span class="chev">›</span></button>
+          </article>
+        </div>
       </div>
-      <div id="launch-progress"></div>
-      <h3 class="section">io · 묶음 <small class="muted">현황과 같은 갱신 결과를 보여 준다</small></h3>
-      <div id="launch-host" class="cards"></div>
-      <div id="launch-batches"></div>
-      <p class="hint"><button type="button" id="go-status" class="link">현황에서 차량 보기 →</button></p>
+      <p id="status-msg-home" class="msg"></p>
     </section>
 
-    <!-- 현황 -->
-    <section id="tab-status" class="tab">
-      <div id="host" class="cards"></div>
-      <h3 class="section">묶음</h3>
-      <div id="batches"></div>
-      <h3 class="section">차량 <small id="vehicle-count" class="muted"></small></h3>
-      <div class="row toolbar">
-        <label>묶음 <select id="filter-batch"><option value="">전체</option></select></label>
-        <label>상태 <select id="filter-status">
+    <!-- 차량 -->
+    <section id="tab-vehicles" class="tab">
+      <div class="row toolbar chips-row">
+        <div id="batch-chips" class="seg wide"></div>
+        <select id="filter-batch" hidden><option value="">전체</option></select>
+      </div>
+      <article class="card heat" data-heat="vehicles">
+        <div class="heat-head"><h3>차량 상태</h3><div class="heat-legend"></div>
+          <button type="button" class="heat-fold mini-btn" aria-expanded="true"><span>접기</span><i class="chev-ud" aria-hidden="true"></i></button></div>
+        <div class="heat-body"></div>
+      </article>
+      <div class="row toolbar filters">
+        <input id="filter-id" type="search" placeholder="차량 ID 검색" aria-label="차량 ID 찾기">
+        <label class="sel">상태 <select id="filter-status">
           <option value="">전체</option><option>IDLE</option><option>DOWNLOADING</option><option>INSTALLING</option><option>UNKNOWN</option>
         </select></label>
-        <label>컨테이너 <select id="filter-container">
+        <label class="sel">컨테이너 <select id="filter-container">
           <option value="">전체</option><option>running</option><option>restarting</option><option>exited</option><option>created</option>
         </select></label>
-        <label>차종 <select id="filter-model"><option value="">전체</option></select></label>
-        <label><input type="checkbox" id="filter-failed"> 실패만</label>
-        <label><input type="checkbox" id="filter-restarted"> 재시작 있음</label>
-        <input id="filter-id" type="search" placeholder="차량 ID 찾기" aria-label="차량 ID 찾기">
+        <label class="sel">차종 <select id="filter-model"><option value="">전체</option></select></label>
+        <label class="chip-check"><input type="checkbox" id="filter-failed"> 실패만</label>
+        <label class="chip-check"><input type="checkbox" id="filter-restarted"> 재시작 있음</label>
+      </div>
+      <div id="selection-bar" class="selection-bar" hidden>
+        <b id="selection-count">0대 선택됨</b>
         <span class="spacer"></span>
-        <button id="sel-stop" disabled>고른 차량 멈추기</button>
-        <button id="sel-start" disabled>고른 차량 켜기</button>
-        <button id="sel-delete" class="danger" disabled>고른 차량 지우기</button>
+        <button id="sel-stop" disabled>멈추기</button>
+        <button id="sel-start" disabled>켜기</button>
+        <button id="sel-fault" data-goto="faults">장애 주입</button>
+        <button id="sel-log">로그 보기</button>
+        <button id="sel-delete" class="danger" disabled>지우기</button>
       </div>
-      <div class="row msg-row">
-        <span id="status-msg" class="msg"></span>
+      <p id="status-msg" class="msg"></p>
+      <div class="table-card">
+        <div class="table-wrap">
+        <table id="vehicles" class="dense">
+          <thead><tr>
+            <th><input type="checkbox" id="sel-all" aria-label="보이는 차량 모두 고르기"></th>
+            <th data-sort="id">차량</th><th data-sort="model" title="차종 · HW · 지역 · 공장">차종 · HW · 지역 · 공장</th><th data-sort="container">컨테이너</th><th data-sort="startedAt" title="컨테이너가 마지막으로 켜진 뒤 지난 시간">가동</th><th data-sort="status">상태</th><th data-sort="stateSince" title="지금 상태가 된 뒤 지난 시간. 오래 걸린 차량을 찾습니다">상태 유지</th><th data-sort="currentVersion">현재 버전</th><th data-sort="targetVersion">목표</th><th data-sort="campaignId">캠페인</th><th data-sort="edgeId">Edge</th><th data-sort="lastResult">마지막 결과</th><th data-sort="updateFinishedAt" title="마지막 업데이트가 끝난 뒤 지난 시간">업데이트 끝</th><th data-sort="failureReason">실패 이유</th><th data-sort="restarts">재시작</th><th data-sort="network">네트워크</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        </div>
+        <div class="pager">
+          <button id="sel-filtered" class="link">거른 차량 모두 고르기</button>
+          <button id="sel-clear" class="link">고르기 풀기</button>
+          <span class="pick">
+            <input id="pick-range" placeholder="번호 범위 2501-2850" aria-label="차량 번호 범위">
+            <button id="pick-range-btn">번호로 고르기</button>
+            <input id="pick-n" type="number" min="1" placeholder="N" aria-label="고를 대수">
+            <button id="pick-first">앞 N대</button>
+            <button id="pick-last">뒤 N대</button>
+            <button id="pick-random">무작위 N대</button>
+          </span>
+          <span class="spacer"></span>
+          <span id="page-info" class="muted"></span>
+          <select id="page-size" aria-label="쪽당 줄 수"><option value="100">100개씩</option><option value="200" selected>200개씩</option><option value="500">500개씩</option><option value="1000">1000개씩</option></select>
+          <button id="page-first" aria-label="첫 쪽">«</button>
+          <button id="page-prev" aria-label="이전 쪽">‹</button>
+          <button id="page-next" aria-label="다음 쪽">›</button>
+          <button id="page-last" aria-label="마지막 쪽">»</button>
+        </div>
       </div>
-      <div class="table-wrap">
-      <table id="vehicles" class="dense">
-        <thead><tr>
-          <th><input type="checkbox" id="sel-all" aria-label="보이는 차량 모두 고르기"></th>
-          <th data-sort="id">차량</th><th data-sort="model" title="차종 · HW · 지역 · 공장">차종 · HW · 지역 · 공장</th><th data-sort="container">컨테이너</th><th data-sort="startedAt" title="컨테이너가 마지막으로 켜진 뒤 지난 시간">가동</th><th data-sort="status">상태</th><th data-sort="stateSince" title="지금 상태가 된 뒤 지난 시간. 오래 걸린 차량을 찾는다">상태 유지</th><th data-sort="currentVersion">현재 버전</th><th data-sort="targetVersion">목표</th><th data-sort="campaignId">캠페인</th><th data-sort="edgeId">Edge</th><th data-sort="lastResult">마지막 결과</th><th data-sort="updateFinishedAt" title="마지막 업데이트가 끝난 뒤 지난 시간">업데이트 끝</th><th data-sort="failureReason">실패 이유</th><th data-sort="restarts">재시작</th><th data-sort="network">네트워크</th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
+    </section>
+
+    <!-- 차량 띄우기 -->
+    <section id="tab-launch" class="tab">
+      <div class="cols">
+        <div class="col-main">
+          <div class="card">
+            <div class="card-head"><h3>프리셋</h3></div>
+            <div class="row">
+              <select id="preset"><option value="">(새로)</option></select>
+              <button id="preset-load">불러오기</button>
+              <input id="preset-name" placeholder="프리셋 이름">
+              <button id="preset-save">저장</button>
+              <button id="preset-delete" class="danger">삭제</button>
+            </div>
+          </div>
+
+          <form id="launch-form" class="card">
+            <div class="card-head"><h3>기본</h3></div>
+            <div class="grid">
+              <label>제목 (영문·숫자) <input name="title" required pattern="[A-Za-z0-9]{1,24}"></label>
+              <label>대수 <input name="count" type="number" min="1"></label>
+              <label>유지 시간 (분, 0은 끝없음) <input name="durationMinutes" type="number" min="0"></label>
+              <label>agent 버전 <input name="agentVersion" id="agent-version" placeholder="비우면 최신"></label>
+              <label>단계 <span class="range-row"><input name="phases" type="range" min="1" max="10" step="1"><output id="phases-out">1단계</output></span></label>
+              <label>다음 단계 시작: io CPU 부하 (%) 이하 <input name="phaseLoadPercent" type="number" min="0" max="100"></label>
+            </div>
+
+            <div class="card-head sub-head"><h3>차량 분포 <span id="mix-sum" class="badge ok">합 100%</span></h3><small class="muted">캠페인 대상 조건과 같은 값이어야 업데이트를 받습니다</small></div>
+            <table id="mix">
+              <thead><tr><th>차종</th><th>HW</th><th>지역</th><th>공장</th><th>%</th><th></th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <button type="button" id="mix-add" class="weak">+ 분포 추가</button>
+
+            <details id="advanced">
+              <summary>고급 설정 <small class="muted">기본값 그대로 써도 됨</small></summary>
+              <div class="grid">
+                <label>시작 버전 <input name="initialVersion"></label>
+                <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1"></label>
+                <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1"></label>
+                <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16"></label>
+                <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01"></label>
+                <label>위치 모드
+                  <select name="locationMode">
+                    <option value="fixed">fixed</option>
+                    <option value="wander">wander</option>
+                    <option value="route">route</option>
+                    <option value="roam">roam</option>
+                  </select>
+                </label>
+                <label>위도 <input name="latitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
+                <label>경도 <input name="longitude" placeholder="비우면 서울·대전·부산에 나눔"></label>
+                <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
+                <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
+                <label>roam 속도 (km/h) <input name="roamSpeedKmh" placeholder="90"></label>
+              </div>
+            </details>
+          </form>
+        </div>
+        <div class="col-side">
+          <div class="card sticky-side">
+            <div class="card-head"><h3>띄우기</h3></div>
+            <p id="launch-est" class="muted est"></p>
+            <div class="row">
+              <button id="launch" class="primary big">띄우기</button>
+              <button id="launch-reset">기본값으로</button>
+            </div>
+            <p id="launch-msg" class="msg"></p>
+            <div id="launch-progress"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>io</h3><small class="muted">홈과 같은 갱신 결과</small></div>
+            <div id="launch-host" class="cards mini"></div>
+          </div>
+        </div>
       </div>
-      <div class="pager">
-        <button id="sel-filtered" class="link">거른 차량 모두 고르기</button>
-        <button id="sel-clear" class="link">고르기 풀기</button>
-        <span class="pick">
-          <input id="pick-range" placeholder="번호 범위 2501-2850" aria-label="차량 번호 범위">
-          <button id="pick-range-btn">번호로 고르기</button>
-          <input id="pick-n" type="number" min="1" placeholder="N" aria-label="고를 대수">
-          <button id="pick-first">앞 N대</button>
-          <button id="pick-last">뒤 N대</button>
-          <button id="pick-random">무작위 N대</button>
-        </span>
-        <span class="spacer"></span>
-        <label>쪽당 <select id="page-size"><option>100</option><option selected>200</option><option>500</option><option>1000</option></select></label>
-        <button id="page-first" aria-label="첫 쪽">«</button>
-        <button id="page-prev" aria-label="이전 쪽">‹</button>
-        <span id="page-info" class="muted"></span>
-        <button id="page-next" aria-label="다음 쪽">›</button>
-        <button id="page-last" aria-label="마지막 쪽">»</button>
+    </section>
+
+    <!-- 캠페인 -->
+    <section id="tab-campaign" class="tab">
+      <div id="camp-run" class="camp-pane"></div>
+      <div id="camp-edit" class="camp-pane" hidden></div>
+      <div id="camp-fw" class="camp-pane" hidden>
+        <div class="cols">
+          <div class="col-main">
+            <div class="card firmware">
+              <div class="card-head"><h3>시험용 펌웨어 만들기</h3></div>
+              <p class="muted small">차종과 버전의 모든 짝으로 .bin을 만들고 Vault로 서명합니다</p>
+              <div class="field-label">차종</div>
+              <input id="fw-models" list="models" placeholder="예: SONATA, AVANTE">
+              <div class="grid fw-grid">
+                <label>버전 (쉼표로 여러 개) <input id="fw-versions" placeholder="예: 1.1.0, 1.2.0"></label>
+                <label>크기 (MB) <input id="fw-size" type="number" min="1" max="2048" value="10"></label>
+                <label>저장 폴더 <span class="path-field"><input id="fw-dir" readonly><button type="button" id="fw-dir-pick" class="mini-btn">선택</button></span></label>
+              </div>
+              <div class="list-row static">
+                <span><b>Vault로 서명</b><small>키 firmware-signing · 서버와 같은 5줄 payload</small></span>
+                <label class="switch"><input type="checkbox" id="fw-sign" checked><i></i></label>
+              </div>
+              <div class="row">
+                <button type="button" id="fw-make" class="primary">만들기</button>
+                <button type="button" id="fw-reveal" disabled>Finder에서 보기</button>
+              </div>
+              <p id="fw-msg" class="msg"></p>
+            </div>
+            <div class="card" id="fw-result" hidden>
+              <div class="card-head"><h3 id="fw-count">만든 파일</h3><span id="fw-signed" class="badge ok" hidden>서명됨</span><span class="spacer"></span><button type="button" id="fw-csv" class="weak">CSV 내보내기 · 서명 포함</button></div>
+              <table id="fw-files" class="dense">
+                <thead><tr><th>파일</th><th>차종</th><th>버전</th><th>크기</th><th>sha256</th><th>키 버전</th><th>서명</th><th></th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="col-side">
+            <div class="card">
+              <div class="card-head"><h3>캠페인 대시보드에 등록</h3></div>
+              <p class="muted small">CSV 한 줄에 파일 하나: model, version, 파일, size, sha256, keyId, signature. 대시보드 펌웨어 등록에 그대로 넣습니다. 차종·버전 표기가 만든 값과 같아야 서명이 맞습니다.</p>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
     <!-- 로그 -->
     <section id="tab-logs" class="tab">
-      <div class="row">
-        <label>차량 <input id="log-vehicle" list="vehicle-ids" placeholder="1207-1-LoadTest-0001"></label>
-        <datalist id="vehicle-ids"></datalist>
-        <button id="log-follow">따라 보기</button>
-        <button id="log-stop">멈추기</button>
-        <button id="log-clear">화면 비우기</button>
-        <span id="log-state" class="badge">멈춤</span>
+      <div class="card">
+        <div class="card-head"><h3>차량 실시간 로그</h3><span id="log-state" class="badge">멈춤</span></div>
+        <div class="row">
+          <input id="log-vehicle" list="vehicle-ids" placeholder="1207-1-LoadTest-0001" aria-label="차량 ID">
+          <datalist id="vehicle-ids"></datalist>
+          <button id="log-follow" class="primary">따라 보기</button>
+          <button id="log-stop">멈추기</button>
+          <button id="log-clear">화면 비우기</button>
+        </div>
+        <pre id="log-out" class="log"></pre>
       </div>
-      <pre id="log-out" class="log"></pre>
-      <h3>묶음 경고·오류</h3>
-      <div class="row">
-        <label>묶음 <select id="err-batch"></select></label>
-        <label>최근 (분, 0은 전체) <input id="err-since" type="number" min="0" value="30"></label>
-        <button id="err-load">모아 보기</button>
+      <div class="card">
+        <div class="card-head"><h3>묶음 경고·오류</h3></div>
+        <div class="row">
+          <label class="sel">묶음 <select id="err-batch"></select></label>
+          <label class="sel">최근 (분, 0은 전체) <input id="err-since" type="number" min="0" value="30" class="narrow"></label>
+          <button id="err-load">모아 보기</button>
+        </div>
+        <pre id="err-out" class="log"></pre>
       </div>
-      <pre id="err-out" class="log"></pre>
     </section>
 
     <!-- 장애 주입 -->
     <section id="tab-faults" class="tab">
-      <fieldset class="fault-target">
-        <legend>대상</legend>
-        <label class="radio"><input type="radio" name="fault-target" value="selected" checked> 현황에서 고른 차량 <b id="fault-count">0</b>대</label>
-        <label class="radio"><input type="radio" name="fault-target" value="random"> 묶음
-          <select id="ft-batch"></select> 에서 무작위
-          <input id="ft-percent" type="number" min="1" max="100" value="10" class="narrow">%</label>
-        <label class="radio"><input type="radio" name="fault-target" value="status"> 묶음
-          <select id="ft-batch2"></select> 에서 상태가
-          <select id="ft-status"><option>DOWNLOADING</option><option>INSTALLING</option><option>IDLE</option></select> 인 차량</label>
-        <p class="target-line">→ 대상 <b id="fault-target-count">0</b>대 <span id="fault-none" class="badge warn">대상 없음</span></p>
-      </fieldset>
-
-      <fieldset class="scenario">
-        <legend>시나리오</legend>
-        <label>골라서 한 번에 걸기 <select id="scenario"></select></label>
-        <p id="scenario-desc" class="muted"></p>
-        <button id="scenario-run" class="primary">시나리오 실행</button>
-      </fieldset>
-
-      <fieldset>
-        <legend>지연·손실·대역 (tc netem)</legend>
-        <label>지연 (ms) <input id="netem-delay" type="number" min="0" value="300"></label>
-        <label>흔들림 (ms) <input id="netem-jitter" type="number" min="0" value="0"></label>
-        <label>손실 (%) <input id="netem-loss" type="number" min="0" max="100" step="0.1" value="0"></label>
-        <label>대역 제한 (kbit/s, 0은 없음) <input id="netem-rate" type="number" min="0" value="0"></label>
-        <label>자동 풀기 (초, 0은 계속) <input id="netem-duration" type="number" min="0" value="0"></label>
-        <button id="netem-apply">걸기</button>
-        <button id="netem-clear">풀기</button>
-      </fieldset>
-      <fieldset>
-        <legend>네트워크 끊기</legend>
-        <label>자동으로 다시 붙이기 (초, 0은 계속) <input id="net-duration" type="number" min="0" value="0"></label>
-        <button id="net-off">끊기</button>
-        <button id="net-on">다시 붙이기</button>
-      </fieldset>
-      <fieldset>
-        <legend>강제 종료</legend>
-        <label>다시 켜기까지 (초, -1은 켜지 않음) <input id="kill-after" type="number" min="-1" value="10"></label>
-        <button id="kill">강제 종료</button>
-      </fieldset>
-      <h3 class="section">기록 <button id="fault-log-clear" class="link">비우기</button></h3>
-      <pre id="fault-out" class="log short"></pre>
+      <div class="cols">
+        <div class="col-main">
+          <div class="card fault-target">
+            <div class="card-head"><h3>대상</h3><span class="target-line">→ <b id="fault-target-count">0</b>대 <span id="fault-none" class="badge warn">대상 없음</span></span></div>
+            <label class="radio"><input type="radio" name="fault-target" value="selected" checked> 차량 화면에서 고른 차량 <b id="fault-count">0</b>대</label>
+            <label class="radio"><input type="radio" name="fault-target" value="random"> 묶음
+              <select id="ft-batch"></select> 에서 무작위
+              <input id="ft-percent" type="number" min="1" max="100" value="10" class="narrow">%</label>
+            <label class="radio"><input type="radio" name="fault-target" value="status"> 묶음
+              <select id="ft-batch2"></select> 에서 상태가
+              <select id="ft-status"><option>DOWNLOADING</option><option>INSTALLING</option><option>IDLE</option></select> 인 차량</label>
+          </div>
+          <div class="card fault-box">
+            <div class="card-head"><h3>지연·손실·대역 (tc netem)</h3></div>
+            <div class="grid">
+              <label>지연 (ms) <input id="netem-delay" type="number" min="0" value="300"></label>
+              <label>흔들림 (ms) <input id="netem-jitter" type="number" min="0" value="0"></label>
+              <label>손실 (%) <input id="netem-loss" type="number" min="0" max="100" step="0.1" value="0"></label>
+              <label>대역 제한 (kbit/s, 0은 없음) <input id="netem-rate" type="number" min="0" value="0"></label>
+              <label>자동 풀기 (초, 0은 계속) <input id="netem-duration" type="number" min="0" value="0"></label>
+            </div>
+            <div class="row"><button id="netem-apply" class="primary">걸기</button><button id="netem-clear">풀기</button></div>
+          </div>
+          <div class="card fault-box">
+            <div class="card-head"><h3>네트워크 끊기</h3></div>
+            <div class="grid"><label>자동으로 다시 붙이기 (초, 0은 계속) <input id="net-duration" type="number" min="0" value="0"></label></div>
+            <div class="row"><button id="net-off" class="primary">끊기</button><button id="net-on">다시 붙이기</button></div>
+          </div>
+          <div class="card fault-box">
+            <div class="card-head"><h3>강제 종료</h3></div>
+            <div class="grid"><label>다시 켜기까지 (초, -1은 켜지 않음) <input id="kill-after" type="number" min="-1" value="10"></label></div>
+            <div class="row"><button id="kill" class="danger-fill">강제 종료</button></div>
+          </div>
+        </div>
+        <div class="col-side">
+          <div class="card fault-box scenario">
+            <div class="card-head"><h3>시나리오</h3></div>
+            <select id="scenario" aria-label="장애 시나리오"></select>
+            <p id="scenario-desc" class="muted small"></p>
+            <button id="scenario-run" class="primary big">시나리오 실행</button>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>기록</h3><span class="spacer"></span><button id="fault-log-clear" class="link">비우기</button></div>
+            <pre id="fault-out" class="log short"></pre>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- 설정 -->
     <section id="tab-settings" class="tab">
-      <form id="settings-form">
-        <div class="grid">
-          <label>io SSH 호스트 <input name="sshHost"></label>
-          <label>Grafana 주소 <input name="grafanaUrl"></label>
-          <label>OTA 서버 주소 <input name="otaUrl"></label>
-          <label>agent 이미지 <input name="agentImage"></label>
-          <label>Docker CLI 이미지 <input name="dockerCliImage"></label>
-          <label>netshoot 이미지 <input name="netshootImage"></label>
-          <label>io env 파일 <input name="envFile"></label>
-          <label>결과 저장 폴더 <input name="reportDir"></label>
-          <label>Vault 주소 (펌웨어 서명) <input name="vaultAddr"></label>
-          <label>Vault CA 파일 <input name="vaultCaCert"></label>
-          <label>현황 갱신 (초) <input name="refreshSeconds" type="number" min="5"></label>
+      <form id="settings-form" class="cols" onsubmit="return false">
+        <div class="col-main">
+          <div class="card">
+            <div class="card-head"><h3>연결</h3><span class="spacer"></span><button type="button" id="conn-check" class="weak">io 연결 확인</button></div>
+            <label class="set-row">io SSH 호스트 <input name="sshHost"></label>
+            <label class="set-row">Grafana 주소 <input name="grafanaUrl"></label>
+            <label class="set-row">OTA 서버 주소 <input name="otaUrl"></label>
+            <label class="set-row">Vault 주소 · 펌웨어 서명 <input name="vaultAddr"></label>
+            <label class="set-row">Vault CA 파일 <span class="path-field"><input name="vaultCaCert"><button type="button" class="mini-btn" data-pick-file="vaultCaCert">파일 선택</button></span></label>
+            <div class="set-row token">
+              <span><b>Mac 공개 키</b><small>비밀번호 없이 io에 붙는 키 · 없으면 새로 만듭니다</small></span>
+              <span id="sshkey-state" class="badge"></span>
+              <span></span>
+              <button type="button" id="sshkey-register">io에 등록</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>토큰 · 키체인</h3></div>
+            <div class="set-row token">
+              <span><b>Grafana 토큰</b><small>annotation 쓰기용 서비스 계정</small></span>
+              <span id="token-state" class="badge"></span>
+              <input id="token" type="password" placeholder="새 토큰">
+              <button type="button" id="token-save">바꾸기</button>
+            </div>
+            <div class="set-row token">
+              <span><b>OTA 관리자 토큰</b><small>Vault secret/orbit/k3s/orbit-server ADMIN_TOKEN</small></span>
+              <span id="admin-token-state" class="badge"></span>
+              <input id="admin-token" type="password" placeholder="새 토큰">
+              <button type="button" id="admin-token-save">바꾸기</button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>실행 환경</h3></div>
+            <label class="set-row">agent 이미지 <input name="agentImage"></label>
+            <label class="set-row">Docker CLI 이미지 <input name="dockerCliImage"></label>
+            <label class="set-row">netshoot 이미지 <input name="netshootImage"></label>
+            <label class="set-row">io env 파일 (io 서버 경로) <input name="envFile"></label>
+            <label class="set-row">결과 저장 폴더 <span class="path-field"><input name="reportDir"><button type="button" class="mini-btn" data-pick-dir="reportDir">폴더 선택</button></span></label>
+          </div>
         </div>
-        <h4 class="form-head">기본 차량 분포 <small class="muted">띄우기 화면의 기본값과 기본값으로 버튼에 쓴다</small></h4>
-        <div class="grid" id="default-mix">
-          <label>차종 <input data-k="model" list="models" placeholder="목록에서 고르거나 입력"></label>
-          <label>HW <input data-k="hwVersion" list="hws" placeholder="목록에서 고르거나 입력"></label>
-          <label>지역 <input data-k="region"></label>
-          <label>공장 <input data-k="factory" list="factories" placeholder="목록에서 고르거나 입력"></label>
-        </div>
-        <div class="form-actions">
-          <button type="button" id="settings-save" class="primary">저장</button>
-          <button type="button" id="conn-check">io 연결 확인</button>
-          <span id="settings-msg" class="muted"></span>
+        <div class="col-side">
+          <div class="card">
+            <div class="card-head"><h3>화면</h3></div>
+            <label class="set-row">자동 갱신 (초) <input name="refreshSeconds" type="number" min="5" class="narrow"></label>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>기본 차량 분포</h3></div>
+            <p class="muted small">차량 띄우기의 기본값</p>
+            <div id="default-mix">
+              <label class="set-row">차종 <input data-k="model" list="models" placeholder="목록에서 고르거나 입력"></label>
+              <label class="set-row">HW <input data-k="hwVersion" list="hws" placeholder="목록에서 고르거나 입력"></label>
+              <label class="set-row">지역 <input data-k="region"></label>
+              <label class="set-row">공장 <input data-k="factory" list="factories" placeholder="목록에서 고르거나 입력"></label>
+            </div>
+          </div>
+          <div class="card">
+            <button type="button" id="settings-save" class="primary big">저장</button>
+            <p id="settings-msg" class="msg"></p>
+          </div>
         </div>
       </form>
-      <fieldset class="token">
-        <legend>Grafana 토큰 (키체인)</legend>
-        <span id="token-state" class="muted"></span>
-        <input id="token" type="password" placeholder="서비스 계정 토큰 (annotation 쓰기)">
-        <button id="token-save">키체인에 저장</button>
-      </fieldset>
-      <fieldset class="token">
-        <legend>OTA 관리자 토큰 (키체인)</legend>
-        <span id="admin-token-state" class="muted"></span>
-        <input id="admin-token" type="password" placeholder="Vault secret/orbit/k3s/orbit-server ADMIN_TOKEN">
-        <button id="admin-token-save">키체인에 저장</button>
-      </fieldset>
-      <fieldset class="firmware">
-        <legend>펌웨어 만들기</legend>
-        <p class="muted">캠페인 등록에 쓸 시험용 펌웨어(.bin)를 Mac에 만든다. 차종·버전을 쉼표로 여러 개 넣으면 모든 짝을 만든다. 같은 옵션이면 내용과 sha256이 같다. Vault로 서명하면 등록 칸에 넣을 서명과 키 버전도 함께 나온다(Vault 토큰은 orbit-ssh-setup.sh가 둔 것을 쓴다).</p>
-        <div class="grid">
-          <label>차종 <input id="fw-models" list="models" placeholder="예: SONATA, AVANTE"></label>
-          <label>버전 <input id="fw-versions" placeholder="예: 1.1.0, 1.2.0"></label>
-          <label>크기 (MB) <input id="fw-size" type="number" min="1" max="2048" value="10"></label>
-          <label>저장 폴더 <span class="row tight"><input id="fw-dir"><button type="button" id="fw-dir-pick">고르기</button></span></label>
-        </div>
-        <div class="form-actions">
-          <label class="check"><input type="checkbox" id="fw-sign" checked> Vault로 서명</label>
-          <button type="button" id="fw-make" class="primary">만들기</button>
-          <button type="button" id="fw-reveal" disabled>Finder에서 보기</button>
-          <span id="fw-msg" class="muted"></span>
-        </div>
-        <table id="fw-files" class="dense" hidden>
-          <thead><tr><th>파일</th><th>차종</th><th>버전</th><th>크기</th><th>sha256</th><th>키 버전</th><th>서명</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </fieldset>
     </section>
 
     <!-- 사용법 -->
-    <section id="tab-help" class="tab help">
+    <section id="tab-help" class="tab help card">
       <h2>처음 한 번</h2>
       <ol>
-        <li>Mac 키를 io에 등록한다: <code>ssh-copy-id orbit@io.orbit-labs.space</code>, 확인은 <code>ssh -o BatchMode=yes orbit@io.orbit-labs.space true</code></li>
-        <li><b>설정</b>에서 io SSH 호스트가 <code>orbit@io.orbit-labs.space</code>인지 보고 <b>io 연결 확인</b>을 누른다. <code>Docker 버전, env-ok</code>가 나오면 된다.</li>
-        <li><b>기본 차량 분포</b>에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장한다.</li>
-        <li>(선택) Grafana 서비스 계정 토큰을 키체인에 저장하면 위쪽 <b>구간 시작</b> 버튼으로 시험 구간을 Grafana에 남길 수 있다.</li>
+        <li>Mac 키를 io에 등록합니다: <code>ssh-copy-id orbit@io.orbit-labs.space</code>, 확인은 <code>ssh -o BatchMode=yes orbit@io.orbit-labs.space true</code></li>
+        <li><b>설정</b>에서 io SSH 호스트가 <code>orbit@io.orbit-labs.space</code>인지 보고 <b>io 연결 확인</b>을 누릅니다. <code>Docker 버전, env-ok</code>가 나오면 됩니다.</li>
+        <li><b>기본 차량 분포</b>에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장합니다.</li>
+        <li>(선택) Grafana 서비스 계정 토큰을 키체인에 저장하면 위쪽 <b>구간 시작</b> 버튼으로 시험 구간을 Grafana에 남길 수 있습니다.</li>
+        <li>캠페인 시나리오를 실행하려면 OTA 관리자 토큰을 키체인에 저장합니다.</li>
       </ol>
 
       <h2>시험 한 번</h2>
       <ol>
-        <li><b>띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 쓴다. 나머지는 고급 설정의 기본값을 쓴다. 마지막에 띄운 값은 다음에 그대로 채워진다.</li>
-        <li><b>현황</b>: 모든 차량이 실행 중이고 재시작이 0인지 본다.</li>
-        <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누른다. 띄우기는 구간을 만들지 않는다.</li>
-        <li>펌웨어가 필요하면 <b>설정 → 펌웨어 만들기</b>에서 차종·버전·크기를 넣고 만든다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나온다. 그 파일과 sha256, 서명, 키 버전으로 캠페인 대시보드에서 펌웨어를 등록하고 그 차종으로 캠페인을 만든다. 서명은 등록할 차종·버전 표기 그대로에 묶이므로 대시보드에도 같은 값을 넣는다.</li>
-        <li><b>현황</b>: 상태가 DOWNLOADING → INSTALLING으로 바뀌고 버전이 올라가는지 본다. 서버 쪽은 Grafana에서 본다.</li>
-        <li>필요하면 <b>현황</b>에서 차량을 고르고 <b>장애 주입</b>을 건다.</li>
-        <li>끝나면 묶음 줄에서 <b>결과 요약</b> → <b>지우기</b>. 지우기는 50대씩 나눠 하며 진행이 아래에 보인다.</li>
+        <li><b>차량 → 차량 띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 씁니다. 나머지는 고급 설정의 기본값입니다. 마지막에 띄운 값이 다음에 그대로 채워집니다.</li>
+        <li><b>홈</b>: 모든 차량이 실행 중이고 재시작이 0인지 봅니다.</li>
+        <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누릅니다. 띄우기는 구간을 만들지 않습니다.</li>
+        <li>펌웨어가 필요하면 <b>캠페인 → 펌웨어</b>에서 만듭니다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나오고, <b>CSV 내보내기</b>로 등록할 값을 한 파일로 받습니다. 그 값으로 캠페인 대시보드에서 펌웨어를 등록합니다.</li>
+        <li>단계별 일괄 배포는 <b>캠페인 → 만들기</b>에서 시나리오(.campaign)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
+        <li>필요하면 <b>차량</b>에서 차량을 고르고 <b>장애 주입</b>을 겁니다.</li>
+        <li>끝나면 홈의 묶음 카드에서 <b>결과 요약</b> → <b>지우기</b>. 지우기는 50대씩 나눠 하며 진행이 위에 보입니다.</li>
       </ol>
 
-      <h2>차량 위치</h2>
-      <p>고급 설정의 위도·경도를 비우면 차량을 번호 순서대로 서울·대전·부산(CDN Edge가 있는 곳) 근처 몇 km 안에 나눠 둔다. 캠페인 대시보드 지도에 보이고, 차량마다 가까운 Edge를 고른다. 위도·경도를 넣으면 모든 차량이 그 자리에서 시작한다.</p>
+      <h2>캠페인 시나리오</h2>
+      <p>시나리오는 단계 목록입니다. 단계마다 차종별 캠페인(목표 버전)을 같은 시각에 등록합니다. 다음 단계 시작 방식은 둘입니다.</p>
       <table>
-        <tr><th>fixed</th><td>한 자리에 머문다.</td></tr>
-        <tr><th>wander</th><td>출발 지점 둘레 반경(km) 안을 돌아다닌다.</td></tr>
-        <tr><th>route</th><td>서울·대전·부산을 잇는 경로를 속도(km/h)로 오간다. 위도·경도는 쓰지 않는다.</td></tr>
-        <tr><th>roam</th><td>남한 육지 안 무작위 지점(차량 ID로 정해짐)에서 출발해 방향을 조금씩 틀며 속도(km/h)로 돌아다닌다. 위도·경도는 쓰지 않는다. agent 1.1.0 이상.</td></tr>
+        <tr><th>앞 단계 완료 뒤</th><td>앞 단계의 모든 차량이 목표 버전이 되고 시작 조건을 다 채우면 시작합니다. "확인 뒤 시작"을 켜면 버튼을 눌러야 시작합니다.</td></tr>
+        <tr><th>진행 중에 겹쳐 시작</th><td>앞 단계가 정한 진행률(예: 50%)에 닿으면 시작합니다. 아직 앞 버전을 받지 못한 차량은 바로 새 버전을 받습니다(서버가 가장 높은 목표 버전을 줌).</td></tr>
+      </table>
+      <p><b>손 작업 알림</b>은 단계 시작 후 N분에 화면 위 알림과 소리로 알려 줍니다. 앱이 그 작업을 직접 하지는 않습니다. <b>자동 일시 중지</b> 조건에 걸리면 지금 단계 캠페인을 모두 일시 중지(PAUSED)합니다.</p>
+
+      <h2>차량 위치</h2>
+      <p>고급 설정의 위도·경도를 비우면 차량을 번호 순서대로 서울·대전·부산(CDN Edge가 있는 곳) 근처 몇 km 안에 나눠 둡니다. 캠페인 대시보드 지도에 보이고, 차량마다 가까운 Edge를 고릅니다. 위도·경도를 넣으면 모든 차량이 그 자리에서 시작합니다.</p>
+      <table>
+        <tr><th>fixed</th><td>한 자리에 머뭅니다.</td></tr>
+        <tr><th>wander</th><td>출발 지점 둘레 반경(km) 안을 돌아다닙니다.</td></tr>
+        <tr><th>route</th><td>서울·대전·부산을 잇는 경로를 속도(km/h)로 오갑니다. 위도·경도는 쓰지 않습니다.</td></tr>
+        <tr><th>roam</th><td>남한 육지 안 무작위 지점(차량 ID로 정해짐)에서 출발해 방향을 조금씩 틀며 속도(km/h)로 돌아다닙니다. 위도·경도는 쓰지 않습니다. agent 1.1.0 이상.</td></tr>
       </table>
 
       <h2>단계로 나눠 띄우기</h2>
-      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올린다. 한 단계를 초당 N대로 다 띄운 뒤 30초 쉬고, io CPU 부하(1분 평균 ÷ 코어 수)가 <b>다음 단계 시작</b> 값 이하이고 그 묶음에 재시작 중인 차량이 없을 때까지 10초마다 보며 기다린다. 재시작을 기다리는 컨테이너는 CPU를 거의 안 써서 부하만 보면 다시 뜰 차량이 다음 단계와 겹치기 때문이다. 5분이 지나도 조건을 못 채우면 오류에 남기고 다음 단계로 간다. 기다리는 동안 진행 카드에 <b>다음 단계 대기</b>, 지금 부하, 재시작 중 대수가 보인다. <b>띄우기 중단</b>은 남은 차량을 띄우지 않고, 이미 뜬 차량은 그대로 둔다. 앱을 끄면 띄우기도 그 자리에서 멈춘다.</p>
+      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올립니다. 한 단계를 초당 N대로 다 띄운 뒤 30초 쉬고, io CPU 부하(1분 평균 ÷ 코어 수)가 <b>다음 단계 시작</b> 값 이하이고 그 묶음에 재시작 중인 차량이 없을 때까지 10초마다 보며 기다립니다. 5분이 지나도 조건을 못 채우면 오류에 남기고 다음 단계로 갑니다. <b>띄우기 중단</b>은 남은 차량을 띄우지 않고, 이미 뜬 차량은 그대로 둡니다. 앱을 끄면 띄우기도 그 자리에서 멈춥니다.</p>
 
       <h2>차량 ID</h2>
-      <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올린다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위다.</p>
+      <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올립니다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위입니다.</p>
 
-      <h2>현황 버튼</h2>
+      <h2>묶음 버튼</h2>
       <table>
-        <tr><th>멈추기</th><td>컨테이너만 멈춘다. 차량 상태와 받은 펌웨어는 남는다. 그 묶음을 아직 띄우는 중이면 띄우기도 멈춘다(지우기도 같다).</td></tr>
-        <tr><th>켜기</th><td>멈춘 차량을 다시 켠다. 이어서 동작한다.</td></tr>
-        <tr><th>지우기</th><td>io의 컨테이너와 상태 볼륨을 지우고, OTA 관리자 토큰이 있으면 그 차량들을 서버 DB에서도 지운다(업데이트 결과·이벤트 함께, 캠페인 집계가 바뀜). 토큰이 없으면 서버 차량은 남는다.</td></tr>
-        <tr><th>결과 요약</th><td>Markdown·CSV를 결과 저장 폴더에 <code>&lt;묶음&gt;-&lt;작성 시각&gt;</code> 이름으로 새로 저장한다. 단계별 소요 시간, Edge별·캠페인별 성공률, 분당 완료 수, 실패·재시작 차량, Grafana 링크가 들어간다.</td></tr>
+        <tr><th>멈추기</th><td>컨테이너만 멈춥니다. 차량 상태와 받은 펌웨어는 남습니다. 그 묶음을 아직 띄우는 중이면 띄우기도 멈춥니다(지우기도 같음).</td></tr>
+        <tr><th>켜기</th><td>멈춘 차량을 다시 켭니다. 이어서 동작합니다.</td></tr>
+        <tr><th>지우기</th><td>io의 컨테이너와 상태 볼륨을 지우고, OTA 관리자 토큰이 있으면 그 차량들을 서버 DB에서도 지웁니다(업데이트 결과·이벤트 함께, 캠페인 집계가 바뀜). 토큰이 없으면 서버 차량은 남습니다.</td></tr>
+        <tr><th>결과 요약</th><td>Markdown·CSV를 결과 저장 폴더에 <code>&lt;묶음&gt;-&lt;작성 시각&gt;</code> 이름으로 새로 저장합니다.</td></tr>
       </table>
 
       <h2>로그</h2>
-      <p>차량 ID를 넣고 <b>따라 보기</b>로 실시간 로그를 본다. <b>묶음 경고·오류</b>는 묶음 전체의 경고·오류만 모은다.
-      주요 로그: <code>vehicle registered</code>(등록), <code>state changed</code>(상태 전환), <code>update finished</code>(업데이트 결과), <code>update result reported</code>(보고). 체크인이 성공하면 로그를 남기지 않는다.</p>
+      <p>차량 ID를 넣고 <b>따라 보기</b>로 실시간 로그를 봅니다. <b>묶음 경고·오류</b>는 묶음 전체의 경고·오류만 모읍니다.
+      주요 로그: <code>vehicle registered</code>(등록), <code>state changed</code>(상태 전환), <code>update finished</code>(업데이트 결과), <code>update result reported</code>(보고).</p>
 
       <h2>장애 주입</h2>
-      <p>대상은 현황에서 고른 차량, 묶음에서 무작위 비율, 묶음에서 특정 상태(예: DOWNLOADING)인 차량 가운데 고른다. 지연·흔들림·손실·대역 제한(tc netem), 네트워크 끊기, 강제 종료 뒤 N초 후 다시 켜기를 건다. 자동 풀기 시간을 넣으면 io에서 스스로 풀어 앱을 닫아도 된다. <b>시나리오</b>는 대상과 장애를 묶어 둔 것(불안정한 모바일망, 느린 회선, 다운로드 중 끊김, 설치 중 전원 꺼짐, 대량 재부팅 등)으로 한 번에 건다. 건 내용은 아래 기록에 시각과 함께 남는다.</p>
+      <p>대상은 차량 화면에서 고른 차량, 묶음에서 무작위 비율, 묶음에서 특정 상태(예: DOWNLOADING)인 차량 가운데 고릅니다. 자동 풀기 시간을 넣으면 io에서 스스로 풀어 앱을 닫아도 됩니다. <b>시나리오</b>는 대상과 장애를 묶어 둔 것으로 한 번에 겁니다.</p>
 
       <h2>앱 업데이트</h2>
-      <p>새 버전이 나오면 사이드바 아래에 <b>업데이트</b> 버튼이 뜬다. 누르면 새 버전을 받아 앱을 바꾸고 다시 연다. 띄운 차량은 io에서 계속 돈다. 버전 글자를 누르면 바로 다시 확인한다.</p>
-
-      <h2>같이 보기</h2>
-      <p>현황과 로그는 io에서 매번 읽는다. 키를 등록한 사람은 각자 앱을 켜면 같은 현황을 본다. 부하는 한 사람만 건다.</p>
+      <p>새 버전이 감지되면 사이드바 아래에 알림 카드가 뜹니다. <b>업데이트 및 재시작</b>을 누르면 새 버전을 받아 앱을 바꾸고 다시 엽니다. 띄운 차량은 io에서 계속 돕니다. 버전 글자를 누르면 바로 다시 확인합니다.</p>
 
       <h2>주의</h2>
       <ul>
-        <li>OTA 관리자 토큰이 없으면 지워도 서버 DB에 차량이 남는다. 설정에서 토큰을 키체인에 저장한다.</li>
-        <li>agent는 받은 펌웨어를 지우지 않는다. 디스크는 대략 차량 수 × 펌웨어 크기 × 2를 잡는다.</li>
-        <li>io 디스크는 현황의 디스크 칸으로 본다. 큰 펌웨어로 수백 대를 돌리기 전에 확인한다.</li>
+        <li>OTA 관리자 토큰이 없으면 지워도 서버 DB에 차량이 남습니다.</li>
+        <li>agent는 받은 펌웨어를 지우지 않습니다. 디스크는 대략 차량 수 × 펌웨어 크기 × 2를 잡습니다.</li>
+        <li>io 디스크는 홈의 디스크 칸으로 봅니다. 큰 펌웨어로 수백 대를 돌리기 전에 확인합니다.</li>
       </ul>
     </section>
   </main>
@@ -374,13 +504,16 @@
     <div class="modal-box">
       <p id="ask-text"></p>
       <input id="ask-input" hidden>
-      <div class="row">
-        <button id="ask-ok" class="primary">확인</button>
+      <div class="row end">
         <button id="ask-cancel">취소</button>
+        <button id="ask-ok" class="primary">확인</button>
       </div>
     </div>
   </div>
+  <div id="heat-tip" class="heat-tip" hidden></div>
+  <div id="toast" class="toast" hidden role="alert"></div>
 
   <script src="app.js"></script>
+  <script src="campaign.js"></script>
 </body>
 </html>

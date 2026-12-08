@@ -1,0 +1,492 @@
+// 캠페인 탭의 시나리오 만들기·실행 화면. app.js의 $, esc, api, ask, toast, state를 쓴다.
+// 시나리오는 .campaign 파일 하나이고, 여러 파일을 탭처럼 열어 두고 고친다.
+
+const camp = {
+  files: [], // { path, name, s, dirty }
+  cur: 0,
+  check: null,
+  checking: false,
+  run: null, // 실행 상태(ScenarioState)
+};
+
+const curFile = () => camp.files[camp.cur];
+
+function minutesText(m) {
+  if (m == null || !isFinite(m) || m < 0) return "-";
+  if (m < 1) return "1분 안";
+  if (m < 60) return `${Math.round(m)}분`;
+  return `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분`;
+}
+
+function clock(t) {
+  if (!t || t.startsWith("0001")) return "";
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+// ---- 만들기 ----
+
+function ioModelCounts() {
+  const out = {};
+  for (const v of state.snapshot?.vehicles || []) if (v.model) out[v.model] = (out[v.model] || 0) + 1;
+  return out;
+}
+
+function phaseHTML(p, i) {
+  const first = i === 0;
+  const mode = p.start?.mode || "after";
+  const rems = (p.reminders || []).map((r, j) => `
+    <div class="rem-row">
+      <label class="inline">시작 후 <input type="number" min="0" data-k="phases.${i}.reminders.${j}.afterMinutes" value="${r.afterMinutes ?? 0}"> 분</label>
+      <input data-k="phases.${i}.reminders.${j}.text" value="${esc(r.text)}" placeholder="예: 서버 파드 수 확인 후 Edge 캐시 비우기">
+      <button type="button" class="mini-btn" data-act="del-rem" data-i="${i}" data-j="${j}" aria-label="알림 지우기">×</button>
+    </div>`).join("");
+  const startRule = first
+    ? `<p class="muted small">실행 후 ${camp.files.length ? curFile().s.startDelayMinutes : 0}분 뒤 캠페인 시작</p>`
+    : `<div class="seg" data-seg="phases.${i}.start.mode">
+         <button type="button" data-v="after" class="${mode === "after" ? "on" : ""}">앞 단계 끝난 뒤</button>
+         <button type="button" data-v="overlap" class="${mode === "overlap" ? "on" : ""}">진행 중에 겹쳐</button>
+       </div>
+       ${mode === "overlap" ? `<label class="inline">앞 단계 <input type="number" min="1" max="99" data-k="phases.${i}.start.overlapPercent" value="${p.start.overlapPercent || 50}"> % 진행 때</label>` : ""}`;
+  return `<div class="phase" data-i="${i}">
+    <div class="phase-num">${i + 1}</div>
+    <div class="phase-body">
+      <div class="phase-top">
+        <label>버전 <input data-k="phases.${i}.version" value="${esc(p.version)}" placeholder="예: 1.1.0"></label>
+        <label class="grow">메모 <input data-k="phases.${i}.note" value="${esc(p.note)}" placeholder="예: 첫 배포"></label>
+        ${camp.files.length && curFile().s.phases.length > 1 ? `<button type="button" class="mini-btn" data-act="del-phase" data-i="${i}">단계 지우기</button>` : ""}
+      </div>
+      <div class="field-label">시작</div>
+      <div class="row">${startRule}</div>
+      ${first ? "" : `<div class="list-row static">
+        <span><b>확인 후 시작</b><small>조건이 맞아도 '다음 단계 시작'을 눌러야 시작합니다</small></span>
+        <label class="switch"><input type="checkbox" data-k="phases.${i}.start.confirm" ${p.start?.confirm ? "checked" : ""}><i></i></label>
+      </div>`}
+      <div class="field-label">손 작업 알림 <span class="muted">· 앱은 알림만 띄웁니다</span></div>
+      ${rems}
+      <button type="button" class="link" data-act="add-rem" data-i="${i}">+ 알림 추가</button>
+    </div>
+  </div>`;
+}
+
+function renderEdit() {
+  const el = $("#camp-edit");
+  const tabs = camp.files.map((f, i) => `
+    <button type="button" class="file-tab ${i === camp.cur ? "on" : ""}" data-act="tab" data-i="${i}" title="${esc(f.path || "저장 안 됨")}">
+      ${esc(f.name)}${f.dirty ? ' <i class="dot" aria-label="저장 안 됨"></i>' : ""}
+      <span class="x" data-act="close" data-i="${i}" aria-label="닫기">×</span>
+    </button>`).join("");
+  const bar = `<div class="file-bar">
+    <div class="file-tabs">${tabs}</div><span class="spacer"></span>
+    <button type="button" class="mini-btn" data-act="new">새로 만들기</button>
+    <button type="button" class="mini-btn" data-act="open">열기 (여러 개)</button>
+    <button type="button" class="mini-btn" data-act="save-as" ${camp.files.length ? "" : "disabled"}>다른 이름으로 저장</button>
+    <button type="button" class="mini-btn primary" data-act="save" ${camp.files.length ? "" : "disabled"}>저장</button>
+  </div>`;
+  if (!camp.files.length) {
+    el.innerHTML = `${bar}<div class="card empty-card"><h3>열린 시나리오 없음</h3>
+      <p class="muted">단계별로 버전을 올리는 배포를 .campaign 파일 하나로 만듭니다. 여러 파일을 한 번에 열 수 있습니다.</p>
+      <div class="row"><button type="button" class="primary" data-act="new">새로 만들기</button><button type="button" data-act="open">열기 (여러 개)</button></div></div>`;
+    return;
+  }
+  const s = curFile().s;
+  const counts = ioModelCounts();
+  const chosen = new Set((s.models || []).map((m) => m.model));
+  const allModels = [...new Set([...Object.keys(counts), ...chosen])].sort();
+  const chips = allModels.map((m) => `<button type="button" class="chip-check ${chosen.has(m) ? "on" : ""}" data-act="model" data-m="${esc(m)}">${esc(m)} <span class="muted">${counts[m] || 0}대</span></button>`).join("")
+    || `<span class="muted small">io에 차량이 없습니다. 차종 이름을 아래에 입력합니다.</span>`;
+  const ap = s.autoPause || {};
+  el.innerHTML = `${bar}
+  <div class="cols">
+    <div class="col-main">
+      <div class="card">
+        <div class="card-head"><h3>기본</h3></div>
+        <div class="grid">
+          <label>시나리오 이름 <input data-k="title" value="${esc(s.title)}" placeholder="예: 1208 단계별 배포"></label>
+          <label>시작 버전 <input data-k="baseVersion" value="${esc(s.baseVersion)}" placeholder="예: 1.0.0"></label>
+          <label>캠페인 이름 규칙 <input data-k="namePattern" value="${esc(s.namePattern)}"></label>
+        </div>
+        <div class="field-label">차종 <span class="muted">· io 차량 수</span></div>
+        <div class="row chips">${chips}<input class="model-add" data-act="model-add" placeholder="차종 추가 후 Enter"></div>
+        <div class="grid">
+          <label>시작 지연 (분) <input type="number" min="0" data-k="startDelayMinutes" value="${s.startDelayMinutes}"></label>
+          <label>캠페인 기간 (분) <input type="number" min="1" data-k="durationMinutes" value="${s.durationMinutes}"></label>
+          <label>배포 방식 <input value="한 번에 전체" readonly title="단계마다 대상 차량 전체에 한 번에 배포합니다"></label>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>단계</h3><span class="badge">${s.phases.length}단계</span><span class="spacer"></span><button type="button" class="mini-btn" data-act="add-phase">+ 단계 추가</button></div>
+        <div class="phases">${s.phases.map(phaseHTML).join("")}</div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>자동 일시 중지</h3></div>
+        <p class="muted small">하나라도 넘으면 진행 중 캠페인을 PAUSED로 바꿉니다</p>
+        <div class="grid">
+          <label>io 디스크 (%) <input type="number" min="1" max="100" data-k="autoPause.diskPercent" value="${ap.diskPercent}"></label>
+          <label>진행 멈춤 (분) <input type="number" min="1" data-k="autoPause.stallMinutes" value="${ap.stallMinutes}"></label>
+          <label>재시작 중 차량 (대) <input type="number" min="1" data-k="autoPause.restartingVehicles" value="${ap.restartingVehicles}"></label>
+          <label>업데이트 실패율 (%) <input type="number" min="1" max="100" data-k="autoPause.failurePercent" value="${ap.failurePercent}"></label>
+        </div>
+      </div>
+    </div>
+    <div class="col-side">
+      <div class="card" id="camp-summary">${summaryHTML()}</div>
+    </div>
+  </div>`;
+}
+
+function summaryHTML() {
+  const s = curFile().s;
+  const c = camp.check;
+  const head = `<div class="card-head"><h3>요약</h3>${camp.checking ? '<span class="badge busy">확인 중</span>' : ""}</div>`;
+  const facts = `<div class="cards mini">
+    <div class="card"><div class="k">단계</div><div class="v">${s.phases.length}</div></div>
+    <div class="card"><div class="k">캠페인</div><div class="v">${c ? c.campaigns : s.phases.length * (s.models || []).length}</div></div>
+    <div class="card"><div class="k">대상 차량</div><div class="v">${c ? c.vehicles.toLocaleString() : "-"}</div></div>
+    <div class="card"><div class="k">시작 버전 차량</div><div class="v">${c ? c.atBase.toLocaleString() : "-"}</div></div>
+  </div>`;
+  if (!c) return head + facts;
+  const disk = c.phaseBytes ? `<p class="muted small">단계마다 받는 양 ${bytes(c.phaseBytes)} · io 남은 디스크 ${bytes(c.diskFree)}</p>` : "";
+  const probs = (c.problems || []).map((p) => `<li class="bad">${esc(p)}</li>`).join("");
+  const items = (c.items || []).map((it) => `<li class="${it.ok ? "ok" : "bad"}"><span>${esc(it.label)}</span>${!it.ok && it.model ? `<button type="button" class="link" data-act="make-fw" data-m="${esc(it.model)}" data-v="${esc(it.version)}">만들기</button>` : ""}</li>`).join("");
+  const server = c.serverError ? `<p class="msg error">${esc(c.serverError)}</p>` : "";
+  const running = camp.run?.running && !camp.run?.finished;
+  return `${head}${facts}${disk}
+    <div class="field-label" style="margin-top:16px">실행 전 확인</div>
+    <ul class="checks">${probs}${items}</ul>${server}
+    <button type="button" class="primary full" data-act="run" ${c.canRun && !running ? "" : "disabled"}>${running ? "다른 시나리오 실행 중" : "실행"}</button>
+    <p class="muted small">실행하면 1단계 캠페인을 서버에 바로 등록합니다</p>`;
+}
+
+function setPath(obj, path, v) {
+  const ks = path.split(".");
+  let o = obj;
+  for (const k of ks.slice(0, -1)) o = o[k];
+  o[ks.at(-1)] = v;
+}
+
+function markDirty() {
+  const f = curFile();
+  if (!f.dirty) { f.dirty = true; const t = $(`#camp-edit .file-tab[data-i="${camp.cur}"]`); if (t && !t.querySelector(".dot")) t.firstChild.after(Object.assign(document.createElement("i"), { className: "dot" })); }
+  scheduleCheck();
+}
+
+let checkTimer = null;
+function scheduleCheck(now) {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(runCheck, now ? 0 : 600);
+}
+async function runCheck() {
+  if (!camp.files.length) return;
+  camp.checking = true;
+  const box = $("#camp-summary");
+  if (box) box.innerHTML = summaryHTML();
+  try {
+    camp.check = await api().CheckScenario(curFile().s);
+  } catch (e) {
+    camp.check = { problems: [errText(e)], items: [], campaigns: 0, vehicles: 0, atBase: 0, canRun: false };
+  }
+  camp.checking = false;
+  const b = $("#camp-summary");
+  if (b) b.innerHTML = summaryHTML();
+  updatePageSub();
+}
+
+function openFile(f) {
+  camp.files.push(f);
+  camp.cur = camp.files.length - 1;
+  camp.check = null;
+  renderEdit();
+  scheduleCheck(true);
+}
+
+async function saveFile(as) {
+  const f = curFile();
+  try {
+    const p = await api().SaveScenario(as ? "" : f.path, f.s);
+    if (!p) return;
+    f.path = p;
+    f.name = p.split("/").pop();
+    f.dirty = false;
+    renderEdit();
+    toast("저장되었습니다");
+  } catch (e) { toast(errText(e), 4000); }
+}
+
+const editEl = $("#camp-edit");
+editEl.addEventListener("input", (e) => {
+  const k = e.target.dataset.k;
+  if (!k || !camp.files.length) return;
+  let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+  if (e.target.type === "number") v = parseInt(v || "0", 10) || 0;
+  setPath(curFile().s, k, v);
+  markDirty();
+  if (k === "startDelayMinutes") { const p = editEl.querySelector('.phase[data-i="0"] .row .muted'); if (p) p.textContent = `실행 후 ${v}분 뒤 캠페인 시작`; }
+});
+editEl.addEventListener("keydown", (e) => {
+  if (e.target.dataset.act !== "model-add" || e.key !== "Enter") return;
+  const m = e.target.value.trim();
+  if (!m) return;
+  const s = curFile().s;
+  if (!s.models.some((x) => x.model === m)) s.models.push({ model: m });
+  markDirty();
+  renderEdit();
+});
+editEl.addEventListener("click", async (e) => {
+  const segBtn = e.target.closest("[data-seg] button");
+  if (segBtn) {
+    setPath(curFile().s, segBtn.parentElement.dataset.seg, segBtn.dataset.v);
+    const p = curFile().s.phases[segBtn.closest(".phase").dataset.i];
+    if (segBtn.dataset.v === "overlap" && !p.start.overlapPercent) p.start.overlapPercent = 50;
+    markDirty();
+    renderEdit();
+    return;
+  }
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  const i = +b.dataset.i;
+  const s = curFile()?.s;
+  switch (b.dataset.act) {
+    case "new":
+      openFile({ path: "", name: "새 시나리오.campaign", s: await api().NewScenario(), dirty: true });
+      break;
+    case "open":
+      try {
+        const got = await api().OpenScenarios();
+        for (const o of got || []) {
+          if (o.error) { toast(`${o.name}: ${o.error}`, 4000); continue; }
+          const at = camp.files.findIndex((f) => f.path === o.path);
+          if (at >= 0) { camp.cur = at; continue; }
+          camp.files.push({ path: o.path, name: o.name, s: o.scenario, dirty: false });
+          camp.cur = camp.files.length - 1;
+        }
+        camp.check = null;
+        renderEdit();
+        scheduleCheck(true);
+      } catch (err) { toast(errText(err), 4000); }
+      break;
+    case "save": saveFile(false); break;
+    case "save-as": saveFile(true); break;
+    case "close": {
+      e.stopPropagation();
+      const f = camp.files[i];
+      if (f.dirty && !(await ask(`${f.name}을 저장하지 않고 닫습니까?`, "닫기"))) return;
+      camp.files.splice(i, 1);
+      camp.cur = Math.max(0, Math.min(camp.cur, camp.files.length - 1));
+      camp.check = null;
+      renderEdit();
+      scheduleCheck(true);
+      break;
+    }
+    case "tab":
+      if (e.target.closest(".x")) return;
+      camp.cur = i; camp.check = null; renderEdit(); scheduleCheck(true);
+      break;
+    case "model": {
+      const m = b.dataset.m;
+      const at = s.models.findIndex((x) => x.model === m);
+      if (at >= 0) s.models.splice(at, 1); else s.models.push({ model: m });
+      markDirty(); renderEdit();
+      break;
+    }
+    case "add-phase": {
+      const last = s.phases.at(-1);
+      s.phases.push({ version: "", note: "", start: { mode: "after", overlapPercent: 0, confirm: !!last?.start?.confirm }, reminders: [] });
+      markDirty(); renderEdit();
+      break;
+    }
+    case "del-phase":
+      s.phases.splice(i, 1); markDirty(); renderEdit();
+      break;
+    case "add-rem":
+      (s.phases[i].reminders ||= []).push({ afterMinutes: 10, text: "" });
+      markDirty(); renderEdit();
+      break;
+    case "del-rem":
+      s.phases[i].reminders.splice(+b.dataset.j, 1); markDirty(); renderEdit();
+      break;
+    case "make-fw":
+      $("#fw-models").value = b.dataset.m;
+      $("#fw-versions").value = b.dataset.v;
+      showCampaignPane("fw");
+      break;
+    case "run": {
+      const f = curFile();
+      const n = f.s.phases.length;
+      if (!(await ask(`${f.s.title || f.name}을 실행합니까? 1단계(${f.s.phases[0]?.version}) 캠페인 ${f.s.models.length}개를 서버에 지금 등록합니다. 전체 ${n}단계입니다.`, "실행"))) return;
+      if (f.dirty || !f.path) { await saveFile(false); if (f.dirty) return; }
+      b.disabled = true;
+      try {
+        await api().StartScenario(f.path, f.s);
+        toast("1단계 캠페인이 등록되었습니다");
+        showCampaignPane("run");
+      } catch (err) { toast(errText(err), 5000); b.disabled = false; }
+      break;
+    }
+  }
+});
+
+// ---- 실행 ----
+
+const PHASE_STATUS = { waiting: "대기", running: "진행 중", done: "끝남" };
+
+function curPhase(r) {
+  return r.phases.find((p) => p.status === "running") || [...r.phases].reverse().find((p) => p.status === "done") || r.phases[0];
+}
+
+function watchRow(label, now, limit, unit, over) {
+  const pct = limit ? Math.min(100, (now / limit) * 100) : 0;
+  return `<div class="watch-row ${over ? "over" : ""}">
+    <div class="watch-top"><span>${esc(label)}</span><span><b>${now}${unit}</b> <span class="muted">/ ${limit}${unit}</span></span></div>
+    <div class="meter"><i style="width:${pct}%"></i></div></div>`;
+}
+
+function renderRun() {
+  const el = $("#camp-run");
+  const r = camp.run;
+  if (!r || (!r.running && !r.finished)) {
+    el.innerHTML = `<div class="card empty-card"><h3>실행 중인 시나리오 없음</h3>
+      <p class="muted">만들기에서 시나리오를 열고 실행합니다. 단계마다 캠페인을 등록하고, 진행률을 보며 다음 단계를 시작합니다.</p>
+      <div class="row"><button type="button" class="primary" data-sub-go="edit">만들기로 가기</button></div></div>`;
+    return;
+  }
+  const s = r.scenario;
+  const p = curPhase(r);
+  const pct = p.total ? (p.done * 100) / p.total : 0;
+  const state = r.finished ? ["끝남", "ok"] : r.paused ? [r.pause?.auto ? "자동 일시 중지" : "일시 중지", "warn"] : ["진행 중", "busy"];
+  const steps = r.phases.map((ph) => `<li class="step ${ph.status} ${ph === p ? "cur" : ""}">
+    <span class="step-dot">${ph.status === "done" ? "✓" : ph.index + 1}</span>
+    <span class="step-text"><b>${esc(ph.version)}</b><small>${PHASE_STATUS[ph.status] || ""}${ph.status === "running" && ph.total ? ` · ${Math.floor((ph.done * 100) / ph.total)}%` : ""}${ph.doneAt ? ` · ${clock(ph.doneAt)}` : ""}</small></span></li>`).join("");
+  const w = r.watch || {};
+  const ap = s.autoPause || {};
+  const byModel = (p.byModel || []).map((m) => `<div class="model-row"><span>${esc(m.model)}</span><span class="muted">${m.done.toLocaleString()} / ${m.total.toLocaleString()}</span>
+    <div class="meter"><i style="width:${m.total ? (m.done * 100) / m.total : 0}%"></i></div></div>`).join("");
+  const ids = (p.campaigns || []).map((c) => `<span class="badge" title="${esc(c.name)}">#${c.id} ${esc(c.model)}</span>`).join(" ");
+  const next = r.next;
+  const conds = next ? next.conditions.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><span>${esc(c.label)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ""}</li>`).join("") : "";
+  const nextCard = next ? `<div class="card">
+      <div class="card-head"><h3>다음 단계 · ${esc(r.phases[next.index]?.version)}</h3>${next.ready ? '<span class="badge ok">조건 충족</span>' : '<span class="badge">기다리는 중</span>'}</div>
+      <ul class="checks">${conds}</ul>
+      ${next.ready && !next.needsConfirm ? '<p class="muted small">조건이 맞아 곧 자동으로 시작합니다</p>' : ""}
+      <button type="button" class="${next.ready ? "primary" : ""} full" data-run="next" data-force="${next.ready ? "" : "1"}" ${r.paused ? "disabled" : ""}>${next.ready ? "다음 단계 시작" : "조건 무시하고 시작"}</button>
+    </div>` : r.finished ? "" : `<div class="card"><div class="card-head"><h3>다음 단계</h3></div><p class="muted small">마지막 단계입니다</p></div>`;
+  const log = (r.log || []).slice(-30).reverse().map((l) => `<li><span class="muted">${clock(l.at)}</span> ${esc(l.text)}</li>`).join("");
+  el.innerHTML = `
+  <div class="card run-head">
+    <div class="card-head"><h3>${esc(s.title || r.file.split("/").pop())}</h3><span class="badge ${state[1]}">${state[0]}</span>
+      <span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
+      ${r.finished ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
+      ${r.finished ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
+    ${r.pause ? `<p class="msg error">${r.pause.auto ? "자동 일시 중지" : "일시 중지"} · ${esc(r.pause.reason)} · ${clock(r.pause.at)}</p>` : ""}
+    ${r.error ? `<p class="msg error">${esc(r.error)}</p>` : ""}
+    <ol class="stepper">${steps}</ol>
+  </div>
+  <div class="cols">
+    <div class="col-main">
+      <div class="card">
+        <div class="card-head"><h3>${p.index + 1}단계 · ${esc(p.version)}</h3><span class="badge ${p.status === "done" ? "ok" : p.status === "running" ? "busy" : ""}">${PHASE_STATUS[p.status]}</span>${p.startAt ? `<span class="muted small">시작 ${clock(p.startAt)}</span>` : ""}</div>
+        <div class="big-count"><b>${p.done.toLocaleString()}</b> <span class="muted">/ ${p.total.toLocaleString()}대 · ${pct.toFixed(0)}%</span></div>
+        <div class="meter big ${p.status === "done" ? "ok" : ""}"><i style="width:${pct}%"></i></div>
+        <div class="cards mini three">
+          <div class="card"><div class="k">1분에</div><div class="v">${(w.perMinute || 0).toFixed(0)}대</div></div>
+          <div class="card"><div class="k">남은 시간</div><div class="v">${p.status === "running" ? minutesText(w.remainingMinutes) : "-"}</div></div>
+          <div class="card"><div class="k">실패</div><div class="v">${p.failed.toLocaleString()} <span class="sub">${(w.failurePercent || 0).toFixed(1)}%</span></div></div>
+        </div>
+        ${byModel ? `<div class="field-label" style="margin-top:16px">차종별</div>${byModel}` : ""}
+        ${ids ? `<div class="field-label" style="margin-top:16px">캠페인</div><div class="row">${ids}</div>` : ""}
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>실행 기록</h3></div>
+        <ul class="run-log">${log || '<li class="muted">기록 없음</li>'}</ul>
+      </div>
+    </div>
+    <div class="col-side">
+      ${nextCard}
+      <div class="card">
+        <div class="card-head"><h3>자동 일시 중지 감시</h3></div>
+        ${watchRow("io 디스크", Math.round(w.diskPercent || 0), ap.diskPercent, "%", w.diskPercent >= ap.diskPercent)}
+        ${watchRow("진행 멈춤", Math.round(w.stallMinutes || 0), ap.stallMinutes, "분", w.stallMinutes >= ap.stallMinutes)}
+        ${watchRow("재시작 중 차량", w.restarting || 0, ap.restartingVehicles, "대", w.restarting >= ap.restartingVehicles)}
+        ${watchRow("업데이트 실패율", +(w.failurePercent || 0).toFixed(1), ap.failurePercent, "%", w.failurePercent >= ap.failurePercent)}
+        <p class="muted small">실패율은 보고 ${(w.reports || 0).toLocaleString()}건 기준 · 20건부터 봅니다</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+$("#camp-run").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-sub-go]")) { showCampaignPane("edit"); return; }
+  const b = e.target.closest("[data-run]");
+  if (!b) return;
+  const act = b.dataset.run;
+  try {
+    if (act === "pause") await api().PauseScenario();
+    if (act === "resume") await api().ResumeScenario();
+    if (act === "stop") {
+      if (!(await ask("시나리오를 중지합니까? 진행 중 캠페인을 INACTIVE로 바꿉니다. 되돌릴 수 없습니다.", "중지"))) return;
+      await api().StopScenario();
+    }
+    if (act === "next") {
+      const force = !!b.dataset.force;
+      if (force && !(await ask("조건이 다 맞지 않았습니다. 그래도 다음 단계 캠페인을 등록합니까?", "시작"))) return;
+      b.disabled = true;
+      await api().ScenarioStartNext(force);
+    }
+    setRun(await api().ScenarioState());
+  } catch (err) { toast(errText(err), 5000); b.disabled = false; }
+});
+
+// ---- 홈 카드 · 머리 부제 ----
+
+function renderHomeScenario() {
+  const r = camp.run;
+  const on = r && (r.running || r.finished);
+  const p = on ? curPhase(r) : null;
+  $("#home-scenario-title").textContent = on ? (r.scenario.title || r.file.split("/").pop()) : "없음";
+  $("#home-scenario-meter").hidden = !on;
+  if (on) $("#home-scenario-meter i").style.width = `${p.total ? (p.done * 100) / p.total : 0}%`;
+  $("#home-scenario-sub").textContent = !on ? "캠페인 탭에서 시나리오를 열고 실행합니다"
+    : r.finished ? `${r.phases.length}단계 모두 끝남`
+    : `${p.index + 1} / ${r.phases.length}단계 · ${p.version} · ${p.done.toLocaleString()} / ${p.total.toLocaleString()}대${r.paused ? " · 일시 중지" : ""}`;
+}
+
+window.campaignSub = () => {
+  const sub = $("#campaign-seg button.on")?.dataset.sub;
+  if (sub === "edit") return camp.files.length ? `${camp.files.length}개 열림 · ${curFile().name}` : "시나리오(.campaign) 만들기";
+  if (sub === "fw") return "시험용 펌웨어 만들기 · 서명";
+  const r = camp.run;
+  if (!r || (!r.running && !r.finished)) return "실행 중인 시나리오 없음";
+  const p = curPhase(r);
+  return `${p.index + 1} / ${r.phases.length}단계 · ${r.finished ? "끝남" : r.paused ? "일시 중지" : "진행 중"}`;
+};
+
+function setRun(r) {
+  camp.run = r;
+  renderRun();
+  renderHomeScenario();
+  if (state.tab === "campaign") updatePageSub();
+  const box = $("#camp-summary");
+  if (box && camp.files.length) box.innerHTML = summaryHTML();
+}
+
+// beep은 손 작업 알림 소리다. 앱이 뒤에 있어도 들리게 짧게 두 번 울린다.
+function beep() {
+  try {
+    const ac = new AudioContext();
+    [0, 0.25].forEach((t) => {
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.frequency.value = 880; g.gain.value = 0.12;
+      o.connect(g).connect(ac.destination);
+      o.start(ac.currentTime + t); o.stop(ac.currentTime + t + 0.15);
+    });
+  } catch { /* 소리를 못 내도 알림 글은 보인다 */ }
+}
+
+window.runtime?.EventsOn("scenario:state", setRun);
+window.runtime?.EventsOn("scenario:reminder", (m) => {
+  beep();
+  toast(`손 작업 · ${m.phase}단계: ${m.text}`, 15000);
+});
+
+renderEdit();
+api().ScenarioState().then(setRun).catch(() => setRun(null));

@@ -54,16 +54,19 @@ type VehicleStatus struct {
 
 // BatchSummary는 묶음 하나의 요약이다.
 type BatchSummary struct {
-	Name         string         `json:"name"`
-	AnnotationID string         `json:"annotationId"`
-	Total        int            `json:"total"`
-	Running      int            `json:"running"`
-	Restarts     int            `json:"restarts"`
-	ByStatus     map[string]int `json:"byStatus"`
-	ByVersion    map[string]int `json:"byVersion"`
-	Succeeded    int            `json:"succeeded"`
-	Failed       int            `json:"failed"`
-	ByFailure    map[string]int `json:"byFailure"`
+	Name         string `json:"name"`
+	AnnotationID string `json:"annotationId"`
+	Total        int    `json:"total"`
+	// Target은 띄우기에서 정한 대수다. 띄우는 중이거나 중단했으면 Total보다 크다.
+	// 띄우기 값을 못 읽은 옛 묶음은 Total과 같다.
+	Target    int            `json:"target"`
+	Running   int            `json:"running"`
+	Restarts  int            `json:"restarts"`
+	ByStatus  map[string]int `json:"byStatus"`
+	ByVersion map[string]int `json:"byVersion"`
+	Succeeded int            `json:"succeeded"`
+	Failed    int            `json:"failed"`
+	ByFailure map[string]int `json:"byFailure"`
 }
 
 // Host는 io 자원 사용량이다.
@@ -106,6 +109,7 @@ func ParseStatus(out string) Snapshot {
 		started   = map[string]int64{}
 		states    = map[string]AgentState{}
 		changed   = map[string]int64{}
+		targets   = map[string]int{}
 		snap      Snapshot
 		hostLines []string
 	)
@@ -159,6 +163,14 @@ func ParseStatus(out string) Snapshot {
 			if json.Unmarshal([]byte(raw), &st) == nil {
 				states[id] = st
 			}
+		case sectionTargets:
+			batch, raw, ok := strings.Cut(line, "\t")
+			var spec struct {
+				Count int `json:"count"`
+			}
+			if ok && json.Unmarshal([]byte(raw), &spec) == nil {
+				targets[batch] = spec.Count
+			}
 		case sectionNetworks:
 			snap.Networks = append(snap.Networks, strings.TrimSpace(line))
 		case sectionHost:
@@ -199,6 +211,9 @@ func ParseStatus(out string) Snapshot {
 	}
 	sort.Slice(snap.Vehicles, func(i, j int) bool { return snap.Vehicles[i].ID < snap.Vehicles[j].ID })
 	snap.Batches = summarize(snap.Vehicles, annots)
+	for i := range snap.Batches {
+		snap.Batches[i].Target = max(snap.Batches[i].Total, targets[snap.Batches[i].Name])
+	}
 	snap.Host = parseHost(hostLines)
 	return snap
 }
