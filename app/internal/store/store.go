@@ -30,6 +30,8 @@ type Config struct {
 	VaultAddr      string `json:"vaultAddr"`
 	VaultCACert    string `json:"vaultCaCert"`
 	RefreshSeconds int    `json:"refreshSeconds"`
+	// ScenarioDir는 캠페인 시나리오를 마지막으로 열거나 저장한 폴더다. Finder 창이 여기서 열린다.
+	ScenarioDir string `json:"scenarioDir,omitempty"`
 	// DefaultMix는 띄우기 화면의 차량 분포 기본값이다.
 	DefaultMix []fleet.MixEntry `json:"defaultMix"`
 }
@@ -220,3 +222,18 @@ func (s Store) write(name string, v any) error {
 	}
 	return os.Rename(tmp, filepath.Join(s.Dir, name))
 }
+
+// scenarioRunFile은 캠페인 시나리오 실행 상태다. 앱을 다시 켜도 실행을 이어 간다.
+const scenarioRunFile = "scenario-run.json"
+
+// LoadScenarioRun은 저장해 둔 시나리오 실행 상태를 v에 읽는다. 없으면 ok가 false다.
+func (s Store) LoadScenarioRun(v any) (ok bool, err error) {
+	err = s.read(scenarioRunFile, v)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// SaveScenarioRun은 시나리오 실행 상태를 저장한다.
+func (s Store) SaveScenarioRun(v any) error { return s.write(scenarioRunFile, v) }

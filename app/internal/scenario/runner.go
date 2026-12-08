@@ -1,0 +1,664 @@
+package scenario
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
+)
+
+// OTA는 실행기가 쓰는 OTA 관리자 API다. ota.Client가 구현한다.
+type OTA interface {
+	Artifacts(ctx context.Context, model string) ([]ota.Artifact, error)
+	RegisterCampaign(ctx context.Context, nc ota.NewCampaign) (int64, error)
+	Campaigns(ctx context.Context, status string) ([]ota.Campaign, error)
+	SetCampaignStatus(ctx context.Context, id int64, status string) error
+	CampaignStats(ctx context.Context, id int64) (ota.Stats, error)
+}
+
+// Deps는 실행기가 바깥과 주고받는 것이다. 테스트에서 바꿔 끼운다.
+type Deps struct {
+	OTA      func() (OTA, error)
+	Snapshot func(ctx context.Context) (fleet.Snapshot, error)
+	Now      func() time.Time
+	Emit     func(event string, data any)
+	Save     func(State) error
+}
+
+// 실행기가 보내는 이벤트 이름이다.
+const (
+	EventState    = "scenario:state"
+	EventReminder = "scenario:reminder"
+)
+
+// 단계 상태다.
+const (
+	PhaseWaiting = "waiting"
+	PhaseRunning = "running"
+	PhaseDone    = "done"
+)
+
+// minReports는 실패 비율로 일시 중지를 판단하기 전에 필요한 결과 보고 수다.
+const minReports = 20
+
+// rateWindow는 1분당 업데이트 대수를 셀 때 보는 기간이다.
+const rateWindow = 3 * time.Minute
+
+// State는 실행 상태다. 앱을 다시 켜도 이어 가도록 파일로 남긴다.
+type State struct {
+	Running   bool         `json:"running"`
+	Paused    bool         `json:"paused"`
+	Finished  bool         `json:"finished"`
+	File      string       `json:"file"`
+	Scenario  Scenario     `json:"scenario"`
+	StartedAt time.Time    `json:"startedAt"`
+	Phases    []PhaseState `json:"phases"`
+	Next      *NextInfo    `json:"next,omitempty"`
+	Pause     *PauseInfo   `json:"pause,omitempty"`
+	Watch     Watch        `json:"watch"`
+	Log       []LogEntry   `json:"log"`
+	Error     string       `json:"error,omitempty"`
+	// samples는 지금 단계의 (시각, 완료 대수) 기록이다. 1분당 대수를 센다.
+	Samples []Sample `json:"samples,omitempty"`
+}
+
+// PhaseState는 단계 하나의 진행이다.
+type PhaseState struct {
+	Index          int           `json:"index"`
+	Version        string        `json:"version"`
+	Status         string        `json:"status"`
+	RegisteredAt   time.Time     `json:"registeredAt,omitzero"`
+	StartAt        time.Time     `json:"startAt,omitzero"`
+	DoneAt         time.Time     `json:"doneAt,omitzero"`
+	Campaigns      []CampaignRef `json:"campaigns,omitempty"`
+	Total          int           `json:"total"`
+	Done           int           `json:"done"`
+	ByModel        []ModelCount  `json:"byModel"`
+	Succeeded      int64         `json:"succeeded"`
+	Failed         int64         `json:"failed"`
+	RemindersSent  []bool        `json:"remindersSent,omitempty"`
+	LastProgress   int           `json:"lastProgress"`
+	LastProgressAt time.Time     `json:"lastProgressAt,omitzero"`
+}
+
+// CampaignRef는 실행기가 등록한 캠페인이다.
+type CampaignRef struct {
+	ID    int64  `json:"id"`
+	Model string `json:"model"`
+	Name  string `json:"name"`
+}
+
+// ModelCount는 차종별 진행이다.
+type ModelCount struct {
+	Model string `json:"model"`
+	Done  int    `json:"done"`
+	Total int    `json:"total"`
+}
+
+// NextInfo는 다음 단계를 시작하는 조건이다.
+type NextInfo struct {
+	Index        int         `json:"index"`
+	Conditions   []Condition `json:"conditions"`
+	Ready        bool        `json:"ready"`
+	NeedsConfirm bool        `json:"needsConfirm"`
+}
+
+// Condition은 다음 단계 시작 조건 하나다.
+type Condition struct {
+	Label  string `json:"label"`
+	Detail string `json:"detail,omitempty"`
+	OK     bool   `json:"ok"`
+}
+
+// PauseInfo는 일시 중지 이유다.
+type PauseInfo struct {
+	Reason string    `json:"reason"`
+	Auto   bool      `json:"auto"`
+	At     time.Time `json:"at"`
+}
+
+// Watch는 자동 일시 중지 조건의 지금 값과 속도다.
+type Watch struct {
+	DiskPercent      float64 `json:"diskPercent"`
+	Restarting       int     `json:"restarting"`
+	FailurePercent   float64 `json:"failurePercent"`
+	Reports          int64   `json:"reports"`
+	PerMinute        float64 `json:"perMinute"`
+	RemainingMinutes float64 `json:"remainingMinutes"`
+	StallMinutes     float64 `json:"stallMinutes"`
+}
+
+// LogEntry는 실행 기록 한 줄이다.
+type LogEntry struct {
+	At   time.Time `json:"at"`
+	Text string    `json:"text"`
+}
+
+// Sample은 진행 기록 한 점이다.
+type Sample struct {
+	At   time.Time `json:"at"`
+	Done int       `json:"done"`
+}
+
+// Runner는 시나리오 하나를 실행한다. Tick을 주기적으로 부른다.
+type Runner struct {
+	deps Deps
+	mu   sync.Mutex
+	st   State
+}
+
+// NewRunner는 저장해 둔 상태(없으면 빈 상태)로 실행기를 만든다.
+func NewRunner(deps Deps, saved State) *Runner {
+	return &Runner{deps: deps, st: saved}
+}
+
+// State는 지금 상태의 사본이다.
+func (r *Runner) State() State {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.copyState()
+}
+
+func (r *Runner) copyState() State {
+	s := r.st
+	s.Phases = slices.Clone(s.Phases)
+	s.Log = slices.Clone(s.Log)
+	return s
+}
+
+func (r *Runner) logf(format string, a ...any) {
+	r.st.Log = append(r.st.Log, LogEntry{At: r.deps.Now(), Text: fmt.Sprintf(format, a...)})
+	if len(r.st.Log) > 200 {
+		r.st.Log = r.st.Log[len(r.st.Log)-200:]
+	}
+}
+
+func (r *Runner) publish() {
+	s := r.copyState()
+	if r.deps.Save != nil {
+		_ = r.deps.Save(s)
+	}
+	if r.deps.Emit != nil {
+		r.deps.Emit(EventState, s)
+	}
+}
+
+// Start는 시나리오를 실행한다. 1단계 캠페인을 바로 등록한다.
+func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
+	if p := s.Validate(); len(p) > 0 {
+		return fmt.Errorf("시나리오 확인 필요: %s", p[0])
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.st.Running {
+		return errors.New("이미 실행 중인 시나리오가 있습니다. 먼저 중단해 주십시오")
+	}
+	now := r.deps.Now()
+	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
+	for i, ph := range s.Phases {
+		r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders))})
+	}
+	r.logf("시나리오 시작 · %s", s.Title)
+	err := r.startPhase(ctx, 0)
+	if err != nil {
+		r.st.Running = false
+		r.st.Error = err.Error()
+	}
+	r.publish()
+	return err
+}
+
+// startPhase는 i단계 캠페인을 차종마다 등록한다. 하나라도 실패하면 등록한 것을 INACTIVE로 되돌린다.
+func (r *Runner) startPhase(ctx context.Context, i int) error {
+	s := r.st.Scenario
+	ph := s.Phases[i]
+	client, err := r.deps.OTA()
+	if err != nil {
+		return err
+	}
+	now := r.deps.Now()
+	startAt := now.Add(time.Duration(s.StartDelayMinutes) * time.Minute)
+	endAt := startAt.Add(time.Duration(s.DurationMinutes) * time.Minute)
+	var refs []CampaignRef
+	rollback := func() {
+		for _, c := range refs {
+			_ = client.SetCampaignStatus(ctx, c.ID, ota.StatusInactive)
+		}
+	}
+	for _, m := range s.Models {
+		art, err := findArtifact(ctx, client, m.Model, ph.Version)
+		if err != nil {
+			rollback()
+			return err
+		}
+		name := s.CampaignName(i+1, m.Model, ph.Version)
+		id, err := client.RegisterCampaign(ctx, ota.NewCampaign{
+			Name: name, ArtifactID: art.ArtifactID, TargetVersion: ph.Version,
+			Target:  ota.Target{Model: m.Model, HWVersions: m.HWVersions, Regions: m.Regions, Factories: m.Factories},
+			StartAt: startAt.UTC(), EndAt: endAt.UTC(),
+		})
+		if err != nil {
+			rollback()
+			return fmt.Errorf("%s 등록 실패: %w", name, err)
+		}
+		refs = append(refs, CampaignRef{ID: id, Model: m.Model, Name: name})
+	}
+	p := &r.st.Phases[i]
+	p.Status = PhaseRunning
+	p.Campaigns = refs
+	p.RegisteredAt = now
+	p.StartAt = startAt
+	p.LastProgressAt = startAt
+	r.st.Samples = nil
+	r.logf("%d단계 캠페인 %d개 등록 · %s 시작", i+1, len(refs), startAt.Local().Format("15:04"))
+	return nil
+}
+
+func findArtifact(ctx context.Context, c OTA, model, version string) (ota.Artifact, error) {
+	arts, err := c.Artifacts(ctx, model)
+	if err != nil {
+		return ota.Artifact{}, fmt.Errorf("%s 펌웨어 목록: %w", model, err)
+	}
+	for _, a := range arts {
+		if a.Model == model && a.Version == version && a.Status != "REVOKED" {
+			return a, nil
+		}
+	}
+	return ota.Artifact{}, fmt.Errorf("%s %s 펌웨어 없음", model, version)
+}
+
+// vehiclesOf는 시나리오 대상 차량이다.
+func vehiclesOf(s Scenario, snap fleet.Snapshot) []fleet.VehicleStatus {
+	match := func(list []string, v string) bool { return len(list) == 0 || slices.Contains(list, v) }
+	var out []fleet.VehicleStatus
+	for _, v := range snap.Vehicles {
+		for _, m := range s.Models {
+			if v.Model == m.Model && match(m.HWVersions, v.HWVersion) && match(m.Regions, v.Region) && match(m.Factories, v.Factory) {
+				out = append(out, v)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// progress는 version 이상인 차량 수를 차종별로 센다.
+func progress(s Scenario, vs []fleet.VehicleStatus, version string) (done, total int, by []ModelCount) {
+	idx := map[string]int{}
+	for _, m := range s.Models {
+		idx[m.Model] = len(by)
+		by = append(by, ModelCount{Model: m.Model})
+	}
+	for _, v := range vs {
+		mc := &by[idx[v.Model]]
+		mc.Total++
+		total++
+		if CompareVersions(v.CurrentVersion, version) >= 0 {
+			mc.Done++
+			done++
+		}
+	}
+	return done, total, by
+}
+
+// Tick은 진행을 읽고, 손 작업 알림·자동 일시 중지·다음 단계 시작을 처리한다.
+func (r *Runner) Tick(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.st.Running {
+		return
+	}
+	defer r.publish()
+	snap, err := r.deps.Snapshot(ctx)
+	if err != nil {
+		r.st.Error = "io 현황 읽기 실패: " + err.Error()
+		return
+	}
+	r.st.Error = ""
+	now := r.deps.Now()
+	s := r.st.Scenario
+	vs := vehiclesOf(s, snap)
+
+	cur := -1
+	for i := range r.st.Phases {
+		p := &r.st.Phases[i]
+		p.Done, p.Total, p.ByModel = progress(s, vs, p.Version)
+		if p.Status == PhaseRunning {
+			cur = i
+			if p.Done > p.LastProgress {
+				p.LastProgress, p.LastProgressAt = p.Done, now
+			}
+			if p.Total > 0 && p.Done >= p.Total {
+				p.Status, p.DoneAt = PhaseDone, now
+				r.logf("%d단계 완료 · %d대 · %s", i+1, p.Total, dur(now.Sub(p.StartAt)))
+			}
+		}
+	}
+	r.fetchStats(ctx)
+	r.remind(now)
+	r.watch(snap, vs, now, cur)
+	if !r.st.Paused {
+		r.autoPause(ctx, now, cur)
+	}
+	r.planNext(ctx, snap, vs, now)
+
+	if all := r.st.Phases; len(all) > 0 && all[len(all)-1].Status == PhaseDone {
+		r.st.Running, r.st.Finished, r.st.Next = false, true, nil
+		r.logf("시나리오 완료 · %s", dur(now.Sub(r.st.StartedAt)))
+	}
+}
+
+// fetchStats는 진행 중 단계 캠페인의 성공·실패 보고 수를 서버에서 읽는다. 실패해도 다음 틱에 다시 읽는다.
+func (r *Runner) fetchStats(ctx context.Context) {
+	client, err := r.deps.OTA()
+	if err != nil {
+		return
+	}
+	for i := range r.st.Phases {
+		p := &r.st.Phases[i]
+		if p.Status != PhaseRunning {
+			continue
+		}
+		var ok, bad int64
+		for _, c := range p.Campaigns {
+			st, err := client.CampaignStats(ctx, c.ID)
+			if err != nil {
+				return
+			}
+			ok += st.Succeeded
+			bad += st.Failed
+		}
+		p.Succeeded, p.Failed = ok, bad
+	}
+}
+
+func (r *Runner) remind(now time.Time) {
+	for i := range r.st.Phases {
+		p := &r.st.Phases[i]
+		if p.StartAt.IsZero() {
+			continue
+		}
+		for j, rem := range r.st.Scenario.Phases[i].Reminders {
+			if j < len(p.RemindersSent) && !p.RemindersSent[j] && !now.Before(p.StartAt.Add(time.Duration(rem.AfterMinutes)*time.Minute)) {
+				p.RemindersSent[j] = true
+				r.logf("%d단계 손 작업 알림 · %s", i+1, rem.Text)
+				if r.deps.Emit != nil {
+					r.deps.Emit(EventReminder, map[string]any{"phase": i + 1, "text": rem.Text})
+				}
+			}
+		}
+	}
+}
+
+func (r *Runner) watch(snap fleet.Snapshot, vs []fleet.VehicleStatus, now time.Time, cur int) {
+	w := Watch{RemainingMinutes: -1}
+	if h := snap.Host; h.DiskTotalBytes > 0 {
+		w.DiskPercent = float64(h.DiskUsedBytes) * 100 / float64(h.DiskTotalBytes)
+	}
+	for _, v := range vs {
+		if v.Container == "restarting" {
+			w.Restarting++
+		}
+	}
+	if cur >= 0 {
+		p := r.st.Phases[cur]
+		w.Reports = p.Succeeded + p.Failed
+		if w.Reports > 0 {
+			w.FailurePercent = float64(p.Failed) * 100 / float64(w.Reports)
+		}
+		r.st.Samples = append(r.st.Samples, Sample{At: now, Done: p.Done})
+		for len(r.st.Samples) > 1 && now.Sub(r.st.Samples[0].At) > rateWindow {
+			r.st.Samples = r.st.Samples[1:]
+		}
+		if first := r.st.Samples[0]; now.Sub(first.At) >= 30*time.Second {
+			w.PerMinute = float64(p.Done-first.Done) / now.Sub(first.At).Minutes()
+		}
+		if w.PerMinute > 0 {
+			w.RemainingMinutes = float64(p.Total-p.Done) / w.PerMinute
+		}
+		if now.After(p.LastProgressAt) {
+			w.StallMinutes = now.Sub(p.LastProgressAt).Minutes()
+		}
+	}
+	r.st.Watch = w
+}
+
+func (r *Runner) autoPause(ctx context.Context, now time.Time, cur int) {
+	if cur < 0 {
+		return
+	}
+	a, w := r.st.Scenario.AutoPause, r.st.Watch
+	reason := ""
+	switch {
+	case a.DiskPercent > 0 && w.DiskPercent >= float64(a.DiskPercent):
+		reason = fmt.Sprintf("io 디스크 %.0f%% (기준 %d%%)", w.DiskPercent, a.DiskPercent)
+	case a.StallMinutes > 0 && w.StallMinutes >= float64(a.StallMinutes):
+		reason = fmt.Sprintf("%d분 동안 진행 없음", a.StallMinutes)
+	case a.RestartingVehicles > 0 && w.Restarting > a.RestartingVehicles:
+		reason = fmt.Sprintf("재시작 중 차량 %d대 (기준 %d대)", w.Restarting, a.RestartingVehicles)
+	case a.FailurePercent > 0 && w.Reports >= minReports && w.FailurePercent > float64(a.FailurePercent):
+		reason = fmt.Sprintf("업데이트 실패 %.1f%% (기준 %d%%)", w.FailurePercent, a.FailurePercent)
+	}
+	if reason == "" {
+		return
+	}
+	if err := r.setRunning(ctx, ota.StatusPaused); err != nil {
+		r.st.Error = "자동 일시 중지 실패: " + err.Error()
+		return
+	}
+	r.st.Paused = true
+	r.st.Pause = &PauseInfo{Reason: reason, Auto: true, At: now}
+	r.logf("자동 일시 중지 · %s", reason)
+}
+
+// setRunning은 진행 중 단계 캠페인을 모두 status로 바꾼다.
+func (r *Runner) setRunning(ctx context.Context, status string) error {
+	client, err := r.deps.OTA()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, p := range r.st.Phases {
+		if p.Status != PhaseRunning {
+			continue
+		}
+		for _, c := range p.Campaigns {
+			if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// planNext는 다음 단계 조건을 계산하고, 다 맞고 사람 확인이 필요 없으면 시작한다.
+func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.VehicleStatus, now time.Time) {
+	next := -1
+	for i, p := range r.st.Phases {
+		if p.Status == PhaseWaiting {
+			next = i
+			break
+		}
+	}
+	if next < 0 {
+		r.st.Next = nil
+		return
+	}
+	info := r.conditions(ctx, next, snap, vs)
+	r.st.Next = &info
+	if info.Ready && !info.NeedsConfirm && !r.st.Paused {
+		if err := r.startPhase(ctx, next); err != nil {
+			r.st.Error = err.Error()
+			r.logf("%d단계 시작 실패 · %s", next+1, err)
+		}
+	}
+}
+
+func (r *Runner) conditions(ctx context.Context, next int, snap fleet.Snapshot, vs []fleet.VehicleStatus) NextInfo {
+	s := r.st.Scenario
+	rule := s.Phases[next].Start
+	prev := r.st.Phases[next-1]
+	info := NextInfo{Index: next, NeedsConfirm: rule.Confirm}
+	if rule.Mode == StartOverlap {
+		pct := 0
+		if prev.Total > 0 {
+			pct = prev.Done * 100 / prev.Total
+		}
+		info.Conditions = append(info.Conditions, Condition{
+			Label: fmt.Sprintf("%d단계 %d%% 진행", next, rule.OverlapPercent), Detail: fmt.Sprintf("지금 %d%% · %d / %d대", pct, prev.Done, prev.Total),
+			OK: prev.Status != PhaseWaiting && prev.Total > 0 && pct >= rule.OverlapPercent,
+		})
+	} else {
+		info.Conditions = append(info.Conditions, Condition{
+			Label: fmt.Sprintf("%d단계 완료", next), Detail: fmt.Sprintf("%d / %d대", prev.Done, prev.Total), OK: prev.Status == PhaseDone,
+		})
+	}
+	w := r.st.Watch
+	info.Conditions = append(info.Conditions, Condition{Label: "재시작 중인 차량 없음", Detail: fmt.Sprintf("지금 %d대", w.Restarting), OK: w.Restarting == 0})
+	if lim := s.AutoPause.DiskPercent; lim > 0 {
+		info.Conditions = append(info.Conditions, Condition{Label: "io 디스크 여유 있음", Detail: fmt.Sprintf("%.0f%% 사용 (기준 %d%%)", w.DiskPercent, lim), OK: w.DiskPercent < float64(lim)})
+	}
+	info.Conditions = append(info.Conditions, r.otherCampaigns(ctx))
+	info.Ready = true
+	for _, c := range info.Conditions {
+		info.Ready = info.Ready && c.OK
+	}
+	return info
+}
+
+// otherCampaigns는 시나리오 차종에 이 실행기가 만들지 않은 활성 캠페인이 있는지 본다.
+func (r *Runner) otherCampaigns(ctx context.Context) Condition {
+	c := Condition{Label: "다른 캠페인 없음"}
+	client, err := r.deps.OTA()
+	if err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	list, err := client.Campaigns(ctx, ota.StatusActive)
+	if err != nil {
+		c.Detail = "캠페인 목록 읽기 실패"
+		return c
+	}
+	ours := map[int64]bool{}
+	for _, p := range r.st.Phases {
+		for _, x := range p.Campaigns {
+			ours[x.ID] = true
+		}
+	}
+	models := map[string]bool{}
+	for _, m := range r.st.Scenario.Models {
+		models[m.Model] = true
+	}
+	var names []string
+	for _, x := range list {
+		if models[x.Model] && !ours[x.CampaignID] {
+			names = append(names, x.Name)
+		}
+	}
+	sort.Strings(names)
+	c.OK = len(names) == 0
+	if !c.OK {
+		c.Detail = fmt.Sprintf("%d개 활성 · %s", len(names), names[0])
+	}
+	return c
+}
+
+// StartNext는 사람이 다음 단계를 시작한다. force면 조건이 덜 맞아도 시작한다.
+func (r *Runner) StartNext(ctx context.Context, force bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.st.Running {
+		return ErrNotRunning
+	}
+	if r.st.Paused {
+		return errors.New("일시 중지 중입니다. 먼저 다시 시작해 주십시오")
+	}
+	n := r.st.Next
+	if n == nil {
+		return errors.New("시작할 다음 단계가 없습니다")
+	}
+	if !n.Ready && !force {
+		return errors.New("다음 단계 조건이 아직 맞지 않습니다")
+	}
+	err := r.startPhase(ctx, n.Index)
+	if err == nil && !n.Ready {
+		r.logf("%d단계를 조건 무시하고 시작함", n.Index+1)
+	}
+	if err == nil {
+		r.st.Next = nil
+	}
+	r.publish()
+	return err
+}
+
+// Pause는 진행 중 단계 캠페인을 일시 중지한다.
+func (r *Runner) Pause(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.st.Running {
+		return ErrNotRunning
+	}
+	err := r.setRunning(ctx, ota.StatusPaused)
+	if err == nil {
+		r.st.Paused = true
+		r.st.Pause = &PauseInfo{Reason: "직접 일시 중지", At: r.deps.Now()}
+		r.logf("일시 중지")
+	}
+	r.publish()
+	return err
+}
+
+// Resume은 일시 중지한 캠페인을 다시 진행한다. 진행 없음 기준은 지금부터 다시 센다.
+func (r *Runner) Resume(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.st.Running {
+		return ErrNotRunning
+	}
+	err := r.setRunning(ctx, ota.StatusActive)
+	if err == nil {
+		now := r.deps.Now()
+		r.st.Paused, r.st.Pause = false, nil
+		for i := range r.st.Phases {
+			if r.st.Phases[i].Status == PhaseRunning {
+				r.st.Phases[i].LastProgressAt = now
+			}
+		}
+		r.st.Samples = nil
+		r.logf("다시 시작")
+	}
+	r.publish()
+	return err
+}
+
+// Stop은 시나리오를 끝낸다. 진행 중 단계 캠페인은 INACTIVE로 바꾼다(되돌릴 수 없음).
+func (r *Runner) Stop(ctx context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.st.Running {
+		return ErrNotRunning
+	}
+	err := r.setRunning(ctx, ota.StatusInactive)
+	r.st.Running, r.st.Next = false, nil
+	r.logf("중단")
+	r.publish()
+	return err
+}
+
+func dur(d time.Duration) string {
+	d = d.Round(time.Second)
+	h, m, s := int(d.Hours()), int(d.Minutes())%60, int(d.Seconds())%60
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%d시간 %d분", h, m)
+	case m > 0:
+		return fmt.Sprintf("%d분 %d초", m, s)
+	}
+	return fmt.Sprintf("%d초", s)
+}
