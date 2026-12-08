@@ -263,19 +263,21 @@
               </div>
               <p id="fw-msg" class="msg"></p>
             </div>
-            <div class="card" id="fw-result" hidden>
-              <div class="card-head"><h3 id="fw-count">만든 파일</h3><span id="fw-signed" class="badge ok" hidden>서명됨</span><span class="spacer"></span><button type="button" id="fw-csv" class="weak">CSV 내보내기 · 서명 포함</button></div>
-              <table id="fw-files" class="dense">
-                <thead><tr><th>파일</th><th>차종</th><th>버전</th><th>크기</th><th>sha256</th><th>키 버전</th><th>서명</th><th></th></tr></thead>
-                <tbody></tbody>
-              </table>
-            </div>
           </div>
           <div class="col-side">
             <div class="card">
               <div class="card-head"><h3>캠페인 대시보드에 등록</h3></div>
               <p class="muted small">CSV 한 줄에 파일 하나: model, version, 파일, size, sha256, keyId, signature. 대시보드 펌웨어 등록에 그대로 넣습니다. 차종·버전 표기가 만든 값과 같아야 서명이 맞습니다.</p>
             </div>
+          </div>
+        </div>
+        <div class="card" id="fw-result" hidden>
+          <div class="card-head"><h3 id="fw-count">만든 파일</h3><span id="fw-signed" class="badge ok" hidden>서명됨</span><span class="spacer"></span><button type="button" id="fw-csv" class="weak">CSV 내보내기 · 서명 포함</button></div>
+          <div class="fw-table">
+            <table id="fw-files" class="dense">
+              <thead><tr><th>파일</th><th>차종</th><th>버전</th><th>크기</th><th>sha256</th><th>키 버전</th><th>서명</th></tr></thead>
+              <tbody></tbody>
+            </table>
           </div>
         </div>
       </div>

@@ -381,7 +381,11 @@ details[open] summary { margin-bottom: 14px; }
 #fw-models { width: 100%; margin-bottom: 16px; }
 .fw-grid { grid-template-columns: 1.3fr .6fr 1.3fr; }
 #fw-files td { border-top: 1px solid var(--grey100); }
-#fw-files button { height: 30px; font-size: 12px; padding: 0 10px; border-radius: 8px; }
+#fw-files button { height: 26px; font-size: 12px; padding: 0 8px; border-radius: 7px; }
+#fw-result { margin-top: 20px; }
+.fw-table { overflow-x: auto; margin: 0 -24px -24px; padding: 0 24px 16px; }
+#fw-files th, #fw-files td { white-space: nowrap; }
+#fw-files .copy-cell span { margin-right: 8px; }
 
 /* ---- 사용법 ---- */
 .help { max-width: 920px; line-height: 1.7; padding: 12px 32px 28px; }
