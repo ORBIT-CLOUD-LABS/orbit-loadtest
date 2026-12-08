@@ -219,6 +219,9 @@ orbit-lt-timer-1207-1-LoadTest	running
 1207-1-LoadTest-0001	{"vehicle_id":"1207-1-LoadTest-0001","status":"IDLE","current_version":"1.1.0","last_update":{"campaign_id":7,"result":"SUCCEEDED","edge_id":"edge-seoul","finished_at":"2026-12-07T01:00:00Z"}}
 1207-1-LoadTest-0002	{"vehicle_id":"1207-1-LoadTest-0002","status":"IDLE","current_version":"1.0.0","last_update":{"campaign_id":7,"result":"FAILED","failure_reason":"DOWNLOAD_FAILED","finished_at":"2026-12-07T01:00:00Z"}}
 1207-2-Other-0001	1796605100	{"vehicle_id":"1207-2-Other-0001","status":"DOWNLOADING","current_version":"1.0.0","pending_update":{"campaign_id":8,"target_version":"2.0.0","edge_id":"edge-busan"}}
+#targets
+1207-1-LoadTest	{"title":"LoadTest","count":5}
+1207-2-Other	{broken
 #networks
 fleet-0
 fleet-1
@@ -268,6 +271,8 @@ func TestParseStatus(t *testing.T) {
 	assert.Equal(t, "1207-1-LoadTest", b.Name)
 	assert.Equal(t, "42", b.AnnotationID)
 	assert.Equal(t, 2, b.Total)
+	assert.Equal(t, 5, b.Target, "띄우기 값의 count")
+	assert.Equal(t, 1, s.Batches[1].Target, "띄우기 값을 못 읽으면 Total")
 	assert.Equal(t, 1, b.Running)
 	assert.Equal(t, 3, b.Restarts)
 	assert.Equal(t, 1, b.Succeeded)

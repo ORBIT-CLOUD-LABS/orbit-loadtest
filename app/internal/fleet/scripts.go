@@ -273,6 +273,7 @@ const (
 	sectionRestarts   = "#restarts"
 	sectionStates     = "#states"
 	sectionNetworks   = "#networks"
+	sectionTargets    = "#targets"
 	sectionHost       = "#host"
 )
 
@@ -313,6 +314,10 @@ func StatusScript(dockerCLI string) string {
 		fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.StartedAt}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
 		"echo '" + sectionStates + "'",
 		fmt.Sprintf(`docker run --rm -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(dockerCLI), q(readStates)),
+		"echo '" + sectionTargets + "'",
+		// 묶음마다 띄우기 값(spec 라벨) 하나만 찍는다. 목표 대수(count)를 읽어 히트맵 칸 수로 쓴다.
+		fmt.Sprintf(`docker ps -a --filter %s --format '{{.Label "%s"}}\t{{.Label "%s"}}' | awk -F '\t' '$1 != "" && !seen[$1]++'`,
+			q("label="+LabelApp+"=1"), LabelBatch, LabelSpec),
 		"echo '" + sectionNetworks + "'",
 		fmt.Sprintf(`docker network ls --filter %s --format '{{.Name}}'`, q("label="+LabelApp+"=1")),
 		"echo '" + sectionHost + "'",
