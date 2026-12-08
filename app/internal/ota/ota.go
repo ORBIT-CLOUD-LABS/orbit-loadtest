@@ -1,4 +1,4 @@
-// Package ota는 OTA 서버 관리자 API를 부른다. 지금은 차량 삭제만 쓴다.
+// Package ota는 OTA 서버 관리자 API를 부른다. 차량 삭제와 캠페인 시나리오(펌웨어·캠페인·진행 현황)에 쓴다.
 package ota
 
 import (
