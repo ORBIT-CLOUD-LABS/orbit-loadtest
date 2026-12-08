@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ghcr"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
@@ -29,6 +31,7 @@ const (
 	eventLaunch = "launch:progress"
 	eventLog    = "logs:line"
 	eventDelete = "delete:progress"
+	eventFW     = "firmware:progress"
 )
 
 // App은 프런트(frontend/dist)가 부르는 메서드를 가진다. Wails가 공개 메서드를
@@ -376,6 +379,53 @@ func (a *App) VehicleAction(action string, ids []string) (string, error) {
 		return "", err
 	}
 	return a.deleteOnServer(ctx, ids), nil
+}
+
+// ---- 펌웨어 만들기 ----
+
+// FirmwareProgress는 펌웨어 만들기 진행이다. firmware:progress 이벤트로 보낸다.
+type FirmwareProgress struct {
+	Done  int           `json:"done"`
+	Total int           `json:"total"`
+	File  firmware.File `json:"file"`
+}
+
+// GenerateFirmware는 차종(쉼표로 여러 개)×버전(쉼표로 여러 개)마다 sizeMB 크기의
+// 가짜 펌웨어를 dir에 만들고 목록 firmware.csv를 쓴다. 쓴 폴더는 다음 기본값으로 저장한다.
+func (a *App) GenerateFirmware(models, versions string, sizeMB int, dir string) ([]firmware.File, error) {
+	if strings.HasPrefix(dir, "~/") {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, dir[2:])
+	}
+	r := firmware.Request{Models: firmware.Split(models), Versions: firmware.Split(versions), SizeMB: sizeMB, Dir: strings.TrimSpace(dir)}
+	files, err := firmware.Generate(r, func(done, total int, f firmware.File) {
+		runtime.EventsEmit(a.ctx, eventFW, FirmwareProgress{Done: done, Total: total, File: f})
+	})
+	if err != nil {
+		return files, err
+	}
+	if c := a.config(); c.FirmwareDir != r.Dir {
+		c.FirmwareDir = r.Dir
+		if err := a.SaveConfig(c); err != nil {
+			runtime.LogWarningf(a.ctx, "save firmware dir: %v", err)
+		}
+	}
+	return files, nil
+}
+
+// ChooseFirmwareDir는 폴더 고르기 창을 띄운다. 취소하면 빈 문자열이다.
+func (a *App) ChooseFirmwareDir() (string, error) {
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "펌웨어 저장 폴더", DefaultDirectory: a.config().FirmwareDir, CanCreateDirectories: true,
+	})
+}
+
+// RevealInFinder는 파일이나 폴더를 Finder에서 보여 준다.
+func (a *App) RevealInFinder(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	return exec.Command("open", "-R", path).Run()
 }
 
 // ---- Grafana 구간 표시 ----

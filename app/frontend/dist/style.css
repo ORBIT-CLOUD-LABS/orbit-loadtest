@@ -246,6 +246,11 @@ legend { color: var(--muted); padding: 0 4px; }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 .tab > fieldset { margin: 0 0 12px; }
 fieldset.token { padding: 12px 16px 14px; }
+fieldset.firmware { padding: 12px 16px 14px; }
+fieldset.firmware > p { margin: 0 0 10px; font-size: 12px; }
+fieldset.firmware .row.tight { display: flex; gap: 6px; }
+fieldset.firmware .row.tight input { flex: 1; }
+#fw-files { margin-top: 10px; }
 fieldset.token input { flex: 1 1 280px; }
 fieldset.token > span { order: 3; flex-basis: 100%; font-size: 12px; }
 fieldset.token > span:empty { display: none; }
