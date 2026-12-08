@@ -960,23 +960,31 @@ $("#fw-make").addEventListener("click", async () => {
   if (n > 0 && size > 0 && !(await ask(`${n}개 × ${size}MB = ${n * size}MB를 ${$("#fw-dir").value}에 만들까요? 같은 이름이 있으면 덮어쓴다.`, "만들기"))) return;
   btn.disabled = true;
   alertMsg("#fw-msg", "만드는 중…");
+  const sign = $("#fw-sign").checked;
   try {
-    const files = await api().GenerateFirmware(models, versions, size, $("#fw-dir").value.trim());
-    state.config = await api().GetConfig();
-    fwLast = files.length ? files[files.length - 1].path : "";
-    $("#fw-reveal").disabled = !fwLast;
-    const tb = $("#fw-files tbody");
-    tb.innerHTML = files.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${esc(f.model)}</td><td>${esc(f.version)}</td><td class="num">${bytes(f.size)}</td>
-      <td class="mono" title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 16))}…</td><td><button type="button" data-copy="${i}">sha256 복사</button></td></tr>`).join("");
-    tb.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
-      const ok = await window.runtime.ClipboardSetText(files[b.dataset.copy].sha256);
-      b.textContent = ok === false ? "복사 실패" : "복사됨";
-      setTimeout(() => { b.textContent = "sha256 복사"; }, 1500);
-    }));
-    $("#fw-files").hidden = false;
-    alertMsg("#fw-msg", `${files.length}개 만듦. 목록은 같은 폴더의 firmware.csv`);
-  } catch (e) { alertMsg("#fw-msg", errText(e), true); } finally { btn.disabled = false; }
+    const files = await api().GenerateFirmware(models, versions, size, $("#fw-dir").value.trim(), sign);
+    showFirmware(files);
+    alertMsg("#fw-msg", `${files.length}개 만듦${sign ? " · 서명함" : ""}. 목록은 같은 폴더의 firmware.csv`);
+  } catch (e) {
+    alertMsg("#fw-msg", errText(e), true);
+  } finally { btn.disabled = false; state.config = await api().GetConfig().catch(() => state.config); }
 });
+function showFirmware(files) {
+  fwLast = files.length ? files[files.length - 1].path : "";
+  $("#fw-reveal").disabled = !fwLast;
+  const copyBtn = (i, k, label) => files[i][k] ? `<button type="button" data-copy="${i}" data-k="${k}" data-label="${label}">${label}</button>` : "";
+  const tb = $("#fw-files tbody");
+  tb.innerHTML = files.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${esc(f.model)}</td><td>${esc(f.version)}</td><td class="num">${bytes(f.size)}</td>
+    <td class="mono" title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 16))}…</td><td>${esc(f.keyId || "-")}</td>
+    <td class="mono" title="${esc(f.signature || "")}">${f.signature ? esc(f.signature.slice(0, 16)) + "…" : "-"}</td>
+    <td>${copyBtn(i, "sha256", "sha256 복사")} ${copyBtn(i, "signature", "서명 복사")}</td></tr>`).join("");
+  tb.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+    const ok = await window.runtime.ClipboardSetText(files[b.dataset.copy][b.dataset.k]);
+    b.textContent = ok === false ? "복사 실패" : "복사됨";
+    setTimeout(() => { b.textContent = b.dataset.label; }, 1500);
+  }));
+  $("#fw-files").hidden = !files.length;
+}
 $("#fw-reveal").addEventListener("click", () => api().RevealInFinder(fwLast).catch((e) => alertMsg("#fw-msg", errText(e), true)));
 
 // ---- 설정 ----
