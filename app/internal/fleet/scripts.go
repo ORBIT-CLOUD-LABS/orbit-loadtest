@@ -219,7 +219,13 @@ func StartBatchScript(batch string) string {
 	return fmt.Sprintf("docker ps -aq --filter %s --filter status=exited | xargs -r docker start >/dev/null\n", batchFilter(batch))
 }
 
-// DeleteBatchScript는 묶음의 타이머, 컨테이너, 볼륨을 지운다.
+// DeleteTimerScript는 묶음의 자동 멈춤 타이머를 지운다. 없으면 그대로 둔다.
+func DeleteTimerScript(batch string) string {
+	return fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true\n", remote.Quote(TimerPrefix+batch))
+}
+
+// DeleteBatchScript는 묶음의 타이머, 컨테이너, 볼륨을 지운다. 차량을 나눠 지운
+// 뒤 남은 것(지우는 사이 생긴 컨테이너, 컨테이너 없는 볼륨)을 치우는 데 쓴다.
 func DeleteBatchScript(batch string) string {
 	return fmt.Sprintf("docker rm -f %s >/dev/null 2>&1 || true\ndocker ps -aq --filter %s | xargs -r docker rm -f >/dev/null\ndocker volume ls -q --filter %s | xargs -r docker volume rm >/dev/null\n",
 		remote.Quote(TimerPrefix+batch), batchFilter(batch), batchFilter(batch))
@@ -283,6 +289,14 @@ const readTemp = `t=$(for h in /sys/class/hwmon/hwmon*; do [ "$(cat "$h/name" 2>
 	`[ -n "$t" ] || t=$(for z in /sys/class/thermal/thermal_zone*; do [ "$(cat "$z/type" 2>/dev/null)" = x86_pkg_temp ] && echo "temp $(cat "$z/temp") 0"; done | head -1); ` +
 	`[ -z "$t" ] || echo "$t"`
 
+// readWiredNICs는 켜진 유선 NIC마다 "nic <이름> <받은 바이트> <보낸 바이트> <속도 Mbps>"를
+// 찍는다. 실제 장치(device 링크)가 있고 무선(wireless, phy80211)이 아닌 것만 센다.
+// 그래서 USB 무선, tailscale0, docker0·br-·veth 같은 가상 장치는 빠진다. 가상
+// 장치까지 더하면 같은 바이트를 두 번 세고, 무선을 더하면 유선 1Gbps 기준이 틀린다.
+// 속도를 못 읽으면(링크 끊김 등) 0이다.
+const readWiredNICs = `for d in /sys/class/net/*; do n=${d##*/}; [ -e "$d/device" ] || continue; { [ -d "$d/wireless" ] || [ -e "$d/phy80211" ]; } && continue; [ "$(cat "$d/operstate" 2>/dev/null)" = up ] || continue; ` +
+	`echo "nic $n $(cat "$d/statistics/rx_bytes") $(cat "$d/statistics/tx_bytes") $(cat "$d/speed" 2>/dev/null || echo 0)"; done`
+
 // StatusScript는 컨테이너 목록, 재시작 수, 차량 상태 파일, io 자원을 한 번에
 // 읽는다. 상태 파일은 볼륨 폴더를 읽기 전용으로 붙인 보조 컨테이너 하나로
 // 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
@@ -306,7 +320,7 @@ func StatusScript(dockerCLI string) string {
 		"nproc",
 		"grep -E '^(MemTotal|MemAvailable):' /proc/meminfo",
 		`df -P -B1 "$root" | tail -1`,
-		`awk -F'[: ]+' 'NR>2 && $2 !~ /^(lo|docker|br-|veth)/ {rx+=$3; tx+=$11} END {print "net", rx, tx}' /proc/net/dev`,
+		readWiredNICs,
 		readTemp,
 		"date +%s",
 		"",

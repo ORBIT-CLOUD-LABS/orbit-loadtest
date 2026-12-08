@@ -74,8 +74,13 @@ type Host struct {
 	MemAvailBytes  int64   `json:"memAvailBytes"`
 	DiskTotalBytes int64   `json:"diskTotalBytes"`
 	DiskUsedBytes  int64   `json:"diskUsedBytes"`
-	NetRxBytes     int64   `json:"netRxBytes"`
-	NetTxBytes     int64   `json:"netTxBytes"`
+	// NetRxBytes·NetTxBytes는 켜진 유선 NIC(NICs)의 누적 바이트 합이다.
+	NetRxBytes int64 `json:"netRxBytes"`
+	NetTxBytes int64 `json:"netTxBytes"`
+	// NetSpeedMbps는 유선 NIC 링크 속도의 합이다. 모르면 0이다.
+	NetSpeedMbps int `json:"netSpeedMbps"`
+	// NICs는 센 유선 NIC 이름이다(예 enp0s31f6).
+	NICs []string `json:"nics"`
 	// TempC는 CPU 패키지 온도(섭씨)다. 센서를 못 읽으면 0이다.
 	TempC float64 `json:"tempC"`
 	// TempCritC는 CPU가 알려 준 위험 온도다. 모르면 0이다.
@@ -275,9 +280,16 @@ func parseHost(lines []string) Host {
 			milli, _ := strconv.ParseFloat(f[1], 64)
 			crit, _ := strconv.ParseFloat(f[2], 64)
 			h.TempC, h.TempCritC = milli/1000, crit/1000
-		case f[0] == "net" && len(f) >= 3:
-			h.NetRxBytes, _ = strconv.ParseInt(f[1], 10, 64)
-			h.NetTxBytes, _ = strconv.ParseInt(f[2], 10, 64)
+		case f[0] == "nic" && len(f) >= 5:
+			rx, _ := strconv.ParseInt(f[2], 10, 64)
+			tx, _ := strconv.ParseInt(f[3], 10, 64)
+			speed, _ := strconv.Atoi(f[4])
+			h.NICs = append(h.NICs, f[1])
+			h.NetRxBytes += rx
+			h.NetTxBytes += tx
+			if speed > 0 {
+				h.NetSpeedMbps += speed
+			}
 		case len(f) >= 6 && strings.HasPrefix(f[0], "/"):
 			h.DiskTotalBytes, _ = strconv.ParseInt(f[1], 10, 64)
 			h.DiskUsedBytes, _ = strconv.ParseInt(f[2], 10, 64)

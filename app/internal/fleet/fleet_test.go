@@ -181,6 +181,7 @@ func TestScriptsAreValidShell(t *testing.T) {
 		"stop":    StopBatchScript("1207-1-LoadTest"),
 		"start":   StartBatchScript("1207-1-LoadTest"),
 		"delete":  DeleteBatchScript("1207-1-LoadTest"),
+		"timerrm": DeleteTimerScript("1207-1-LoadTest"),
 		"vstop":   VehiclesScript("stop", []string{"a", "b"}),
 		"vdelete": VehiclesScript("delete", []string{"a"}),
 		"logs":    LogsFollowScript("a", 200),
@@ -228,7 +229,8 @@ fleet-2
 MemTotal:       32768000 kB
 MemAvailable:   30000000 kB
 /dev/nvme0n1p2 500000000000 120000000000 380000000000 24% /
-net 1000 2000
+nic enp0s31f6 1000 2000 1000
+nic eno2 10 20 -1
 temp 61000 100000
 1796605200
 `
@@ -280,8 +282,10 @@ func TestParseStatus(t *testing.T) {
 	assert.Equal(t, int64(32768000*1024), h.MemTotalBytes)
 	assert.Equal(t, int64(500000000000), h.DiskTotalBytes)
 	assert.Equal(t, int64(120000000000), h.DiskUsedBytes)
-	assert.Equal(t, int64(1000), h.NetRxBytes)
-	assert.Equal(t, int64(2000), h.NetTxBytes)
+	assert.Equal(t, int64(1010), h.NetRxBytes)
+	assert.Equal(t, int64(2020), h.NetTxBytes)
+	assert.Equal(t, 1000, h.NetSpeedMbps, "속도 -1(모름)은 더하지 않는다")
+	assert.Equal(t, []string{"enp0s31f6", "eno2"}, h.NICs)
 	assert.InDelta(t, 61.0, h.TempC, 0.001)
 	assert.InDelta(t, 100.0, h.TempCritC, 0.001)
 	assert.Equal(t, int64(1796605200), h.Time)
@@ -557,4 +561,25 @@ func TestLaunchWithoutOTAHost(t *testing.T) {
 	for _, s := range r.scripts {
 		assert.NotContains(t, s, "--add-host")
 	}
+}
+
+func TestDeleteBatchInChunks(t *testing.T) {
+	r := &fakeRunner{}
+	m := &Manager{Runner: r}
+	ids := make([]string, DeleteChunk*2+3)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("1208-1-LT-%04d", i+1)
+	}
+	var seen []DeleteProgress
+	require.NoError(t, m.DeleteBatch(context.Background(), "1208-1-LT", ids, func(p DeleteProgress) { seen = append(seen, p) }))
+
+	// 타이머 지우기, 차량 3번(50·50·3대), 남은 것 치우기 순서다.
+	require.Len(t, r.scripts, 5)
+	assert.Contains(t, r.scripts[0], TimerPrefix+"1208-1-LT")
+	assert.Contains(t, r.scripts[1], "'1208-1-LT-0001'")
+	assert.Contains(t, r.scripts[1], "'1208-1-LT-0050'")
+	assert.NotContains(t, r.scripts[1], "'1208-1-LT-0051'")
+	assert.Contains(t, r.scripts[3], "'1208-1-LT-0103'")
+	assert.Equal(t, DeleteBatchScript("1208-1-LT"), r.scripts[4])
+	assert.Equal(t, []DeleteProgress{{50, 103}, {100, 103}, {103, 103}}, seen)
 }

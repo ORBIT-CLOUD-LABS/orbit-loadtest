@@ -317,10 +317,42 @@ func (m *Manager) StartBatch(ctx context.Context, batch string) error {
 	return err
 }
 
-// DeleteBatch는 묶음을 지운다.
-func (m *Manager) DeleteBatch(ctx context.Context, batch string) error {
+// DeleteChunk는 지우기를 한 번에 몇 대씩 나눠 하는지다. 수천 대를 docker rm -f
+// 한 번에 넘기면 dockerd가 한꺼번에 지우느라 오래 멈춘 것처럼 보이고 io가 바빠진다.
+const DeleteChunk = 50
+
+// DeleteProgress는 지우기 진행이다.
+type DeleteProgress struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
+// DeleteBatch는 묶음을 지운다. 타이머를 먼저 지우고, 차량은 DeleteChunk대씩
+// 나눠 지운 뒤, 컨테이너 없이 남은 볼륨을 지운다. ids는 묶음 차량 ID다.
+func (m *Manager) DeleteBatch(ctx context.Context, batch string, ids []string, onProgress func(DeleteProgress)) error {
+	if _, err := m.Runner.Run(ctx, DeleteTimerScript(batch)); err != nil {
+		return err
+	}
+	if err := m.DeleteVehicles(ctx, ids, onProgress); err != nil {
+		return err
+	}
 	_, err := m.Runner.Run(ctx, DeleteBatchScript(batch))
 	return err
+}
+
+// DeleteVehicles는 차량 컨테이너와 볼륨을 DeleteChunk대씩 나눠 지우고, 한 묶음이
+// 끝날 때마다 onProgress로 알린다. 중간에 실패하면 그때까지 지운 수와 함께 멈춘다.
+func (m *Manager) DeleteVehicles(ctx context.Context, ids []string, onProgress func(DeleteProgress)) error {
+	for from := 0; from < len(ids); from += DeleteChunk {
+		to := min(from+DeleteChunk, len(ids))
+		if _, err := m.Runner.Run(ctx, VehiclesScript("delete", ids[from:to])); err != nil {
+			return fmt.Errorf("%d/%d대 지운 뒤 실패: %w", from, len(ids), err)
+		}
+		if onProgress != nil {
+			onProgress(DeleteProgress{Done: to, Total: len(ids)})
+		}
+	}
+	return nil
 }
 
 // BatchVehicleIDs는 묶음의 차량 ID를 반환한다.
@@ -340,6 +372,9 @@ func (m *Manager) BatchVehicleIDs(ctx context.Context, batch string) ([]string, 
 
 // Vehicles는 고른 차량을 멈추거나(stop), 켜거나(start), 지운다(delete).
 func (m *Manager) Vehicles(ctx context.Context, action string, ids []string) error {
+	if action == "delete" {
+		return m.DeleteVehicles(ctx, ids, nil)
+	}
 	script := VehiclesScript(action, ids)
 	if script == "" {
 		return fmt.Errorf("알 수 없는 동작 %q 또는 빈 차량 목록", action)
