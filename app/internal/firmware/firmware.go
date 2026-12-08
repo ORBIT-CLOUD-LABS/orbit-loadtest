@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -133,6 +134,35 @@ func WriteCSV(dir string, files []File) error {
 		fmt.Fprintf(&b, "%s,%s,%s,%d,%s,%s,%s\n", f.Model, f.Version, f.Name, f.Size, f.SHA256, f.KeyID, f.Signature)
 	}
 	return os.WriteFile(filepath.Join(dir, "firmware.csv"), []byte(b.String()), 0o644)
+}
+
+// ReadCSV는 firmware.csv를 읽는다. 파일 경로는 CSV가 있는 폴더 기준이다.
+func ReadCSV(path string) ([]File, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(b), "\r\n", "\n")), "\n")
+	if len(lines) == 0 || !strings.HasPrefix(lines[0], "model,version,file,size,sha256") {
+		return nil, fmt.Errorf("%s: firmware.csv 형식이 아닙니다(첫 줄 model,version,file,size,sha256,keyId,signature)", filepath.Base(path))
+	}
+	dir := filepath.Dir(path)
+	var out []File
+	for i, l := range lines[1:] {
+		c := strings.Split(l, ",")
+		if len(c) < 5 {
+			return nil, fmt.Errorf("%d번째 줄 칸이 모자랍니다", i+2)
+		}
+		for len(c) < 7 {
+			c = append(c, "")
+		}
+		size, err := strconv.ParseInt(c[3], 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("%d번째 줄 크기 %q: %w", i+2, c[3], err)
+		}
+		out = append(out, File{Model: c[0], Version: c[1], Name: c[2], Path: filepath.Join(dir, c[2]), Size: size, SHA256: c[4], KeyID: c[5], Signature: c[6]})
+	}
+	return out, nil
 }
 
 func write(dir, model, version string, size int64) (File, error) {
