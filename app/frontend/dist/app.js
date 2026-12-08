@@ -1414,7 +1414,7 @@ $("#sshkey-register").addEventListener("click", async () => {
 });
 
 // ---- 앱 업데이트 ----
-// 시작할 때와 6시간마다 GitHub Release의 최신 버전을 보고, 새 버전이 있으면
+// 시작할 때와 1분마다 GitHub Release의 최신 버전을 보고, 새 버전이 있으면
 // 사이드바에 업데이트 버튼을 띄운다. 누르면 dmg를 받아 앱을 바꾸고 다시 연다.
 async function checkUpdate(manual = false) {
   const ver = $("#version-check");
@@ -1450,7 +1450,7 @@ $("#update-btn").addEventListener("click", async () => {
     await ask(`업데이트 실패: ${errText(e)}`, "닫기");
   }
 });
-setInterval(checkUpdate, 6 * 60 * 60 * 1000);
+setInterval(checkUpdate, 60 * 1000);
 
 $("#refresh-now").addEventListener("click", refresh);
 
