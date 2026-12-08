@@ -17,12 +17,19 @@ var (
 	Grafana = Item{"orbit-loadtest-grafana", "grafana"}
 	// OTAAdmin은 서버에서 차량을 지우는 OTA 서버 관리자 토큰이다.
 	OTAAdmin = Item{"orbit-loadtest-ota-admin", "ota-admin"}
+	// GitHubPAT는 orbit-infrastructure의 orbit-ssh-setup.sh가 넣는 GitHub PAT다.
+	// Vault 토큰이 만료됐을 때 GitHub 로그인에 쓴다. 이 앱은 읽기만 한다.
+	GitHubPAT = Item{"orbit-github-pat", ""}
 )
 
 // Get은 저장된 토큰을 반환한다. 없으면 빈 문자열이다.
 func (it Item) Get() (string, error) {
 	service, account := it.service, it.account
-	out, err := exec.Command("security", "find-generic-password", "-s", service, "-a", account, "-w").Output()
+	args := []string{"find-generic-password", "-s", service}
+	if account != "" {
+		args = append(args, "-a", account)
+	}
+	out, err := exec.Command("security", append(args, "-w")...).Output()
 	if err != nil {
 		var ee *exec.ExitError
 		if asExit(err, &ee) && ee.ExitCode() == 44 { // errSecItemNotFound

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/report"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/selfupdate"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/vaultsign"
 )
 
 // 프런트로 보내는 이벤트 이름이다.
@@ -391,13 +393,14 @@ type FirmwareProgress struct {
 }
 
 // GenerateFirmware는 차종(쉼표로 여러 개)×버전(쉼표로 여러 개)마다 sizeMB 크기의
-// 가짜 펌웨어를 dir에 만들고 목록 firmware.csv를 쓴다. 쓴 폴더는 다음 기본값으로 저장한다.
-func (a *App) GenerateFirmware(models, versions string, sizeMB int, dir string) ([]firmware.File, error) {
-	if strings.HasPrefix(dir, "~/") {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, dir[2:])
+// 가짜 펌웨어를 dir에 만들고 목록 firmware.csv를 쓴다. sign이면 파일마다 Vault
+// Transit(firmware-signing)으로 서명하고, 받은 공개 키로 확인한 서명만 넣는다.
+// 쓴 폴더는 다음 기본값으로 저장한다.
+func (a *App) GenerateFirmware(models, versions string, sizeMB int, dir string, sign bool) ([]firmware.File, error) {
+	r := firmware.Request{Models: firmware.Split(models), Versions: firmware.Split(versions), SizeMB: sizeMB, Dir: expandHome(strings.TrimSpace(dir))}
+	if sign {
+		r.Sign = a.firmwareSigner()
 	}
-	r := firmware.Request{Models: firmware.Split(models), Versions: firmware.Split(versions), SizeMB: sizeMB, Dir: strings.TrimSpace(dir)}
 	files, err := firmware.Generate(r, func(done, total int, f firmware.File) {
 		runtime.EventsEmit(a.ctx, eventFW, FirmwareProgress{Done: done, Total: total, File: f})
 	})
@@ -411,6 +414,44 @@ func (a *App) GenerateFirmware(models, versions string, sizeMB int, dir string) 
 		}
 	}
 	return files, nil
+}
+
+// firmwareSigner는 Vault로 서명하고, 처음 한 번 받은 공개 키로 서명을 확인한다.
+// 서버도 같은 공개 키로 확인하므로 여기서 통과하면 등록에서 서명 때문에 막히지 않는다.
+func (a *App) firmwareSigner() func(firmware.File) (string, string, error) {
+	c := a.config()
+	vc := &vaultsign.Client{
+		Addr: c.VaultAddr, CACert: expandHome(c.VaultCACert),
+		TokenFile: filepath.Join(vaultsign.OrbitDir(), "vault-token"),
+		PAT:       keychain.GitHubPAT.Get,
+	}
+	var keys map[string]ed25519.PublicKey
+	return func(f firmware.File) (string, string, error) {
+		ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+		defer cancel()
+		payload := vaultsign.Payload(f.Model, f.Version, f.SHA256, f.Size)
+		sig, err := vc.Sign(ctx, payload)
+		if err != nil {
+			return "", "", err
+		}
+		if keys == nil {
+			if keys, err = vc.PublicKeys(ctx); err != nil {
+				return "", "", fmt.Errorf("공개 키 조회: %w", err)
+			}
+		}
+		if !vaultsign.Verify(keys[sig.KeyID], payload, sig) {
+			return "", "", fmt.Errorf("Vault가 준 서명이 %s 공개 키로 확인되지 않는다", sig.KeyID)
+		}
+		return sig.KeyID, sig.Value, nil
+	}
+}
+
+func expandHome(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, p[2:])
+	}
+	return p
 }
 
 // ChooseFirmwareDir는 폴더 고르기 창을 띄운다. 취소하면 빈 문자열이다.
