@@ -1,5 +1,43 @@
 // Wails가 window.go.main.App(바인딩)와 window.runtime(이벤트)를 넣어 준다.
-const api = () => window.go.main.App;
+// 호출은 trackBusy를 거쳐, 버튼을 누른 직후 시작한 호출이면 끝날 때까지 그 버튼에 처리 중 표시를 한다.
+const api = () => new Proxy(window.go.main.App, {
+  get: (t, k) => (typeof t[k] === "function" ? (...a) => trackBusy(k, t[k](...a)) : t[k]),
+});
+
+// ---- 누른 버튼 처리 중 표시 ----
+// 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
+const BACKGROUND_CALLS = new Set(["Status", "CheckUpdate", "ScenarioState", "OpenAnnotation", "AppVersion", "GetConfig",
+  "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "ListPresets", "LastSpec", "LatestAgentVersion"]);
+// 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
+// 원래 버튼의 연장으로 보고 시각만 늦춘다.
+const PRESS_WINDOW_MS = 1500;
+// 너무 빨리 끝나면 깜박이기만 하므로 최소 이만큼은 보인다.
+const BUSY_MIN_MS = 300;
+let pressed = null;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.closest(".modal")) { if (pressed) pressed.at = Date.now(); return; }
+  pressed = { b, at: Date.now() };
+}, true);
+function trackBusy(name, p) {
+  if (!(p instanceof Promise) || BACKGROUND_CALLS.has(name) || !pressed || Date.now() - pressed.at > PRESS_WINDOW_MS) return p;
+  const b = pressed.b;
+  if (!b.isConnected) return p;
+  const started = Date.now();
+  b.dataset.busy = String((Number(b.dataset.busy) || 0) + 1);
+  b.classList.add("is-busy");
+  b.setAttribute("aria-busy", "true");
+  const done = () => setTimeout(() => {
+    const n = (Number(b.dataset.busy) || 1) - 1;
+    if (n > 0) { b.dataset.busy = String(n); return; }
+    delete b.dataset.busy;
+    b.classList.remove("is-busy");
+    b.removeAttribute("aria-busy");
+  }, Math.max(0, BUSY_MIN_MS - (Date.now() - started)));
+  p.then(done, done);
+  return p;
+}
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
@@ -260,9 +298,10 @@ document.addEventListener("keydown", (e) => {
 
 // toast는 화면 아래에 잠깐 알림을 띄운다.
 let toastTimer = null;
-function toast(text, ms = 1800) {
+function toast(text, ms = 1800, isErr = false) {
   const t = $("#toast");
   t.textContent = text;
+  t.classList.toggle("error", isErr);
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
@@ -424,11 +463,20 @@ $("#preset-delete").addEventListener("click", async () => {
   } catch (e) { alertMsg("#launch-msg", errText(e), true); }
 });
 
+// alertMsg는 화면 안의 메시지 줄에 쓴다. 그 줄이 지금 안 보이거나(다른 화면, 스크롤 밖)
+// 방금 누른 버튼과 다른 카드에 있으면 위쪽 알림으로도 띄워 누른 결과를 놓치지 않게 한다.
 function alertMsg(sel, text, isErr = false) {
   const el = $(sel);
   el.textContent = text;
   el.classList.toggle("error", isErr);
   el.classList.toggle("note", !isErr && !!text);
+  const far = pressed && Date.now() - pressed.at < 10 * 60e3 && pressed.b.isConnected && pressed.b.closest(".card") !== el.closest(".card");
+  if (text && (!inView(el) || far)) toast(text, isErr ? 5000 : 2500, isErr);
+}
+function inView(el) {
+  if (!el.offsetParent) return false;
+  const r = el.getBoundingClientRect();
+  return r.bottom > 0 && r.top < innerHeight;
 }
 
 // ---- 띄우기 ----
@@ -483,10 +531,13 @@ $("#launch-progress").addEventListener("click", async (e) => {
 });
 
 // ---- 현황 ----
+// 갱신이 도는 중에 또 부르면(지금 갱신, 멈추기 뒤 갱신) 버리지 않고 끝난 뒤 한 번 더 읽는다.
+// 차량이 수천 대면 한 번에 몇 초 걸려, 버리면 방금 한 동작이 다음 주기까지 안 보인다.
 async function refresh() {
-  if (state.refreshing) return;
+  if (state.refreshing) { state.refreshAgain = true; return; }
   state.refreshing = true;
-  $("#refresh-now").disabled = true;
+  state.refreshAgain = false;
+  $("#refresh-now").classList.add("spinning");
   try {
     const s = await api().Status();
     state.snapshot = s;
@@ -502,14 +553,17 @@ async function refresh() {
     updatePageSub();
     $("#vehicle-ids").innerHTML = (s.vehicles || []).map((v) => `<option value="${esc(v.id)}">`).join("");
   } catch (e) {
+    $("#io-fab").dataset.level = "crit";
+    $("#io-fab-text").textContent = "연결 실패";
     $("#conn").textContent = "io 연결 실패";
     $("#conn").title = errText(e);
     $("#conn").classList.remove("ok");
     $("#conn").classList.add("error");
   } finally {
     state.refreshing = false;
-    $("#refresh-now").disabled = false;
-    startTimer();
+    $("#refresh-now").classList.remove("spinning");
+    if (state.refreshAgain) refresh();
+    else startTimer();
   }
 }
 
@@ -562,7 +616,33 @@ function renderHost(h) {
   $("#host").innerHTML = html;
   const lh = $("#launch-host");
   if (lh) lh.innerHTML = html;
+  renderIoPanel(h, pct(h.load1, h.cpus), pct(memUsed, h.memTotalBytes), pct(h.diskUsedBytes, h.diskTotalBytes), html);
 }
+
+// ---- io 현황 플로팅 버튼 ----
+// 어느 화면에서든 오른쪽 아래 버튼으로 io 현황을 펼친다. 홈과 같은 현황 결과를 그리므로 io 조회는 늘지 않는다.
+// 버튼 점은 CPU·메모리·디스크 중 가장 나쁜 값의 단계 색이다.
+function renderIoPanel(h, cpu, mem, disk, html) {
+  const worst = Math.max(cpu, mem, disk);
+  const fab = $("#io-fab");
+  fab.dataset.level = worst >= 90 ? "crit" : worst >= 70 ? "warn" : "ok";
+  $("#io-fab-text").textContent = `CPU ${cpu.toFixed(0)}% · RAM ${mem.toFixed(0)}%`;
+  $("#io-panel-body").innerHTML = html;
+  $("#io-panel-time").textContent = `${new Date().toLocaleTimeString("ko-KR", { hour12: false })} 갱신`;
+}
+function setIoPanel(open) {
+  $("#io-panel").hidden = !open;
+  $("#io-fab").setAttribute("aria-expanded", String(open));
+  localStorage.setItem("ioPanel", open ? "1" : "0");
+}
+$("#io-fab").addEventListener("click", () => setIoPanel($("#io-panel").hidden));
+$("#io-panel-close").addEventListener("click", () => setIoPanel(false));
+$("#io-panel-refresh").addEventListener("click", () => {
+  if (state.refreshing) toast("갱신 중입니다. 끝나면 한 번 더 읽습니다");
+  refresh();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#io-panel").hidden) setIoPanel(false); });
+setIoPanel(localStorage.getItem("ioPanel") === "1");
 
 // TEMP_CRIT_C는 CPU가 위험 온도를 알려 주지 않을 때 쓰는 기준이다(Intel 데스크톱 TjMax 100°C).
 const TEMP_CRIT_C = 100;
@@ -1571,7 +1651,10 @@ $("#update-btn").addEventListener("click", async () => {
 });
 setInterval(checkUpdate, 60 * 1000);
 
-$("#refresh-now").addEventListener("click", refresh);
+$("#refresh-now").addEventListener("click", () => {
+  if (state.refreshing) toast("갱신 중입니다. 끝나면 한 번 더 읽습니다");
+  refresh();
+});
 
 // startTimer는 다음 갱신을 지금부터 갱신 주기 뒤로 잡는다. setInterval로 두면
 // io가 바빠 현황 한 번이 주기보다 오래 걸릴 때 겹친 틱이 건너뛰어져 실제 주기가
@@ -1602,7 +1685,8 @@ $("#refresh-every").addEventListener("change", async (e) => {
     await api().SaveConfig(c);
     state.config = c;
     $("#settings-form").elements.refreshSeconds.value = sec;
-    if (!state.refreshing) startTimer();
+    toast(`갱신 주기 ${e.target.selectedOptions[0]?.textContent || `${sec}초`}로 바뀜`);
+    refresh();
   } catch (err) {
     showRefreshEvery(prev);
     await ask(`갱신 주기 저장 실패: ${errText(err)}`, "닫기");
@@ -1648,6 +1732,74 @@ $("#annot-btn").addEventListener("click", async () => {
     showAnnot();
   }
 });
+// ---- 설정: Grafana 구간 목록·삭제 ----
+state.annots = [];
+const annotSelected = new Set();
+function annotRange(a) {
+  const f = (ms) => new Date(ms).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
+  const open = !a.timeEnd || a.timeEnd === a.time;
+  return { open, text: `${f(a.time)} ~ ${open ? "열림" : f(a.timeEnd).split(" ").pop()}` };
+}
+function annotLength(a) {
+  const sec = Math.round((a.timeEnd - a.time) / 1000);
+  if (sec < 60) return `${sec}초`;
+  const m = Math.round(sec / 60);
+  return m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}`;
+}
+function renderAnnots() {
+  const list = state.annots;
+  $("#annot-list").hidden = !list.length;
+  $("#annot-foot").hidden = !list.length;
+  $("#annot-count").hidden = false;
+  $("#annot-count").textContent = `loadtest 태그 ${list.length.toLocaleString()}개`;
+  $("#annot-list tbody").innerHTML = list.map((a) => {
+    const r = annotRange(a);
+    const on = annotSelected.has(a.id);
+    return `<tr class="${on ? "on" : ""}" data-id="${a.id}"><td class="check"><input type="checkbox" ${on ? "checked" : ""} aria-label="${esc(a.text)} 고르기"></td>
+      <td class="name" title="${esc(a.text)}">${esc(a.text || "(이름 없음)")}</td><td>${esc(r.text)}</td>
+      <td class="${r.open ? "open" : ""}">${r.open ? "진행 중" : annotLength(a)}</td></tr>`;
+  }).join("");
+  $("#annot-sel").textContent = `${annotSelected.size}개 선택됨`;
+  $("#annot-delete").disabled = !annotSelected.size;
+  $("#annot-all").checked = list.length > 0 && annotSelected.size === list.length;
+}
+async function loadAnnots(quiet = false) {
+  if (!quiet) alertMsg("#annot-msg", "불러오는 중…");
+  try {
+    state.annots = (await api().ListAnnotations()) || [];
+    for (const id of [...annotSelected]) if (!state.annots.some((a) => a.id === id)) annotSelected.delete(id);
+    renderAnnots();
+    if (!quiet) alertMsg("#annot-msg", state.annots.length ? `${state.annots.length}개 불러옴` : "loadtest 태그 구간이 없습니다");
+  } catch (e) { alertMsg("#annot-msg", errText(e), true); }
+}
+$("#annot-load").addEventListener("click", loadAnnots);
+$("#annot-list").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-id]");
+  if (!tr) return;
+  const id = Number(tr.dataset.id);
+  if (annotSelected.has(id)) annotSelected.delete(id); else annotSelected.add(id);
+  renderAnnots();
+});
+$("#annot-all").addEventListener("change", (e) => {
+  annotSelected.clear();
+  if (e.target.checked) state.annots.forEach((a) => annotSelected.add(a.id));
+  renderAnnots();
+});
+$("#annot-delete").addEventListener("click", async () => {
+  const picked = state.annots.filter((a) => annotSelected.has(a.id));
+  if (!picked.length) return;
+  const names = picked.slice(0, 5).map((a) => `· ${a.text || a.id}`).join("\n") + (picked.length > 5 ? `\n· 외 ${picked.length - 5}개` : "");
+  if (!(await ask(`Grafana 구간 ${picked.length}개를 지울까요? 되돌릴 수 없습니다.\n${names}`, "지우기"))) return;
+  alertMsg("#annot-msg", `${picked.length}개 지우는 중…`);
+  try {
+    const n = await api().DeleteAnnotations(picked.map((a) => a.id));
+    alertMsg("#annot-msg", `${n}개 지워짐`);
+  } catch (e) { alertMsg("#annot-msg", errText(e), true); }
+  annotSelected.clear();
+  await loadAnnot();
+  await loadAnnots(true);
+});
+
 async function loadAnnot() {
   try { openAnnot = await api().OpenAnnotation(); } catch (e) { openAnnot = null; }
   showAnnot();

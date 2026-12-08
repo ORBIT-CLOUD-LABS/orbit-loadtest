@@ -50,3 +50,28 @@ func TestErrorStatus(t *testing.T) {
 	_, err = Client{}.Create(context.Background(), "t", nil, time.Now(), time.Time{})
 	assert.Error(t, err)
 }
+
+func TestListAndDelete(t *testing.T) {
+	var reqs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqs = append(reqs, r.Method+" "+r.URL.RequestURI()+" len="+r.Header.Get("Content-Length"))
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`[{"id":3,"time":1000,"timeEnd":61000,"text":"a","tags":["loadtest"]}]`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"message":"Annotation deleted"}`))
+	}))
+	defer srv.Close()
+
+	c := Client{BaseURL: srv.URL, Token: "tok"}
+	items, err := c.List(context.Background(), "loadtest", 50)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, Item{ID: 3, Time: 1000, TimeEnd: 61000, Text: "a", Tags: []string{"loadtest"}}, items[0])
+	require.NoError(t, c.Delete(context.Background(), 3))
+
+	assert.Equal(t, []string{
+		"GET /api/annotations?limit=50&tags=loadtest&type=annotation len=",
+		"DELETE /api/annotations/3 len=",
+	}, reqs)
+}

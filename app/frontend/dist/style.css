@@ -560,3 +560,54 @@ button.full { width: 100%; }
 .badge.busy .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--violet300); border-top-color: var(--violet500); animation: busy-spin .8s linear infinite; }
 @keyframes busy-spin { to { transform: rotate(360deg); } }
 .actions.busy button { pointer-events: none; opacity: .45; }
+
+/* 누른 버튼이 앱 호출을 기다리는 동안: 글자 옆에 도는 원. 아이콘 버튼은 아이콘을 돌린다. */
+button.is-busy { cursor: progress; }
+button.is-busy:not(.icon-only):not(.update-card button)::after {
+  content: ""; display: inline-block; width: 10px; height: 10px; margin-left: 6px; vertical-align: -1px;
+  border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: busy-spin .8s linear infinite;
+}
+.icon-only.is-busy > span, #refresh-now.spinning > span { display: inline-block; animation: busy-spin .8s linear infinite; }
+.toast.error { background: var(--red600); }
+
+/* 설정 · Grafana 구간 목록 */
+#annot-card > p.muted { margin: -6px 0 12px; }
+.annot-list { max-height: 360px; overflow: auto; margin: 0 -24px; }
+.annot-list th.check, .annot-list td.check { width: 28px; padding-right: 0; }
+.annot-list tbody tr { cursor: pointer; }
+.annot-list tbody tr:hover td { background: var(--grey50); }
+.annot-list tbody tr.on td { background: var(--violet50); }
+.annot-list td.name { max-width: 320px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; color: var(--grey900); }
+.annot-list td.open { color: var(--red600); font-weight: 600; }
+.annot-foot { margin-top: 12px; align-items: center; }
+.annot-sel { font-size: 13px; font-weight: 600; color: var(--violet500); }
+
+/* io 현황 플로팅 버튼과 패널. 어느 화면에서든 오른쪽 아래에 있다. */
+.io-fab {
+  position: fixed; right: 24px; bottom: 24px; z-index: 15; display: inline-flex; align-items: center; gap: 8px;
+  height: 44px; padding: 0 18px 0 16px; border: 0; border-radius: 999px; background: var(--grey900); color: var(--white);
+  font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; box-shadow: 0 8px 24px var(--shadow);
+}
+.io-fab b { font-weight: 700; }
+.io-fab i { width: 8px; height: 8px; border-radius: 50%; background: var(--green400); }
+.io-fab[data-level="warn"] i { background: var(--orange400); }
+.io-fab[data-level="crit"] i { background: var(--red400); }
+.io-fab[aria-expanded="true"] { background: var(--violet500); }
+.io-panel {
+  position: fixed; right: 24px; bottom: 80px; z-index: 15; width: 380px; max-height: calc(100vh - 120px); overflow: auto;
+  padding: 18px 20px 16px; border-radius: 20px; background: var(--white); box-shadow: 0 12px 40px var(--shadow);
+}
+.io-panel header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.io-panel header b { font-size: 16px; }
+.io-panel header small { color: var(--grey500); font-size: 12px; }
+.io-panel header .icon-only { width: 30px; height: 30px; }
+.io-panel-body { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.io-panel-body .card { margin: 0; display: flex; flex-direction: column; padding: 12px 14px; border-radius: 14px; background: var(--grey50); box-shadow: none; min-width: 0; }
+.io-panel-body .card .v { font-size: 13px; }
+.io-panel-body .card .v .pct { font-size: 18px; }
+.io-panel-body .card .sub { font-size: 11px; white-space: normal; }
+.io-panel-go { display: block; margin-top: 12px; color: var(--violet500); font-weight: 600; }
+.io-panel-body .card .meter { margin-top: auto; padding-top: 0; height: 6px; }
+.io-panel-body .card .v { margin: 4px 0 8px; }
+/* 플로팅 버튼이 화면 맨 아래 버튼·쪽 넘김을 가리지 않게 본문 아래에 자리를 둔다. */
+.content { padding-bottom: 72px; }
