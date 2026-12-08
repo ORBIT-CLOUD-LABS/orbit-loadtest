@@ -31,6 +31,8 @@ type Request struct {
 	Versions []string `json:"versions"`
 	SizeMB   int      `json:"sizeMb"`
 	Dir      string   `json:"dir"`
+	// Sign이 있으면 파일마다 불러 서명을 File에 넣는다. 실패하면 거기서 멈춘다.
+	Sign func(File) (keyID, signature string, err error) `json:"-"`
 }
 
 // File은 만든 펌웨어 한 개다.
@@ -41,6 +43,9 @@ type File struct {
 	Path    string `json:"path"`
 	Size    int64  `json:"size"`
 	SHA256  string `json:"sha256"`
+	// KeyID와 Signature는 Vault 서명 키 버전(v1)과 서명(base64)이다. 서명하지 않으면 빈 값이다.
+	KeyID     string `json:"keyId"`
+	Signature string `json:"signature"`
 }
 
 // Split은 쉼표·공백·줄바꿈으로 나누고 빈 값과 겹치는 값을 뺀다.
@@ -84,8 +89,9 @@ func (r Request) Validate() error {
 func FileName(model, version string) string { return model + "-" + version + ".bin" }
 
 // Generate는 차종×버전마다 파일을 Dir에 만들고, 같은 폴더에 목록 CSV
-// (firmware.csv: 차종, 버전, 파일, 크기, sha256)를 쓴다. 같은 이름이 있으면 덮어쓴다.
-// onFile은 파일 하나가 끝날 때마다 불린다.
+// (firmware.csv: 차종, 버전, 파일, 크기, sha256, 키 버전, 서명)를 쓴다. 같은 이름이
+// 있으면 덮어쓴다. onFile은 파일 하나가 끝날 때마다 불린다. 서명이 실패해도 그때까지
+// 만든 파일로 CSV를 쓰고 서명 오류를 돌려준다.
 func Generate(r Request, onFile func(done, total int, f File)) ([]File, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -101,18 +107,32 @@ func Generate(r Request, onFile func(done, total int, f File)) ([]File, error) {
 			if err != nil {
 				return files, err
 			}
+			if r.Sign != nil {
+				if f.KeyID, f.Signature, err = r.Sign(f); err != nil {
+					files = append(files, f)
+					if werr := WriteCSV(r.Dir, files); werr != nil {
+						return files, werr
+					}
+					return files, fmt.Errorf("%s 서명: %w", f.Name, err)
+				}
+			}
 			files = append(files, f)
 			if onFile != nil {
 				onFile(len(files), total, f)
 			}
 		}
 	}
+	return files, WriteCSV(r.Dir, files)
+}
+
+// WriteCSV는 dir/firmware.csv에 목록을 쓴다. 서명(base64)에는 쉼표가 없다.
+func WriteCSV(dir string, files []File) error {
 	var b strings.Builder
-	b.WriteString("model,version,file,size,sha256\n")
+	b.WriteString("model,version,file,size,sha256,keyId,signature\n")
 	for _, f := range files {
-		fmt.Fprintf(&b, "%s,%s,%s,%d,%s\n", f.Model, f.Version, f.Name, f.Size, f.SHA256)
+		fmt.Fprintf(&b, "%s,%s,%s,%d,%s,%s,%s\n", f.Model, f.Version, f.Name, f.Size, f.SHA256, f.KeyID, f.Signature)
 	}
-	return files, os.WriteFile(filepath.Join(r.Dir, "firmware.csv"), []byte(b.String()), 0o644)
+	return os.WriteFile(filepath.Join(dir, "firmware.csv"), []byte(b.String()), 0o644)
 }
 
 func write(dir, model, version string, size int64) (File, error) {

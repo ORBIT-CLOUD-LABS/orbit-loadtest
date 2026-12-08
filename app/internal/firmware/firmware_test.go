@@ -54,3 +54,27 @@ func TestValidate(t *testing.T) {
 		assert.Error(t, r.Validate(), name)
 	}
 }
+
+func TestGenerateSign(t *testing.T) {
+	dir := t.TempDir()
+	r := Request{Models: []string{"SONATA"}, Versions: []string{"1.1.0", "1.2.0"}, SizeMB: 1, Dir: dir,
+		Sign: func(f File) (string, string, error) { return "v1", "sig-" + f.Version, nil }}
+	files, err := Generate(r, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "v1", files[1].KeyID)
+	assert.Equal(t, "sig-1.2.0", files[1].Signature)
+	csv, err := os.ReadFile(filepath.Join(dir, "firmware.csv"))
+	require.NoError(t, err)
+	assert.Contains(t, string(csv), "model,version,file,size,sha256,keyId,signature\n")
+	assert.Contains(t, string(csv), ","+files[0].SHA256+",v1,sig-1.1.0\n")
+
+	// 서명이 실패하면 거기서 멈추고, 만든 파일까지 CSV에 남긴다
+	r.Dir = t.TempDir()
+	r.Sign = func(File) (string, string, error) { return "", "", assert.AnError }
+	files, err = Generate(r, nil)
+	require.ErrorIs(t, err, assert.AnError)
+	require.Len(t, files, 1)
+	csv, err = os.ReadFile(filepath.Join(r.Dir, "firmware.csv"))
+	require.NoError(t, err)
+	assert.Contains(t, string(csv), "SONATA-1.1.0.bin")
+}
