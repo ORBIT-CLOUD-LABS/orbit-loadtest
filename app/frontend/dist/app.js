@@ -601,6 +601,17 @@ function countBadges(m, classOf) {
   return keys.length ? keys.map((k) => `<span class="badge ${classOf ? classOf(k) : ""}">${esc(k || "-")} ${m[k].toLocaleString()}</span>`).join(" ") : `<span class="muted">-</span>`;
 }
 
+// 묶음 멈추기·켜기·지우기가 도는 동안 묶음 카드에 보일 말이다. 2,500대를 멈추면 몇 분 걸리고,
+// 그동안 아직 도는 차량은 체크인을 계속하므로 진행 중임을 카드에 남긴다.
+const BUSY_TEXT = { stop: "멈추는 중", start: "켜는 중", delete: "지우는 중" };
+state.busy = {};
+function busyBadge(b) {
+  const act = state.busy[b.name];
+  if (!act) return "";
+  const left = act === "stop" ? ` · 실행 ${b.running.toLocaleString()} 남음` : "";
+  return `<span class="badge busy"><i class="spin" aria-hidden="true"></i>${BUSY_TEXT[act]}${left}</span>`;
+}
+
 function renderBatches(batches) {
   $("#batch-head").textContent = batches.length ? `묶음 ${batches.length}개` : "묶음";
   if (!batches.length) {
@@ -618,7 +629,8 @@ function renderBatches(batches) {
         <b>${esc(b.name)}</b>
         ${badge(`실행 ${b.running.toLocaleString()} / ${b.total.toLocaleString()}${launching}`, b.running === b.total ? "ok" : "warn")}
         ${b.restarts ? badge(`재시작 ${b.restarts}`, "warn") : ""}
-        <span class="actions" data-batch="${esc(b.name)}">
+        ${busyBadge(b)}
+        <span class="actions${state.busy[b.name] ? " busy" : ""}" data-batch="${esc(b.name)}">
           <button data-act="report">결과 요약</button>
           <button data-act="stop">멈추기</button>
           <button data-act="start">켜기</button>
@@ -644,7 +656,11 @@ async function batchAction(batch, act, btn) {
   if (act === "stop" && !(await ask(`${batch}의 컨테이너를 모두 멈출까요? 상태와 받은 펌웨어는 남습니다.`, "멈추기"))) return;
   if (act === "delete" && !(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없습니다.`, "지우기"))) return;
   if (btn) btn.disabled = true;
-  alertMsg(msg, `${batch} 처리 중…`);
+  if (BUSY_TEXT[act]) {
+    state.busy[batch] = act;
+    if (state.snapshot) renderBatches(state.snapshot.batches || []);
+  }
+  alertMsg(msg, `${batch} ${BUSY_TEXT[act] || "처리 중"}…`);
   try {
     if (act === "stop") await api().StopBatch(batch);
     if (act === "start") await api().StartBatch(batch);
@@ -662,7 +678,13 @@ async function batchAction(batch, act, btn) {
     }
     alertMsg(msg, `${batch} ${act === "stop" ? "멈춤" : "켜짐"}`);
     refresh();
-  } catch (e) { alertMsg(msg, errText(e), true); } finally { if (btn) btn.disabled = false; }
+  } catch (e) { alertMsg(msg, errText(e), true); } finally {
+    if (btn) btn.disabled = false;
+    if (state.busy[batch]) {
+      delete state.busy[batch];
+      if (state.snapshot) renderBatches(state.snapshot.batches || []);
+    }
+  }
 }
 
 function renderBatchOptions(batches) {
@@ -926,6 +948,12 @@ const HEAT = [
   { k: "bad", label: "실패", color: "var(--red400)" },
   { k: "unk", label: "상태 모름", color: "var(--grey400)", optional: true },
 ];
+// 범례에 올리면 보이는 설명이다. 성공·실패와 꺼짐이 겹쳐 세어지는 것을 알린다.
+const HEAT_NOTE = {
+  off: "멈춘 차량입니다. 마지막 결과가 있으면 그 색 위에 빗금을 긋습니다",
+  ok: "멈춘 차량의 마지막 결과도 셉니다",
+  bad: "멈춘 차량의 마지막 결과도 셉니다",
+};
 const HEAT_BY_KEY = Object.fromEntries(HEAT.map((h) => [h.k, h]));
 const STATUS_TEXT = { IDLE: "대기", DOWNLOADING: "다운로드 중", INSTALLING: "설치 중", UNKNOWN: "상태 모름" };
 const CONTAINER_TEXT = { created: "생성 중", restarting: "재시작 중", exited: "꺼짐", dead: "꺼짐", paused: "일시 정지", removing: "지우는 중" };
@@ -937,10 +965,14 @@ function heatStyle(h) {
   return `--h:${h.color || "transparent"}${h.ring ? `;box-shadow:inset 0 0 0 1.5px ${h.ring}` : ""}`;
 }
 
+// heatKind는 칸 종류다. 꺼진 차량은 볼륨에 남은 마지막 상태를 함께 본다(heatStopped).
 function heatKind(v) {
   if (v.container === "created") return "created";
   if (v.container === "restarting") return "restarting";
   if (v.container !== "running") return "off";
+  return heatState(v);
+}
+function heatState(v) {
   if (v.status === "DOWNLOADING") return "down";
   if (v.status === "INSTALLING") return "inst";
   if (v.lastResult === "FAILED") return "bad";
@@ -948,6 +980,21 @@ function heatKind(v) {
   if (!v.status || v.status === "UNKNOWN") return "unk";
   return "idle";
 }
+// heatStopped는 꺼진 차량의 마지막 결과·진행 상태다. 대기·상태 모름이면 ""이다.
+// 성공·실패는 범례 대수에도 더해 멈춘 뒤에도 결과를 셀 수 있게 하고, 다운로드·설치 중에
+// 꺼진 차량은 색만 남긴다(진행 중 대수에는 넣지 않는다).
+function heatStopped(v) {
+  const k = heatState(v);
+  return ["down", "inst", "ok", "bad"].includes(k) ? k : "";
+}
+// 꺼진 칸은 마지막 상태 색 위에 빗금을 긋는다. 상태가 없으면 꺼짐 기본 모양이다.
+const STOPPED_STRIPE = "linear-gradient(to top right, transparent calc(50% - .75px), var(--grey700) calc(50% - .75px), var(--grey700) calc(50% + .75px), transparent calc(50% + .75px))";
+function heatCellStyle(v, k) {
+  const last = k === "off" ? heatStopped(v) : "";
+  if (!last) return heatStyle(HEAT_BY_KEY[k]);
+  return heatStyle({ color: `${STOPPED_STRIPE}, ${HEAT_BY_KEY[last].color}`, ring: "var(--grey500)" });
+}
+
 // slotOf는 차량 ID 끝 번호(1부터)를 칸 자리로 쓴다. 번호를 못 읽으면 0이다.
 function slotOf(id) {
   const n = parseInt(String(id).split("-").pop(), 10);
@@ -1001,8 +1048,12 @@ function renderHeatmap(card) {
       }
       const k = heatKind(v);
       const on = match(v);
-      if (on) counts[k]++;
-      html.push(`<i class="${on ? "" : "dim"}" style="${heatStyle(HEAT_BY_KEY[k])}" data-i="${idx}"></i>`);
+      if (on) {
+        counts[k]++;
+        const last = k === "off" ? heatStopped(v) : "";
+        if (last === "ok" || last === "bad") counts[last]++;
+      }
+      html.push(`<i class="${on ? "" : "dim"}" style="${heatCellStyle(v, k)}" data-i="${idx}"></i>`);
     }
     const launching = size > b.total ? " · 띄우는 중" : "";
     rows.push(`<div class="heat-row"><div class="lab"><b title="${esc(b.name)}">${esc(b.name)}</b>
@@ -1011,7 +1062,7 @@ function renderHeatmap(card) {
   }
   state.heat[scope] = cells;
   card.querySelector(".heat-legend").innerHTML = HEAT.filter((h) => !h.optional || counts[h.k] > 0).map((h) =>
-    `<span><i class="${h.k === "empty" ? "vacant" : ""}" style="${heatStyle(h)}"></i>${h.label} <b>${counts[h.k].toLocaleString()}</b></span>`).join("");
+    `<span${HEAT_NOTE[h.k] ? ` title="${HEAT_NOTE[h.k]}"` : ""}><i class="${h.k === "empty" ? "vacant" : ""}" style="${heatStyle(h)}"></i>${h.label} <b>${counts[h.k].toLocaleString()}</b></span>`).join("");
   card.querySelector(".heat-body").innerHTML = rows.length ? rows.join("") : `<p class="heat-empty">띄운 차량이 없습니다</p>`;
 }
 
@@ -1019,7 +1070,8 @@ function heatTipHTML(c) {
   const now = state.snapshot?.host?.time || 0;
   if (!c.v) return `<b>${esc(c.batch)} · ${c.slot.toLocaleString()}번 자리</b><div class="dim">아직 안 뜸</div>`;
   const v = c.v;
-  const st = v.container === "running" ? STATUS_TEXT[v.status || "UNKNOWN"] || v.status : CONTAINER_TEXT[v.container] || v.container || "컨테이너 없음";
+  const last = v.container !== "running" && v.status ? ` (마지막 ${STATUS_TEXT[v.status] || v.status})` : "";
+  const st = v.container === "running" ? STATUS_TEXT[v.status || "UNKNOWN"] || v.status : `${CONTAINER_TEXT[v.container] || v.container || "컨테이너 없음"}${last}`;
   const ver = v.targetVersion && v.targetVersion !== v.currentVersion
     ? `${esc(v.currentVersion || "-")} → ${esc(v.targetVersion)}` : esc(v.currentVersion || "-");
   const result = v.lastResult === "FAILED" ? ` · 실패 ${esc(v.failureReason || "")}` : v.lastResult === "SUCCEEDED" ? " · 마지막 업데이트 성공" : "";
@@ -1482,10 +1534,14 @@ $("#sshkey-register").addEventListener("click", async () => {
 async function checkUpdate(manual = false) {
   const ver = $("#version-check");
   const btn = $("#update-btn");
-  if (manual) ver.textContent = "확인 중…";
+  // 위 줄은 상태(최신·확인 중·확인 실패), 아래 줄은 버전이다. 새 버전이 있으면 상태 줄은 비운다.
+  const show = (state, v) => {
+    ver.innerHTML = `${state ? `<span class="ver-state">${esc(state)}</span>` : ""}<span class="ver-num mono">${esc(v)}</span>`;
+  };
+  if (manual) show("확인 중…", ver.querySelector(".ver-num")?.textContent || "v-");
   try {
     const u = await api().CheckUpdate();
-    ver.textContent = `v${u.current}${u.available ? "" : " · 최신"}`;
+    show(u.available ? "" : "최신", `v${u.current}`);
     ver.title = `최신 v${u.latest}. 눌러서 다시 확인`;
     $("#update-card").hidden = !u.available;
     $("#update-versions").textContent = `v${u.current} → v${u.latest}`;
@@ -1493,7 +1549,7 @@ async function checkUpdate(manual = false) {
     btn.dataset.latest = u.latest;
     btn.dataset.current = u.current;
   } catch (e) {
-    ver.textContent = `v${await api().AppVersion().catch(() => "-")} · 확인 실패`;
+    show("확인 실패", `v${await api().AppVersion().catch(() => "-")}`);
     ver.title = errText(e);
   }
 }

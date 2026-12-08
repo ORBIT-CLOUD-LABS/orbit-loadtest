@@ -89,7 +89,9 @@ nav button.active { background: var(--violet50); color: var(--violet700); font-w
 .update-card button { height: 38px; border: 0; border-radius: 10px; background: var(--white); color: var(--violet700); font: inherit; font-weight: 600; cursor: pointer; }
 .update-card button:hover { filter: brightness(.97); }
 .version-row { display: flex; align-items: center; justify-content: space-between; }
-.version-row .version { border: 0; background: none; padding: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--grey900); cursor: pointer; }
+.version-row .version { border: 0; background: none; padding: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--grey900); cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
+.version .ver-state { font-size: 12px; font-weight: 600; color: var(--grey600); }
+.version .ver-num { font-size: 13px; font-weight: 600; color: var(--grey900); white-space: nowrap; }
 .link-quiet { border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--grey500); cursor: pointer; }
 .link-quiet:hover { color: var(--grey700); }
 
@@ -106,7 +108,8 @@ nav button.active { background: var(--violet50); color: var(--violet700); font-w
 .app.collapsed .update-card button::before { content: "↑"; font-size: 18px; font-weight: 700; color: var(--violet700); }
 .app.collapsed .update-card button::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--violet500); }
 .app.collapsed .version-row { justify-content: center; }
-.app.collapsed .version-row .version { font-size: 10px; }
+.app.collapsed .version-row .version { align-items: center; text-align: center; }
+.app.collapsed .version .ver-state, .app.collapsed .version .ver-num { font-size: 10px; }
 
 .content { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -551,3 +554,9 @@ button.full { width: 100%; }
 .watch-row.over .watch-top b { color: var(--red600); }
 .run-log { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; font-size: 13px; max-height: 320px; overflow: auto; }
 .run-log .muted { font-variant-numeric: tabular-nums; margin-right: 8px; }
+
+/* 묶음 멈추기·켜기·지우기 진행 표시. 도는 동안 같은 묶음의 버튼은 막는다. */
+.badge.busy { gap: 6px; background: var(--violet50); color: var(--violet700); }
+.badge.busy .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--violet300); border-top-color: var(--violet500); animation: busy-spin .8s linear infinite; }
+@keyframes busy-spin { to { transform: rotate(360deg); } }
+.actions.busy button { pointer-events: none; opacity: .45; }
