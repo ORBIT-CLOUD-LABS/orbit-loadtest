@@ -23,6 +23,8 @@ type Config struct {
 	NetshootImage  string `json:"netshootImage"`
 	EnvFile        string `json:"envFile"`
 	ReportDir      string `json:"reportDir"`
+	// FirmwareDir는 설정의 펌웨어 만들기가 파일을 저장하는 Mac 폴더다.
+	FirmwareDir    string `json:"firmwareDir"`
 	RefreshSeconds int    `json:"refreshSeconds"`
 	// DefaultMix는 띄우기 화면의 차량 분포 기본값이다.
 	DefaultMix []fleet.MixEntry `json:"defaultMix"`
@@ -40,6 +42,7 @@ func DefaultConfig() Config {
 		NetshootImage:  "nicolaka/netshoot:v0.17",
 		EnvFile:        "/etc/orbit-loadtest/agent.env",
 		ReportDir:      filepath.Join(home, "Documents", "orbit-loadtest"),
+		FirmwareDir:    filepath.Join(home, "Downloads", "orbit-firmware"),
 		RefreshSeconds: DefaultRefreshSeconds,
 		DefaultMix:     []fleet.MixEntry{DefaultMixEntry()},
 	}
@@ -83,6 +86,9 @@ func (s Store) LoadConfig() (Config, error) {
 	}
 	if c.OTAURL == "" {
 		c.OTAURL = DefaultConfig().OTAURL
+	}
+	if c.FirmwareDir == "" {
+		c.FirmwareDir = DefaultConfig().FirmwareDir
 	}
 	if len(c.DefaultMix) == 0 {
 		c.DefaultMix = []fleet.MixEntry{DefaultMixEntry()}
