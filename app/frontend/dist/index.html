@@ -53,7 +53,7 @@
         <select id="refresh-every" aria-label="현황 갱신 주기">
           <option value="5">5초마다</option><option value="30">30초마다</option><option value="60">1분마다</option><option value="120">2분마다</option><option value="300">5분마다</option>
         </select>
-        <button id="refresh-now" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신">↻</button>
+        <button id="refresh-now" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신"><span>↻</span></button>
       </div>
       <button id="annot-btn" class="annot" title="Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작하거나 마감">구간 시작</button>
       <button id="head-launch" class="primary" data-goto="launch" hidden>차량 띄우기</button>
@@ -395,6 +395,18 @@
               <button type="button" id="admin-token-save">바꾸기</button>
             </div>
           </div>
+          <div class="card" id="annot-card">
+            <div class="card-head"><h3>Grafana 구간</h3><span id="annot-count" class="badge" hidden></span><span class="spacer"></span><button type="button" id="annot-load" class="weak">불러오기</button></div>
+            <p class="muted small">이 앱이 남긴 loadtest 태그 구간을 최근 순으로 불러옵니다. 고른 구간은 Grafana에서 지워지고 되돌릴 수 없습니다.</p>
+            <div class="annot-list" id="annot-list" hidden>
+              <table><thead><tr><th class="check"><input type="checkbox" id="annot-all" aria-label="모두 고르기"></th><th>이름</th><th>구간</th><th>길이</th></tr></thead><tbody></tbody></table>
+            </div>
+            <div class="row annot-foot" id="annot-foot" hidden>
+              <span id="annot-sel" class="annot-sel">0개 선택됨</span><span class="spacer"></span>
+              <button type="button" id="annot-delete" class="danger" disabled>고른 구간 지우기</button>
+            </div>
+            <p id="annot-msg" class="msg"></p>
+          </div>
           <div class="card">
             <div class="card-head"><h3>실행 환경</h3></div>
             <label class="set-row">agent 이미지 <input name="agentImage"></label>
@@ -517,6 +529,14 @@
     </div>
   </div>
   <div id="heat-tip" class="heat-tip" hidden></div>
+  <section id="io-panel" class="io-panel" hidden aria-label="io 현황">
+    <header><b>io 현황</b><small id="io-panel-time"></small><span class="spacer"></span>
+      <button type="button" id="io-panel-refresh" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신"><span>↻</span></button>
+      <button type="button" id="io-panel-close" class="icon-only" title="닫기" aria-label="닫기"><span>✕</span></button></header>
+    <div id="io-panel-body" class="io-panel-body"></div>
+    <button type="button" class="link-quiet io-panel-go" data-goto="home">홈에서 자세히 보기 ›</button>
+  </section>
+  <button type="button" id="io-fab" class="io-fab" title="io 현황 보기" aria-expanded="false" aria-controls="io-panel"><i aria-hidden="true"></i><b>io</b><span id="io-fab-text">연결 중</span></button>
   <div id="toast" class="toast" hidden role="alert"></div>
 
   <script src="app.js"></script>
