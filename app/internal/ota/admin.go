@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -95,25 +98,31 @@ type envelope struct {
 
 func (c Client) call(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
+	ct := ""
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
 			return err
 		}
-		rd = bytes.NewReader(b)
+		rd, ct = bytes.NewReader(b), "application/json"
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, rd)
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{Timeout: 30 * time.Second}
+	}
+	return c.send(ctx, hc, method, path, rd, ct, out)
+}
+
+// send는 요청을 보내고 공통 응답을 풀어 out에 넣는다.
+func (c Client) send(ctx context.Context, hc *http.Client, method, path string, body io.Reader, contentType string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, body)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	hc := c.HTTP
-	if hc == nil {
-		hc = &http.Client{Timeout: 30 * time.Second}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -146,6 +155,59 @@ func (c Client) Artifacts(ctx context.Context, model string) ([]Artifact, error)
 	}
 	err := c.call(ctx, http.MethodGet, "/api/v1/admin/artifacts"+q, nil, &out)
 	return out.Artifacts, err
+}
+
+// NewArtifact는 펌웨어 등록 요청이다. Path의 파일을 그대로 올린다.
+type NewArtifact struct {
+	Path      string
+	Model     string
+	Version   string
+	SHA256    string
+	KeyID     string
+	Signature string
+}
+
+// RegisterArtifact는 펌웨어 파일을 서버(Origin)에 올리고 등록한다. 파일은 메모리에
+// 다 올리지 않고 흘려 보낸다. 크기가 GB 단위일 수 있어 시간 제한은 ctx로만 둔다.
+func (c Client) RegisterArtifact(ctx context.Context, a NewArtifact) (int64, error) {
+	f, err := os.Open(a.Path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	go func() {
+		err := func() error {
+			for _, kv := range [][2]string{{"model", a.Model}, {"version", a.Version}, {"sha256", a.SHA256}, {"keyId", a.KeyID}, {"signature", a.Signature}} {
+				if kv[1] == "" {
+					continue
+				}
+				if err := mw.WriteField(kv[0], kv[1]); err != nil {
+					return err
+				}
+			}
+			part, err := mw.CreateFormFile("file", filepath.Base(a.Path))
+			if err != nil {
+				return err
+			}
+			if _, err := io.Copy(part, f); err != nil {
+				return err
+			}
+			return mw.Close()
+		}()
+		pw.CloseWithError(err)
+	}()
+	hc := c.HTTP
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	var out struct {
+		ArtifactID int64 `json:"artifactId"`
+	}
+	err = c.send(ctx, hc, http.MethodPost, "/api/v1/admin/artifacts", pr, mw.FormDataContentType(), &out)
+	pr.Close()
+	return out.ArtifactID, err
 }
 
 // RegisterCampaign은 캠페인을 등록하고 번호를 돌려준다.

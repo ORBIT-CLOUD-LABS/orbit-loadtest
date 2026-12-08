@@ -78,3 +78,18 @@ func TestGenerateSign(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(csv), "SONATA-1.1.0.bin")
 }
+
+func TestReadCSV(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "firmware.csv")
+	require.NoError(t, os.WriteFile(path, []byte("model,version,file,size,sha256,keyId,signature\r\nSONATA,1.1.0,SONATA-1.1.0.bin,10485760,abc,v1,sig==\r\nVENUE,1.2.0,VENUE-1.2.0.bin,5,def\r\n"), 0o644))
+	files, err := ReadCSV(path)
+	require.NoError(t, err)
+	require.Len(t, files, 2)
+	assert.Equal(t, File{Model: "SONATA", Version: "1.1.0", Name: "SONATA-1.1.0.bin", Path: filepath.Join(dir, "SONATA-1.1.0.bin"), Size: 10485760, SHA256: "abc", KeyID: "v1", Signature: "sig=="}, files[0])
+	assert.Empty(t, files[1].Signature)
+
+	require.NoError(t, os.WriteFile(path, []byte("a,b\n1,2\n"), 0o644))
+	_, err = ReadCSV(path)
+	assert.Error(t, err)
+}
