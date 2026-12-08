@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -536,6 +537,57 @@ func (a *App) EndAnnotation() error {
 		return err
 	}
 	return a.store.ClearOpenAnnotation()
+}
+
+// annotationTag는 이 앱이 남기는 구간의 태그다. 목록·삭제도 이 태그만 다룬다.
+const annotationTag = "loadtest"
+
+// annotationListLimit는 설정 화면에서 한 번에 불러오는 구간 수다.
+const annotationListLimit = 200
+
+// ListAnnotations는 Grafana에 남은 loadtest 구간을 최근 것부터 읽는다.
+func (a *App) ListAnnotations() ([]grafana.Item, error) {
+	g, ok := a.grafana()
+	if !ok {
+		return nil, fmt.Errorf("설정에 Grafana 토큰이 없다")
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	return g.List(ctx, annotationTag, annotationListLimit)
+}
+
+// DeleteAnnotations는 고른 구간을 Grafana에서 지우고 지운 수를 돌려준다. 하나가
+// 실패해도 나머지는 지우고, 실패는 모아서 알린다. 지운 것 중에 앱이 열어 둔
+// 구간이 있으면 앱의 기억도 지워 위쪽 버튼이 구간 시작으로 돌아간다.
+func (a *App) DeleteAnnotations(ids []int64) (int, error) {
+	g, ok := a.grafana()
+	if !ok {
+		return 0, fmt.Errorf("설정에 Grafana 토큰이 없다")
+	}
+	open, hasOpen, err := a.store.OpenAnnotation()
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	defer cancel()
+	deleted := 0
+	var fails []string
+	for _, id := range ids {
+		if err := g.Delete(ctx, id); err != nil {
+			fails = append(fails, fmt.Sprintf("%d: %v", id, err))
+			continue
+		}
+		deleted++
+		if hasOpen && open.ID == strconv.FormatInt(id, 10) {
+			if err := a.store.ClearOpenAnnotation(); err != nil {
+				fails = append(fails, fmt.Sprintf("%d: 앱의 열린 구간 기억 지우기 실패: %v", id, err))
+			}
+		}
+	}
+	if len(fails) > 0 {
+		return deleted, fmt.Errorf("%d개 실패: %s", len(fails), strings.Join(fails, "; "))
+	}
+	return deleted, nil
 }
 
 // ---- 로그 ----

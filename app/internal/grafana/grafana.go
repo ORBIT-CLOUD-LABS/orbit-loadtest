@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -49,15 +50,45 @@ func (c Client) SetEnd(ctx context.Context, id string, end time.Time) error {
 	return c.do(ctx, http.MethodPatch, "/api/annotations/"+id, annotation{TimeEnd: end.UnixMilli()}, nil)
 }
 
+// Item은 Grafana에 남은 annotation 하나다. 시각은 유닉스 밀리초이고, TimeEnd가
+// Time과 같으면 끝을 정하지 않은(열린) 구간이다.
+type Item struct {
+	ID      int64    `json:"id"`
+	Time    int64    `json:"time"`
+	TimeEnd int64    `json:"timeEnd"`
+	Text    string   `json:"text"`
+	Tags    []string `json:"tags"`
+}
+
+// List는 tag가 붙은 annotation을 최근 것부터 limit개까지 읽는다.
+func (c Client) List(ctx context.Context, tag string, limit int) ([]Item, error) {
+	q := url.Values{"tags": {tag}, "limit": {strconv.Itoa(limit)}, "type": {"annotation"}}
+	var out []Item
+	if err := c.do(ctx, http.MethodGet, "/api/annotations?"+q.Encode(), nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Delete는 annotation 하나를 지운다. 되돌릴 수 없다.
+func (c Client) Delete(ctx context.Context, id int64) error {
+	return c.do(ctx, http.MethodDelete, "/api/annotations/"+strconv.FormatInt(id, 10), nil, nil)
+}
+
 func (c Client) do(ctx context.Context, method, path string, body, out any) error {
 	if c.BaseURL == "" || c.Token == "" {
 		return fmt.Errorf("Grafana 주소나 토큰이 없다")
 	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return err
+	// 읽기·지우기는 본문 없이 보낸다.
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(data)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, payload)
 	if err != nil {
 		return err
 	}
