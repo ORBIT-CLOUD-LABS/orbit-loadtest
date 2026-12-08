@@ -25,7 +25,7 @@
       <div id="update-card" class="update-card" hidden>
         <p class="update-head"><i aria-hidden="true"></i>새 버전 감지됨</p>
         <p id="update-versions" class="update-ver mono"></p>
-        <button id="update-btn" type="button">업데이트 및 재시작</button>
+        <button id="update-btn" type="button" title="새 버전으로 업데이트하고 다시 시작">업데이트 및 재시작</button>
       </div>
       <div class="version-row">
         <button id="version-check" class="version" title="눌러서 업데이트 확인">v-</button>
@@ -266,8 +266,12 @@
           </div>
           <div class="col-side">
             <div class="card">
-              <div class="card-head"><h3>캠페인 대시보드에 등록</h3></div>
-              <p class="muted small">CSV 한 줄에 파일 하나: model, version, 파일, size, sha256, keyId, signature. 대시보드 펌웨어 등록에 그대로 넣습니다. 차종·버전 표기가 만든 값과 같아야 서명이 맞습니다.</p>
+              <div class="card-head"><h3>서버에 등록</h3></div>
+              <p class="muted small">만든 파일을 OTA 서버에 바로 올립니다. 파일·차종·버전·sha256·서명·키 버전을 함께 보내고, 이미 등록된 차종·버전은 건너뜁니다. OTA 관리자 토큰이 필요합니다.</p>
+              <button type="button" id="fw-register" class="primary full" disabled>만든 파일 서버에 등록</button>
+              <button type="button" id="fw-register-csv" class="weak full" style="margin-top:8px">firmware.csv 골라 등록</button>
+              <p id="fw-reg-msg" class="msg"></p>
+              <p class="muted small" style="margin-top:12px">등록하면 표에 '서버 등록됨'이 붙고, 캠페인 → 만들기의 실행 전 확인이 통과합니다.</p>
             </div>
           </div>
         </div>
@@ -275,7 +279,7 @@
           <div class="card-head"><h3 id="fw-count">만든 파일</h3><span id="fw-signed" class="badge ok" hidden>서명됨</span><span class="spacer"></span><button type="button" id="fw-csv" class="weak">CSV 내보내기 · 서명 포함</button></div>
           <div class="fw-table">
             <table id="fw-files" class="dense">
-              <thead><tr><th>파일</th><th>차종</th><th>버전</th><th>크기</th><th>sha256</th><th>키 버전</th><th>서명</th></tr></thead>
+              <thead><tr><th>파일</th><th>차종</th><th>버전</th><th>크기</th><th>sha256</th><th>키 버전</th><th>서명</th><th>서버</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>

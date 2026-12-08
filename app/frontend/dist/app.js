@@ -180,6 +180,9 @@ function tip(text) {
   t.textContent = "?";
   t.dataset.tip = text;
   t.setAttribute("aria-label", text);
+  const place = () => { t.dataset.side = t.getBoundingClientRect().left > window.innerWidth / 2 ? "left" : "right"; };
+  t.addEventListener("mouseenter", place);
+  t.addEventListener("focus", place);
   return t;
 }
 function addHelpTips() {
@@ -1256,14 +1259,21 @@ $("#fw-make").addEventListener("click", async () => {
   const sign = $("#fw-sign").checked;
   try {
     const files = await api().GenerateFirmware(models, versions, size, $("#fw-dir").value.trim(), sign);
+    fwServer = {};
     showFirmware(files);
+    refreshFwServer();
     alertMsg("#fw-msg", `${files.length}개 만들어짐${sign ? " · 서명됨" : ""}. 목록은 같은 폴더의 firmware.csv`);
   } catch (e) {
     alertMsg("#fw-msg", errText(e), true);
   } finally { btn.disabled = false; state.config = await api().GetConfig().catch(() => state.config); }
 });
+let fwFiles = [];
+let fwServer = {};
 function showFirmware(files) {
+  fwFiles = files;
   fwLast = files.length ? files[files.length - 1].path : "";
+  $("#fw-register").disabled = !files.length;
+  $("#fw-register").textContent = files.length ? `만든 파일 서버에 등록 (${files.length}개)` : "만든 파일 서버에 등록";
   $("#fw-reveal").disabled = !fwLast;
   // 값 칸 안에 앞부분과 복사 버튼을 함께 둬서 표가 카드 폭을 넘지 않게 한다.
   const copyCell = (i, k, n) => {
@@ -1273,7 +1283,7 @@ function showFirmware(files) {
   };
   const tb = $("#fw-files tbody");
   tb.innerHTML = files.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${esc(f.model)}</td><td>${esc(f.version)}</td><td class="num">${bytes(f.size)}</td>
-    ${copyCell(i, "sha256", 12)}<td>${esc(f.keyId || "-")}</td>${copyCell(i, "signature", 12)}</tr>`).join("");
+    ${copyCell(i, "sha256", 12)}<td>${esc(f.keyId || "-")}</td>${copyCell(i, "signature", 12)}<td>${fwServerBadge(f)}</td></tr>`).join("");
   tb.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
     const ok = await window.runtime.ClipboardSetText(files[b.dataset.copy][b.dataset.k]);
     b.textContent = ok === false ? "복사 실패" : "복사됨";
@@ -1283,6 +1293,56 @@ function showFirmware(files) {
   $("#fw-count").textContent = `만든 파일 ${files.length}개`;
   $("#fw-signed").hidden = !files.length || !files.every((f) => f.signature);
 }
+// fwServerBadge는 서버 등록 상태다. 아직 모르면(토큰 없음·조회 전) 비워 둔다.
+function fwServerBadge(f) {
+  const v = fwServer[`${f.model} ${f.version}`];
+  if (v === undefined) return "";
+  if (v === true) return `<span class="badge ok">서버 등록됨</span>`;
+  if (v === false) return `<span class="badge">등록 안 됨</span>`;
+  return `<span class="badge bad" title="${esc(v)}">실패</span>`;
+}
+async function refreshFwServer() {
+  if (!fwFiles.length) return;
+  try {
+    const m = await api().FirmwareServerStatus(fwFiles);
+    fwServer = {};
+    for (const f of fwFiles) fwServer[`${f.model} ${f.version}`] = !!m[`${f.model} ${f.version}`];
+  } catch { fwServer = {}; }
+  showFirmware(fwFiles);
+}
+window.runtime.EventsOn("firmware:register", (p) => {
+  if (p.done < p.total) alertMsg("#fw-reg-msg", `올리는 중… ${p.done + 1} / ${p.total}개 (${p.name})`);
+});
+async function registerFirmware(files) {
+  const todo = files.filter((f) => fwServer[`${f.model} ${f.version}`] !== true);
+  if (!todo.length) { alertMsg("#fw-reg-msg", "모두 이미 서버에 등록되어 있습니다"); return; }
+  const total = todo.reduce((n, f) => n + f.size, 0);
+  if (!(await ask(`${todo.length}개(${bytes(total)})를 OTA 서버에 등록합니까? 이미 등록된 차종·버전은 건너뜁니다.`, "등록"))) return;
+  const btns = [$("#fw-register"), $("#fw-register-csv")];
+  btns.forEach((b) => { b.disabled = true; });
+  alertMsg("#fw-reg-msg", "올리는 중…");
+  try {
+    const res = await api().RegisterFirmware(files);
+    for (const r of res) fwServer[`${r.model} ${r.version}`] = r.state === "failed" ? (r.error || "실패") : true;
+    const n = (s) => res.filter((r) => r.state === s).length;
+    const failed = res.filter((r) => r.state === "failed");
+    alertMsg("#fw-reg-msg", `등록됨 ${n("registered")}개 · 건너뜀 ${n("skipped")}개 · 실패 ${failed.length}개${failed.length ? ` (${failed[0].name}: ${failed[0].error})` : ""}`, failed.length > 0);
+    showFirmware(fwFiles);
+  } catch (e) {
+    alertMsg("#fw-reg-msg", errText(e), true);
+  } finally { btns.forEach((b) => { b.disabled = false; }); $("#fw-register").disabled = !fwFiles.length; }
+}
+$("#fw-register").addEventListener("click", () => registerFirmware(fwFiles));
+$("#fw-register-csv").addEventListener("click", async () => {
+  try {
+    const files = await api().FirmwareFromCSV();
+    if (!files?.length) return;
+    fwServer = {};
+    showFirmware(files);
+    await refreshFwServer();
+    await registerFirmware(files);
+  } catch (e) { alertMsg("#fw-reg-msg", errText(e), true); }
+});
 $("#fw-reveal").addEventListener("click", () => api().RevealInFinder(fwLast).catch((e) => alertMsg("#fw-msg", errText(e), true)));
 // 서명은 파일마다 다르다. 만든 폴더의 firmware.csv(서명 포함)를 Finder에서 고른 곳에 저장한다.
 $("#fw-csv").addEventListener("click", async () => {
