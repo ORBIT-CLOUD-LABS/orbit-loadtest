@@ -1,0 +1,336 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/keychain"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
+)
+
+// scenarioTick은 시나리오 실행기가 진행을 읽는 주기다.
+const scenarioTick = 15 * time.Second
+
+// snapshotFresh는 화면 갱신으로 읽어 둔 현황을 실행기가 그대로 쓰는 기간이다.
+// 더 오래되면 실행기가 직접 io를 읽는다.
+const snapshotFresh = 45 * time.Second
+
+var campaignFilter = []runtime.FileFilter{{DisplayName: "캠페인 시나리오 (*.campaign)", Pattern: "*.campaign"}}
+
+// otaAdmin은 설정의 OTA 주소와 키체인의 관리자 토큰으로 만든 클라이언트다.
+func (a *App) otaAdmin() (ota.Client, error) {
+	token, err := keychain.OTAAdmin.Get()
+	if err != nil {
+		return ota.Client{}, fmt.Errorf("키체인 읽기 실패: %w", err)
+	}
+	if token == "" {
+		return ota.Client{}, fmt.Errorf("설정에 OTA 관리자 토큰이 없습니다")
+	}
+	return ota.Client{BaseURL: a.config().OTAURL, Token: token}, nil
+}
+
+// startScenarioRunner는 저장해 둔 실행 상태를 읽어 실행기를 만들고 주기적으로 돌린다.
+func (a *App) startScenarioRunner() {
+	var saved scenario.State
+	if _, err := a.store.LoadScenarioRun(&saved); err != nil {
+		runtime.LogErrorf(a.ctx, "load scenario run: %v", err)
+	}
+	a.scenario = scenario.NewRunner(scenario.Deps{
+		OTA: func() (scenario.OTA, error) {
+			c, err := a.otaAdmin()
+			return c, err
+		},
+		Snapshot: a.freshSnapshot,
+		Now:      time.Now,
+		Emit:     func(ev string, data any) { runtime.EventsEmit(a.ctx, ev, data) },
+		Save:     func(s scenario.State) error { return a.store.SaveScenarioRun(s) },
+	}, saved)
+	go func() {
+		t := time.NewTicker(scenarioTick)
+		defer t.Stop()
+		for {
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-t.C:
+				ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+				a.scenario.Tick(ctx)
+				cancel()
+			}
+		}
+	}()
+}
+
+// freshSnapshot은 최근 현황을 쓰고, 오래됐으면 io에서 다시 읽는다.
+func (a *App) freshSnapshot(ctx context.Context) (fleet.Snapshot, error) {
+	a.mu.Lock()
+	s, at := a.lastStatus, a.lastStatusAt
+	a.mu.Unlock()
+	if !at.IsZero() && time.Since(at) < snapshotFresh {
+		return s, nil
+	}
+	return a.Status()
+}
+
+// NewScenario는 기본값을 채운 새 시나리오다. 차종은 설정의 기본 차종으로 시작한다.
+func (a *App) NewScenario() scenario.Scenario {
+	s := scenario.New()
+	for _, m := range a.config().DefaultMix {
+		if m.Model != "" {
+			s.Models = append(s.Models, scenario.ModelTarget{Model: m.Model})
+		}
+	}
+	return s
+}
+
+// OpenedScenario는 연 파일 하나다.
+type OpenedScenario struct {
+	Path     string            `json:"path"`
+	Name     string            `json:"name"`
+	Scenario scenario.Scenario `json:"scenario"`
+	Error    string            `json:"error,omitempty"`
+}
+
+// OpenScenarios는 Finder에서 .campaign 파일을 여러 개 골라 읽는다. 취소하면 빈 목록이다.
+func (a *App) OpenScenarios() ([]OpenedScenario, error) {
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "캠페인 시나리오 열기", Filters: campaignFilter, DefaultDirectory: dirOf(a.config().ScenarioDir),
+	})
+	if err != nil || len(paths) == 0 {
+		return nil, err
+	}
+	a.rememberScenarioDir(paths[0])
+	out := make([]OpenedScenario, 0, len(paths))
+	for _, p := range paths {
+		s, err := scenario.Load(p)
+		o := OpenedScenario{Path: p, Name: filepath.Base(p), Scenario: s}
+		if err != nil {
+			o.Error = err.Error()
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// SaveScenario는 path에 저장한다. path가 비면 Finder에서 저장 위치를 고른다.
+// 저장한 경로를 돌려주고, 취소하면 빈 문자열이다.
+func (a *App) SaveScenario(path string, s scenario.Scenario) (string, error) {
+	if path == "" {
+		name := strings.TrimSpace(s.Title)
+		if name == "" {
+			name = "시나리오"
+		}
+		p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			Title: "캠페인 시나리오 저장", DefaultDirectory: dirOf(a.config().ScenarioDir),
+			DefaultFilename: name + ".campaign", Filters: campaignFilter,
+		})
+		if err != nil || p == "" {
+			return "", err
+		}
+		if !strings.HasSuffix(p, ".campaign") {
+			p += ".campaign"
+		}
+		path = p
+	}
+	if err := scenario.Save(path, s); err != nil {
+		return "", err
+	}
+	a.rememberScenarioDir(path)
+	return path, nil
+}
+
+func (a *App) rememberScenarioDir(path string) {
+	a.mu.Lock()
+	dir := filepath.Dir(path)
+	changed := a.cfg.ScenarioDir != dir
+	a.cfg.ScenarioDir = dir
+	c := a.cfg
+	a.mu.Unlock()
+	if changed {
+		_ = a.store.SaveConfig(c)
+	}
+}
+
+// CheckItem은 실행 전 확인 한 줄이다. Missing이면 펌웨어 만들기로 넘어갈 차종·버전이다.
+type CheckItem struct {
+	Label   string `json:"label"`
+	OK      bool   `json:"ok"`
+	Model   string `json:"model,omitempty"`
+	Version string `json:"version,omitempty"`
+}
+
+// ScenarioCheck는 만들기 화면 오른쪽 요약과 확인 목록이다.
+type ScenarioCheck struct {
+	Problems    []string       `json:"problems"`
+	Items       []CheckItem    `json:"items"`
+	Campaigns   int            `json:"campaigns"`
+	Vehicles    int            `json:"vehicles"`
+	ByModel     map[string]int `json:"byModel"`
+	AtBase      int            `json:"atBase"`
+	PhaseBytes  int64          `json:"phaseBytes"`
+	DiskFree    int64          `json:"diskFree"`
+	CanRun      bool           `json:"canRun"`
+	ServerError string         `json:"serverError,omitempty"`
+}
+
+// CheckScenario는 실행 전에 펌웨어·서명·겹치는 캠페인·io 차량을 확인한다.
+// 서버를 못 읽어도 파일 검사 결과는 돌려준다.
+func (a *App) CheckScenario(s scenario.Scenario) (ScenarioCheck, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	out := ScenarioCheck{Problems: s.Validate(), ByModel: map[string]int{}, Campaigns: len(s.Models) * len(s.Phases)}
+	if out.Problems == nil {
+		out.Problems = []string{}
+	}
+	snap, snapErr := a.freshSnapshot(ctx)
+	models := map[string]bool{}
+	for _, m := range s.Models {
+		models[m.Model] = true
+		out.ByModel[m.Model] = 0
+	}
+	for _, v := range snap.Vehicles {
+		if !models[v.Model] {
+			continue
+		}
+		out.ByModel[v.Model]++
+		out.Vehicles++
+		if v.CurrentVersion == s.BaseVersion {
+			out.AtBase++
+		}
+	}
+	out.DiskFree = snap.Host.DiskTotalBytes - snap.Host.DiskUsedBytes
+
+	client, err := a.otaAdmin()
+	if err == nil {
+		err = a.checkServer(ctx, client, s, &out)
+	}
+	if err != nil {
+		out.ServerError = err.Error()
+		out.Items = append(out.Items, CheckItem{Label: "OTA 서버 확인 실패: " + err.Error()})
+	}
+	if snapErr != nil {
+		out.Items = append(out.Items, CheckItem{Label: "io 현황 읽기 실패"})
+	} else {
+		out.Items = append(out.Items, CheckItem{Label: fmt.Sprintf("차량 %s대 실행 중", comma(out.Vehicles)), OK: out.Vehicles > 0})
+	}
+	out.CanRun = len(out.Problems) == 0
+	for _, it := range out.Items {
+		out.CanRun = out.CanRun && it.OK
+	}
+	return out, nil
+}
+
+func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario, out *ScenarioCheck) error {
+	sizes := map[string]int64{}
+	unsigned := 0
+	var missing []CheckItem
+	for _, m := range s.Models {
+		arts, err := c.Artifacts(ctx, m.Model)
+		if err != nil {
+			return err
+		}
+		have := map[string]ota.Artifact{}
+		for _, x := range arts {
+			if x.Status != "REVOKED" {
+				have[x.Version] = x
+			}
+		}
+		for _, ph := range s.Phases {
+			x, ok := have[ph.Version]
+			if !ok {
+				missing = append(missing, CheckItem{Label: fmt.Sprintf("%s %s 펌웨어 없음", m.Model, ph.Version), Model: m.Model, Version: ph.Version})
+				continue
+			}
+			if x.KeyID == "" {
+				unsigned++
+			}
+			sizes[ph.Version] += x.FileSize * int64(out.ByModel[m.Model])
+		}
+	}
+	out.Items = append(out.Items, missing...)
+	if len(missing) == 0 {
+		out.Items = append(out.Items, CheckItem{Label: "펌웨어 모두 등록됨", OK: true})
+	}
+	out.Items = append(out.Items, CheckItem{Label: map[bool]string{true: "서명 모두 확인됨", false: fmt.Sprintf("서명 없는 펌웨어 %d개", unsigned)}[unsigned == 0], OK: unsigned == 0})
+	for _, b := range sizes {
+		out.PhaseBytes = max(out.PhaseBytes, b)
+	}
+
+	active, err := c.Campaigns(ctx, "")
+	if err != nil {
+		return err
+	}
+	wanted := map[string]bool{}
+	for _, m := range s.Models {
+		for _, ph := range s.Phases {
+			wanted[m.Model+" "+ph.Version] = true
+		}
+	}
+	var clash []string
+	for _, x := range active {
+		if (x.Status == ota.StatusActive || x.Status == ota.StatusPaused) && wanted[x.Model+" "+x.TargetVersion] {
+			clash = append(clash, x.Name)
+		}
+	}
+	sort.Strings(clash)
+	if len(clash) == 0 {
+		out.Items = append(out.Items, CheckItem{Label: "겹치는 캠페인 없음", OK: true})
+	} else {
+		out.Items = append(out.Items, CheckItem{Label: fmt.Sprintf("겹치는 캠페인 %d개 · %s", len(clash), clash[0])})
+	}
+	return nil
+}
+
+func comma(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// StartScenario는 시나리오를 실행한다. 1단계 캠페인을 바로 등록한다.
+func (a *App) StartScenario(path string, s scenario.Scenario) error {
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	return a.scenario.Start(ctx, path, s)
+}
+
+// ScenarioState는 실행 상태다.
+func (a *App) ScenarioState() scenario.State { return a.scenario.State() }
+
+// ScenarioStartNext는 다음 단계를 지금 시작한다. force면 조건이 덜 맞아도 시작한다.
+func (a *App) ScenarioStartNext(force bool) error {
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	return a.scenario.StartNext(ctx, force)
+}
+
+// PauseScenario는 진행 중 단계 캠페인을 일시 중지한다.
+func (a *App) PauseScenario() error {
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	defer cancel()
+	return a.scenario.Pause(ctx)
+}
+
+// ResumeScenario는 일시 중지한 캠페인을 다시 진행한다.
+func (a *App) ResumeScenario() error {
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	defer cancel()
+	return a.scenario.Resume(ctx)
+}
+
+// StopScenario는 시나리오를 끝내고 진행 중 캠페인을 INACTIVE로 바꾼다.
+func (a *App) StopScenario() error {
+	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+	defer cancel()
+	return a.scenario.Stop(ctx)
+}
