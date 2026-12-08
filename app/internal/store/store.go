@@ -24,7 +24,11 @@ type Config struct {
 	EnvFile        string `json:"envFile"`
 	ReportDir      string `json:"reportDir"`
 	// FirmwareDir는 설정의 펌웨어 만들기가 파일을 저장하는 Mac 폴더다.
-	FirmwareDir    string `json:"firmwareDir"`
+	FirmwareDir string `json:"firmwareDir"`
+	// VaultAddr와 VaultCACert는 펌웨어 서명(Vault Transit)에 쓴다. 토큰은
+	// orbit-ssh-setup.sh가 둔 ~/.orbit/vault-token과 키체인 GitHub PAT를 쓴다.
+	VaultAddr      string `json:"vaultAddr"`
+	VaultCACert    string `json:"vaultCaCert"`
 	RefreshSeconds int    `json:"refreshSeconds"`
 	// DefaultMix는 띄우기 화면의 차량 분포 기본값이다.
 	DefaultMix []fleet.MixEntry `json:"defaultMix"`
@@ -43,6 +47,8 @@ func DefaultConfig() Config {
 		EnvFile:        "/etc/orbit-loadtest/agent.env",
 		ReportDir:      filepath.Join(home, "Documents", "orbit-loadtest"),
 		FirmwareDir:    filepath.Join(home, "Downloads", "orbit-firmware"),
+		VaultAddr:      "https://vault.orbit-labs.space:8200",
+		VaultCACert:    filepath.Join(home, ".orbit", "vault-ca.crt"),
 		RefreshSeconds: DefaultRefreshSeconds,
 		DefaultMix:     []fleet.MixEntry{DefaultMixEntry()},
 	}
@@ -89,6 +95,12 @@ func (s Store) LoadConfig() (Config, error) {
 	}
 	if c.FirmwareDir == "" {
 		c.FirmwareDir = DefaultConfig().FirmwareDir
+	}
+	if c.VaultAddr == "" {
+		c.VaultAddr = DefaultConfig().VaultAddr
+	}
+	if c.VaultCACert == "" {
+		c.VaultCACert = DefaultConfig().VaultCACert
 	}
 	if len(c.DefaultMix) == 0 {
 		c.DefaultMix = []fleet.MixEntry{DefaultMixEntry()}
