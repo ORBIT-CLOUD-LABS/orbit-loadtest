@@ -70,3 +70,22 @@ func TestRefreshSecondsHasFloor(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, MinRefreshSeconds, c2.RefreshSeconds)
 }
+
+func TestOpenAnnotation(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	_, ok, err := s.OpenAnnotation()
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	want := Annotation{ID: "77", Text: "부하 시험 12-08 17:00", StartedAt: 1796700000}
+	require.NoError(t, s.SaveOpenAnnotation(want))
+	got, ok, err := s.OpenAnnotation()
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, want, got)
+
+	require.NoError(t, s.ClearOpenAnnotation())
+	require.NoError(t, s.ClearOpenAnnotation(), "없어도 오류 아님")
+	_, ok, _ = s.OpenAnnotation()
+	assert.False(t, ok)
+}
