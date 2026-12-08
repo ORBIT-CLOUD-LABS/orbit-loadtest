@@ -148,7 +148,7 @@ function summaryHTML() {
   if (!c) return head + facts;
   const disk = c.phaseBytes ? `<p class="muted small">단계마다 받는 양 ${bytes(c.phaseBytes)} · io 남은 디스크 ${bytes(c.diskFree)}</p>` : "";
   const probs = (c.problems || []).map((p) => `<li class="bad">${esc(p)}</li>`).join("");
-  const items = (c.items || []).map((it) => `<li class="${it.ok ? "ok" : "bad"}"><span>${esc(it.label)}</span>${!it.ok && it.model ? `<button type="button" class="link" data-act="make-fw" data-m="${esc(it.model)}" data-v="${esc(it.version)}">만들기</button>` : ""}</li>`).join("");
+  const items = (c.items || []).map((it) => `<li class="${it.ok ? "ok" : "bad"}"><span>${esc(it.label)}</span>${!it.ok && it.model ? `<button type="button" class="link" data-act="make-fw" data-m="${esc(it.model)}" data-v="${esc(it.version)}" title="펌웨어 화면에서 만들고 CSV로 캠페인 대시보드에 등록합니다">펌웨어 화면</button>` : ""}</li>`).join("");
   const server = c.serverError ? `<p class="msg error">${esc(c.serverError)}</p>` : "";
   const running = camp.run?.running && !camp.run?.finished;
   return `${head}${facts}${disk}

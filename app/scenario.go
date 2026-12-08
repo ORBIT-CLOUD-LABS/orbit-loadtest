@@ -246,7 +246,7 @@ func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario
 		for _, ph := range s.Phases {
 			x, ok := have[ph.Version]
 			if !ok {
-				missing = append(missing, CheckItem{Label: fmt.Sprintf("%s %s 펌웨어 없음", m.Model, ph.Version), Model: m.Model, Version: ph.Version})
+				missing = append(missing, CheckItem{Label: fmt.Sprintf("%s %s 서버에 등록 안 됨", m.Model, ph.Version), Model: m.Model, Version: ph.Version})
 				continue
 			}
 			if x.KeyID == "" {
@@ -259,7 +259,10 @@ func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario
 	if len(missing) == 0 {
 		out.Items = append(out.Items, CheckItem{Label: "펌웨어 모두 등록됨", OK: true})
 	}
-	out.Items = append(out.Items, CheckItem{Label: map[bool]string{true: "서명 모두 확인됨", false: fmt.Sprintf("서명 없는 펌웨어 %d개", unsigned)}[unsigned == 0], OK: unsigned == 0})
+	// 등록된 펌웨어가 하나도 없으면 서명 줄은 보이지 않는다. 볼 대상이 없는데 "확인됨"으로 보이지 않게 한다.
+	if len(missing) < len(s.Models)*len(s.Phases) {
+		out.Items = append(out.Items, CheckItem{Label: map[bool]string{true: "등록된 펌웨어 서명 있음", false: fmt.Sprintf("서명 없는 펌웨어 %d개", unsigned)}[unsigned == 0], OK: unsigned == 0})
+	}
 	for _, b := range sizes {
 		out.PhaseBytes = max(out.PhaseBytes, b)
 	}
