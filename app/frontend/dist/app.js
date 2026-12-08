@@ -940,6 +940,45 @@ $("#scenario-run").addEventListener("click", () => {
 });
 $("#scenario-desc").textContent = SCENARIOS[0].desc;
 
+// ---- 펌웨어 만들기 ----
+let fwLast = "";
+const fwCount = (s) => s.split(/[,\s]+/).filter(Boolean).length;
+window.runtime.EventsOn("firmware:progress", (p) => {
+  alertMsg("#fw-msg", `만드는 중… ${p.done} / ${p.total}개 (${p.file.name})`);
+});
+$("#fw-dir-pick").addEventListener("click", async () => {
+  try {
+    const d = await api().ChooseFirmwareDir();
+    if (d) $("#fw-dir").value = d;
+  } catch (e) { alertMsg("#fw-msg", errText(e), true); }
+});
+$("#fw-make").addEventListener("click", async () => {
+  const btn = $("#fw-make");
+  const models = $("#fw-models").value, versions = $("#fw-versions").value;
+  const size = parseInt($("#fw-size").value || "0", 10) || 0;
+  const n = fwCount(models) * fwCount(versions);
+  if (n > 0 && size > 0 && !(await ask(`${n}개 × ${size}MB = ${n * size}MB를 ${$("#fw-dir").value}에 만들까요? 같은 이름이 있으면 덮어쓴다.`, "만들기"))) return;
+  btn.disabled = true;
+  alertMsg("#fw-msg", "만드는 중…");
+  try {
+    const files = await api().GenerateFirmware(models, versions, size, $("#fw-dir").value.trim());
+    state.config = await api().GetConfig();
+    fwLast = files.length ? files[files.length - 1].path : "";
+    $("#fw-reveal").disabled = !fwLast;
+    const tb = $("#fw-files tbody");
+    tb.innerHTML = files.map((f, i) => `<tr><td>${esc(f.name)}</td><td>${esc(f.model)}</td><td>${esc(f.version)}</td><td class="num">${bytes(f.size)}</td>
+      <td class="mono" title="${esc(f.sha256)}">${esc(f.sha256.slice(0, 16))}…</td><td><button type="button" data-copy="${i}">sha256 복사</button></td></tr>`).join("");
+    tb.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+      const ok = await window.runtime.ClipboardSetText(files[b.dataset.copy].sha256);
+      b.textContent = ok === false ? "복사 실패" : "복사됨";
+      setTimeout(() => { b.textContent = "sha256 복사"; }, 1500);
+    }));
+    $("#fw-files").hidden = false;
+    alertMsg("#fw-msg", `${files.length}개 만듦. 목록은 같은 폴더의 firmware.csv`);
+  } catch (e) { alertMsg("#fw-msg", errText(e), true); } finally { btn.disabled = false; }
+});
+$("#fw-reveal").addEventListener("click", () => api().RevealInFinder(fwLast).catch((e) => alertMsg("#fw-msg", errText(e), true)));
+
 // ---- 설정 ----
 async function loadSettings() {
   const c = await api().GetConfig();
@@ -948,6 +987,7 @@ async function loadSettings() {
   for (const el of f.elements) if (el.name) el.value = c[el.name] ?? "";
   const m = c.defaultMix?.[0] || {};
   $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
+  $("#fw-dir").value = c.firmwareDir || "";
   await showTokenState();
   await showAdminTokenState();
 }
