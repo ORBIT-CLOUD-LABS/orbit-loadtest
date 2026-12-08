@@ -28,18 +28,24 @@ function bytes(n) {
 }
 
 // Mac WKWebView(Wails)는 confirm()을 띄우지 않고 false를 돌려준다. 화면 안 확인 창을 쓴다.
-function ask(text, okLabel = "확인") {
+// input을 주면 글 칸을 함께 보여 주고, 확인하면 true 대신 입력한 글을 돌려준다.
+function ask(text, okLabel = "확인", input) {
   return new Promise((resolve) => {
     const box = $("#ask");
+    const field = $("#ask-input");
     $("#ask-text").textContent = text;
     $("#ask-ok").textContent = okLabel;
+    field.hidden = !input;
+    if (input) { field.value = input.value || ""; field.placeholder = input.placeholder || ""; }
     box.hidden = false;
-    const done = (v) => { box.hidden = true; $("#ask-ok").onclick = null; $("#ask-cancel").onclick = null; resolve(v); };
-    $("#ask-ok").onclick = () => done(true);
+    const done = (v) => { box.hidden = true; $("#ask-ok").onclick = null; $("#ask-cancel").onclick = null; field.onkeydown = null; resolve(v); };
+    const ok = () => done(input ? field.value : true);
+    $("#ask-ok").onclick = ok;
     $("#ask-cancel").onclick = () => done(false);
+    field.onkeydown = (e) => { if (e.key === "Enter") ok(); };
     box.onkeydown = (e) => { if (e.key === "Escape") done(false); };
     box.onclick = (e) => { if (e.target === box) done(false); };
-    $("#ask-ok").focus();
+    (input ? field : $("#ask-ok")).focus();
   });
 }
 
@@ -412,7 +418,7 @@ async function refresh() {
   }
 }
 
-// NIC_MBPS는 io 물리 NIC 속도다(1 Gbps). 네트워크 게이지의 100% 기준이다.
+// NIC_MBPS는 io 유선 NIC 속도를 못 읽었을 때 쓰는 100% 기준이다(1 Gbps).
 const NIC_MBPS = 1000;
 
 // meter는 값 카드에 사용률 막대를 붙인다. 70% 이상은 주의, 90% 이상은 위험으로
@@ -430,7 +436,9 @@ function meter(label, pct, text, big) {
 
 function renderHost(h) {
   let rx = null, tx = null;
-  if (state.prevHost && h.time > state.prevHost.time) {
+  // 유선 NIC 수가 바뀌었거나 카운터가 처음부터 다시 셌으면(재부팅) 이번엔 계산하지 않는다.
+  const sameNICs = state.prevHost && (state.prevHost.nics || []).join() === (h.nics || []).join();
+  if (sameNICs && h.time > state.prevHost.time && h.netRxBytes >= state.prevHost.netRxBytes && h.netTxBytes >= state.prevHost.netTxBytes) {
     const dt = h.time - state.prevHost.time;
     rx = (h.netRxBytes - state.prevHost.netRxBytes) * 8 / dt / 1e6;
     tx = (h.netTxBytes - state.prevHost.netTxBytes) * 8 / dt / 1e6;
@@ -438,9 +446,16 @@ function renderHost(h) {
   state.prevHost = h;
   const memUsed = h.memTotalBytes - h.memAvailBytes;
   const pct = (a, b) => (b > 0 ? (a * 100) / b : 0);
-  const net = rx === null
-    ? `<div class="card"><div class="k">네트워크</div><div class="v">-</div><div class="sub">다음 갱신 때 계산</div></div>`
-    : meter("네트워크(1Gbps 기준)", pct(Math.max(rx, tx), NIC_MBPS), `수신 ${rx.toFixed(1)} / 송신 ${tx.toFixed(1)} Mbps`);
+  // 유선 NIC만 센다(USB 무선·tailscale0·Docker 가상 장치 제외). 기준은 링크 속도다.
+  const nics = (h.nics || []).join("+");
+  const speed = h.netSpeedMbps > 0 ? h.netSpeedMbps : NIC_MBPS;
+  const speedText = speed >= 1000 ? `${speed / 1000}Gbps` : `${speed}Mbps`;
+  const netLabel = `유선 네트워크(${nics ? nics + ", " : ""}${speedText} 기준)`;
+  const net = !nics
+    ? `<div class="card"><div class="k">유선 네트워크</div><div class="v">-</div><div class="sub">켜진 유선 NIC를 못 찾음</div></div>`
+    : rx === null
+    ? `<div class="card"><div class="k">${esc(netLabel)}</div><div class="v">-</div><div class="sub">다음 갱신 때 계산</div></div>`
+    : meter(netLabel, pct(Math.max(rx, tx), speed), `수신 ${rx.toFixed(1)} / 송신 ${tx.toFixed(1)} Mbps`);
   // 띄우기 화면에도 같은 내용을 그린다. 같은 현황 결과를 쓰므로 io 조회는 늘지 않는다.
   const html = `
     ${meter("CPU 부하(1분)", pct(h.load1, h.cpus), `${h.load1.toFixed(2)} / ${h.cpus}코어`)}
@@ -536,6 +551,7 @@ async function batchAction(batch, act, btn) {
     if (act === "start") await api().StartBatch(batch);
     if (act === "delete") {
       if (!(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
+      alertMsg("#status-msg", `${batch} 지우는 중… (${DELETE_CHUNK}대씩)`);
       const server = await api().DeleteBatch(batch);
       alertMsg("#status-msg", `${batch} 지움. ${server}`);
       refresh();
@@ -753,6 +769,7 @@ async function vehicleAction(action) {
   if (!ids.length) return alertMsg("#status-msg", "차량을 고른다", true);
   if (action === "delete" && !(await ask(`${ids.length}대의 컨테이너를 지우고, 서버 DB에서도 지울까요? 되돌릴 수 없다.`, "지우기"))) return;
   try {
+    if (action === "delete") alertMsg("#status-msg", `${ids.length}대 지우는 중… (${DELETE_CHUNK}대씩)`);
     const server = await api().VehicleAction(action, ids);
     alertMsg("#status-msg", `${ids.length}대 ${action} 완료${server ? ". " + server : ""}`);
     if (action === "delete") { state.selected.clear(); updateSelection(); }
@@ -762,6 +779,13 @@ async function vehicleAction(action) {
 $("#sel-stop").addEventListener("click", () => vehicleAction("stop"));
 $("#sel-start").addEventListener("click", () => vehicleAction("start"));
 $("#sel-delete").addEventListener("click", () => vehicleAction("delete"));
+
+// 지우기는 io에서 50대씩 나눠 하고, 한 번 끝날 때마다 진행을 알린다(fleet.DeleteChunk).
+const DELETE_CHUNK = 50;
+window.runtime.EventsOn("delete:progress", (p) => {
+  const what = p.key === "selected" ? "고른 차량" : p.key;
+  alertMsg("#status-msg", `${what} 지우는 중… ${p.done} / ${p.total}대${p.done === p.total ? " (서버 DB 지우는 중)" : ""}`);
+});
 
 // ---- 로그 ----
 // 줄마다 전체 글을 나누면 로그가 빠를 때 화면이 멈춘다. 줄 수를 세다가 넘으면 한 번에 자른다.
@@ -1068,8 +1092,53 @@ $("#refresh-every").addEventListener("change", async (e) => {
   }
 });
 
+// ---- Grafana 구간 ----
+// 위쪽 버튼으로 원할 때 구간을 시작하고 마감한다. 띄우기는 구간을 만들지 않는다.
+// 열린 구간은 앱 설정 폴더에 남아 앱을 껐다 켜도 이어서 마감할 수 있다.
+let openAnnot = null;
+function showAnnot() {
+  const btn = $("#annot-btn");
+  btn.classList.toggle("on", !!openAnnot);
+  if (!openAnnot) {
+    btn.textContent = "구간 시작";
+    btn.title = "Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작한다";
+    return;
+  }
+  const sec = Math.max(0, Math.floor(Date.now() / 1000) - openAnnot.startedAt);
+  const hh = Math.floor(sec / 3600), mm = String(Math.floor((sec % 3600) / 60)).padStart(2, "0"), ss = String(sec % 60).padStart(2, "0");
+  btn.textContent = `● 구간 마감 ${hh ? hh + ":" : ""}${mm}:${ss}`;
+  btn.title = `${openAnnot.text} (${new Date(openAnnot.startedAt * 1000).toLocaleTimeString()} 시작). 누르면 지금 시각으로 마감한다`;
+}
+setInterval(() => { if (openAnnot) showAnnot(); }, 1000);
+$("#annot-btn").addEventListener("click", async () => {
+  const btn = $("#annot-btn");
+  try {
+    if (openAnnot) {
+      if (!(await ask(`"${openAnnot.text}" 구간을 지금 마감할까요?`, "마감"))) return;
+      btn.disabled = true;
+      await api().EndAnnotation();
+      openAnnot = null;
+    } else {
+      const text = await ask("Grafana에 남길 구간 이름 (비우면 \"부하 시험 <날짜 시각>\")", "시작", { placeholder: "예: phase 1 SONATA 1.1.0" });
+      if (text === false) return;
+      btn.disabled = true;
+      openAnnot = await api().StartAnnotation(text);
+    }
+  } catch (e) {
+    await ask(`Grafana 구간 실패: ${errText(e)}`, "닫기");
+  } finally {
+    btn.disabled = false;
+    showAnnot();
+  }
+});
+async function loadAnnot() {
+  try { openAnnot = await api().OpenAnnotation(); } catch (e) { openAnnot = null; }
+  showAnnot();
+}
+
 // ---- 시작 ----
 (async () => {
+  loadAnnot();
   await loadSettings();
   await loadLaunchDefaults();
   await loadPresets();

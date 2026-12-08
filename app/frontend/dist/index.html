@@ -39,6 +39,7 @@
           <option value="5">5초</option><option value="30">30초</option><option value="60">1분</option><option value="120">2분</option><option value="300">5분</option>
         </select></label>
       <button id="refresh-now" title="io 현황을 지금 다시 읽는다">지금 갱신</button>
+      <button id="annot-btn" class="annot" title="Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작하거나 마감한다">구간 시작</button>
       <button id="theme-toggle" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
     </div>
   </header>
@@ -281,17 +282,18 @@
         <li>Mac 키를 io에 등록한다: <code>ssh-copy-id orbit@io.orbit-labs.space</code>, 확인은 <code>ssh -o BatchMode=yes orbit@io.orbit-labs.space true</code></li>
         <li><b>설정</b>에서 io SSH 호스트가 <code>orbit@io.orbit-labs.space</code>인지 보고 <b>io 연결 확인</b>을 누른다. <code>Docker 버전, env-ok</code>가 나오면 된다.</li>
         <li><b>기본 차량 분포</b>에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장한다.</li>
-        <li>(선택) Grafana 서비스 계정 토큰을 키체인에 저장하면 시험 구간이 Grafana에 표시된다.</li>
+        <li>(선택) Grafana 서비스 계정 토큰을 키체인에 저장하면 위쪽 <b>구간 시작</b> 버튼으로 시험 구간을 Grafana에 남길 수 있다.</li>
       </ol>
 
       <h2>시험 한 번</h2>
       <ol>
         <li><b>띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 쓴다. 나머지는 고급 설정의 기본값을 쓴다. 마지막에 띄운 값은 다음에 그대로 채워진다.</li>
         <li><b>현황</b>: 모든 차량이 실행 중이고 재시작이 0인지 본다.</li>
+        <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누른다. 띄우기는 구간을 만들지 않는다.</li>
         <li>캠페인 대시보드에서 그 차종으로 캠페인을 만든다.</li>
         <li><b>현황</b>: 상태가 DOWNLOADING → INSTALLING으로 바뀌고 버전이 올라가는지 본다. 서버 쪽은 Grafana에서 본다.</li>
         <li>필요하면 <b>현황</b>에서 차량을 고르고 <b>장애 주입</b>을 건다.</li>
-        <li>끝나면 묶음 줄에서 <b>결과 요약</b> → <b>지우기</b>.</li>
+        <li>끝나면 묶음 줄에서 <b>결과 요약</b> → <b>지우기</b>. 지우기는 50대씩 나눠 하며 진행이 아래에 보인다.</li>
       </ol>
 
       <h2>차량 위치</h2>
@@ -349,6 +351,7 @@
   <div id="ask" class="modal" hidden>
     <div class="modal-box">
       <p id="ask-text"></p>
+      <input id="ask-input" hidden>
       <div class="row">
         <button id="ask-ok" class="primary">확인</button>
         <button id="ask-cancel">취소</button>
