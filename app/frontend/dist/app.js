@@ -1589,7 +1589,7 @@ function renderFwModels() {
   fwSync();
 }
 function renderFwVersions() {
-  $("#fw-ver-tokens").innerHTML = fwSel.versions.map((v, i) => `<span class="token">${esc(v)}<button type="button" data-i="${i}" aria-label="${esc(v)} 빼기">×</button></span>`).join("");
+  $("#fw-ver-tokens").innerHTML = fwSel.versions.map((v, i) => `<span class="ver-token">${esc(v)}<button type="button" data-i="${i}" aria-label="${esc(v)} 빼기">×</button></span>`).join("");
   fwSync();
 }
 function addFwVersions(text) {
@@ -1619,7 +1619,7 @@ $("#fw-model-chips").addEventListener("keydown", (e) => {
   $("#fw-model-chips .model-add").focus();
 });
 $("#fw-ver-box").addEventListener("click", (e) => {
-  const x = e.target.closest(".token button");
+  const x = e.target.closest(".ver-token button");
   if (x) { e.preventDefault(); fwSel.versions.splice(+x.dataset.i, 1); renderFwVersions(); }
   $("#fw-ver-input").focus();
 });
