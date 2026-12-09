@@ -89,3 +89,17 @@ func TestOpenAnnotation(t *testing.T) {
 	_, ok, _ = s.OpenAnnotation()
 	assert.False(t, ok)
 }
+
+func TestWindowState(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	_, ok, err := s.LoadWindow()
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	want := WindowState{Width: 900, Height: 600, X: 10, Y: 20, HasPosition: true}
+	require.NoError(t, s.SaveWindow(want))
+	got, ok, err := s.LoadWindow()
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, want, got)
+}

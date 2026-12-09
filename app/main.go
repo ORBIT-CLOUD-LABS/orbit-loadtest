@@ -25,16 +25,25 @@ func main() {
 		log.Fatalf("config dir: %v", err)
 	}
 	app := newApp(st)
+	ws, ok, err := st.LoadWindow()
+	if err != nil {
+		log.Printf("window state: %v", err)
+	}
+	width, height, start := windowOptions(ws, ok)
 	err = wails.Run(&options.App{
 		Title:            "ORBIT Load Test",
-		Width:            1400,
-		Height:           900,
-		MinWidth:         1000,
-		MinHeight:        700,
+		Width:            width,
+		Height:           height,
+		MinWidth:         minWidth,
+		MinHeight:        minHeight,
+		WindowStartState: start,
 		AssetServer:      &assetserver.Options{Assets: assets},
 		OnStartup:        app.startup,
+		OnDomReady:       app.restoreWindow,
+		OnBeforeClose:    app.beforeClose,
 		Bind:             []interface{}{app},
-		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 1},
+		// A는 0~255다. 1이면 창 바탕이 거의 투명해 macOS 창 캡처가 비거나 잘린다.
+		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
 	})
 	if err != nil {
 		log.Fatal(err)
