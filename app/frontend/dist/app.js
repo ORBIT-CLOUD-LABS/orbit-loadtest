@@ -1817,7 +1817,9 @@ $("#update-btn").addEventListener("click", async () => {
     await ask(`업데이트 실패: ${errText(e)}`, "닫기");
   }
 });
-setInterval(checkUpdate, 60 * 1000);
+// 로그인 없는 GitHub API는 IP마다 1시간 60번이다. 같은 공유기 뒤 앱 5개 기준 10분이면 30번이라
+// 손으로 다시 확인할 여유가 남는다(ETag 304는 한도에 세지 않는다).
+setInterval(checkUpdate, 10 * 60 * 1000);
 
 $("#refresh-now").addEventListener("click", () => {
   if (state.refreshing) toast("갱신 중입니다. 끝나면 한 번 더 읽습니다");
