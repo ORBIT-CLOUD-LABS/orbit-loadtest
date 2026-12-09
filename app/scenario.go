@@ -23,7 +23,11 @@ const scenarioTick = 15 * time.Second
 // 더 오래되면 실행기가 직접 io를 읽는다.
 const snapshotFresh = 45 * time.Second
 
-var campaignFilter = []runtime.FileFilter{{DisplayName: "캠페인 시나리오 (*.campaign)", Pattern: "*.campaign"}}
+// scenarioExt는 시나리오 파일 확장자다. 캠페인 파일과 헷갈려 .campaign에서 바꿨고,
+// 그 전에 만든 .campaign 파일도 그대로 불러온다.
+const scenarioExt = ".scenario"
+
+var scenarioFilter = []runtime.FileFilter{{DisplayName: "시나리오 (*.scenario, *.campaign)", Pattern: "*.scenario;*.campaign"}}
 
 // otaAdmin은 설정의 OTA 주소와 키체인의 관리자 토큰으로 만든 클라이언트다.
 func (a *App) otaAdmin() (ota.Client, error) {
@@ -51,7 +55,10 @@ func (a *App) startScenarioRunner() {
 		Snapshot: a.freshSnapshot,
 		Now:      time.Now,
 		Emit:     func(ev string, data any) { runtime.EventsEmit(a.ctx, ev, data) },
-		Save:     func(s scenario.State) error { return a.store.SaveScenarioRun(s) },
+		Save: func(s scenario.State) error {
+			a.shareScenario(s)
+			return a.store.SaveScenarioRun(s)
+		},
 	}, saved)
 	go func() {
 		t := time.NewTicker(scenarioTick)
@@ -99,10 +106,10 @@ type OpenedScenario struct {
 	Error    string            `json:"error,omitempty"`
 }
 
-// OpenScenarios는 Finder에서 .campaign 파일을 여러 개 골라 읽는다. 취소하면 빈 목록이다.
+// OpenScenarios는 Finder에서 시나리오 파일을 여러 개 골라 읽는다. 취소하면 빈 목록이다.
 func (a *App) OpenScenarios() ([]OpenedScenario, error) {
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "캠페인 시나리오 열기", Filters: campaignFilter, DefaultDirectory: dirOf(a.config().ScenarioDir),
+		Title: "시나리오 불러오기", Filters: scenarioFilter, DefaultDirectory: dirOf(a.config().ScenarioDir),
 	})
 	if err != nil || len(paths) == 0 {
 		return nil, err
@@ -130,13 +137,13 @@ func (a *App) SaveScenario(path string, s scenario.Scenario) (string, error) {
 		}
 		p, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 			Title: "캠페인 시나리오 저장", DefaultDirectory: dirOf(a.config().ScenarioDir),
-			DefaultFilename: name + ".campaign", Filters: campaignFilter,
+			DefaultFilename: name + scenarioExt, Filters: scenarioFilter,
 		})
 		if err != nil || p == "" {
 			return "", err
 		}
-		if !strings.HasSuffix(p, ".campaign") {
-			p += ".campaign"
+		if !strings.HasSuffix(p, scenarioExt) && !strings.HasSuffix(p, ".campaign") {
+			p += scenarioExt
 		}
 		path = p
 	}
@@ -304,6 +311,13 @@ func comma(n int) string {
 func (a *App) StartScenario(path string, s scenario.Scenario) error {
 	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
 	defer cancel()
+	snap, err := a.Status()
+	if err != nil {
+		return fmt.Errorf("io 현황 읽기 실패: %w", err)
+	}
+	if run, busy := othersRun(snap, scenarioOwner()); busy {
+		return fmt.Errorf("%s 앱에서 시나리오 '%s'를 실행 중입니다. 끝나거나 중지된 뒤 실행합니다", run.Owner, run.Title())
+	}
 	return a.scenario.Start(ctx, path, s)
 }
 

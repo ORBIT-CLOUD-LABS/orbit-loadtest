@@ -97,6 +97,30 @@ type Snapshot struct {
 	Batches  []BatchSummary  `json:"batches"`
 	Networks []string        `json:"networks"`
 	Host     Host            `json:"host"`
+	// SharedScenario는 io에 올라온 시나리오 진행 상태다. 없으면 nil이다.
+	SharedScenario *SharedScenario `json:"sharedScenario,omitempty"`
+	// Clients는 io에 붙어 있다고 알린 앱들이다(HeartbeatScript). 형식은 SharedScenario와 같다.
+	Clients []SharedScenario `json:"clients,omitempty"`
+}
+
+// SharedScenario는 시나리오를 실행 중인 앱이 io에 올린 진행 상태다. ModTime은 io 시계로
+// 마지막으로 쓴 때(유닉스 초)라, 같은 io 시계(Host.Time)와 견주어 멈춘 앱을 가려낸다.
+type SharedScenario struct {
+	ModTime int64           `json:"modTime"`
+	Doc     json.RawMessage `json:"doc"`
+}
+
+// ParseSharedScenario는 sectionScenario 한 줄을 읽는다. 형식이 틀리면 nil이다.
+func ParseSharedScenario(line string) *SharedScenario {
+	ts, doc, ok := strings.Cut(strings.TrimSpace(line), "\t")
+	if !ok {
+		return nil
+	}
+	mod, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || !json.Valid([]byte(doc)) {
+		return nil
+	}
+	return &SharedScenario{ModTime: mod, Doc: json.RawMessage(doc)}
 }
 
 // ParseStatus는 StatusScript 출력을 읽는다.
@@ -175,6 +199,12 @@ func ParseStatus(out string) Snapshot {
 			snap.Networks = append(snap.Networks, strings.TrimSpace(line))
 		case sectionHost:
 			hostLines = append(hostLines, line)
+		case sectionScenario:
+			snap.SharedScenario = ParseSharedScenario(line)
+		case sectionClients:
+			if c := ParseSharedScenario(line); c != nil {
+				snap.Clients = append(snap.Clients, *c)
+			}
 		}
 	}
 

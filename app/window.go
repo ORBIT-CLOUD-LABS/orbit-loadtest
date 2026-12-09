@@ -87,8 +87,9 @@ func (a *App) ToggleFullscreen() bool {
 	return true
 }
 
-// beforeClose는 닫기 전에 창 상태를 남긴다. false면 그대로 닫는다.
+// beforeClose는 닫기 전에 창 상태를 남기고 io의 앱 목록에서 빠진다. false면 그대로 닫는다.
 func (a *App) beforeClose(ctx context.Context) bool {
 	_ = a.SaveWindowState()
+	a.leaveClients()
 	return false
 }

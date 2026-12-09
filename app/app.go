@@ -54,6 +54,7 @@ type App struct {
 	scenario     *scenario.Runner
 	// launches는 진행 중인 띄우기를 묶음 이름으로 찾아 멈추는 함수다. mu로 지킨다.
 	launches map[string]context.CancelFunc
+	share    scenarioShare
 }
 
 func newApp(st store.Store) *App { return &App{store: st} }
@@ -66,6 +67,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.cfg = cfg
 	a.startScenarioRunner()
+	a.startHeartbeat()
 }
 
 func (a *App) config() store.Config {

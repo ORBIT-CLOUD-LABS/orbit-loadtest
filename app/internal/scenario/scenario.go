@@ -1,4 +1,4 @@
-// Package scenario는 단계별 일괄 배포 시나리오(.campaign 파일)를 읽고 쓰고, 실행한다.
+// Package scenario는 단계별 일괄 배포 시나리오(.scenario 파일, 옛 .campaign)를 읽고 쓰고, 실행한다.
 // 시나리오는 차종 여러 개를 버전 단계마다 OTA 캠페인으로 등록하고, 앞 단계가 끝나거나
 // 정한 비율만큼 진행되면 다음 단계를 등록한다. 진행률은 io 차량의 현재 버전으로 센다.
 package scenario
@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// FileVersion은 .campaign 파일 형식 버전이다.
+// FileVersion은 시나리오 파일 형식 버전이다.
 const FileVersion = 1
 
 // DefaultNamePattern은 캠페인 이름 규칙이다. 캠페인 대시보드가 P<단계>- 접두어로 단계를 묶는다.
@@ -27,7 +27,7 @@ const (
 	StartOverlap = "overlap"
 )
 
-// Scenario는 .campaign 파일 하나다.
+// Scenario는 시나리오 파일 하나다.
 type Scenario struct {
 	Version     int           `json:"version"`
 	Title       string        `json:"title"`
@@ -90,7 +90,7 @@ func New() Scenario {
 	}
 }
 
-// Load는 .campaign 파일을 읽는다.
+// Load는 시나리오 파일을 읽는다.
 func Load(path string) (Scenario, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -110,7 +110,7 @@ func Load(path string) (Scenario, error) {
 	return s, nil
 }
 
-// Save는 .campaign 파일로 쓴다. 쓰기 전에 검사하지 않는다(만들던 것도 저장할 수 있게).
+// Save는 시나리오 파일로 쓴다. 쓰기 전에 검사하지 않는다(만들던 것도 저장할 수 있게).
 func Save(path string, s Scenario) error {
 	s.Version = FileVersion
 	b, err := json.MarshalIndent(s, "", "  ")
