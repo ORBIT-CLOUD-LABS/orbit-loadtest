@@ -9,6 +9,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/sshkey"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
 )
 
@@ -20,6 +21,9 @@ var assets embed.FS
 var version = "dev"
 
 func main() {
+	if sshkey.AskpassMain() {
+		return
+	}
 	st, err := store.Default()
 	if err != nil {
 		log.Fatalf("config dir: %v", err)

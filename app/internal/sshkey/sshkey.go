@@ -98,23 +98,28 @@ func AppendScript(line string) string {
 		fmt.Sprintf("{ grep -qxF %s ~/.ssh/authorized_keys || printf '%%s\\n' %s >> ~/.ssh/authorized_keys; } && echo ok\n", q, q)
 }
 
-// askpassScript는 ssh가 비밀번호를 물을 때 환경 변수의 값을 돌려주는 도우미다.
-// 비밀번호를 파일에 쓰지 않으려고 값은 환경 변수로만 넘긴다.
-const askpassScript = "#!/bin/sh\nprintf '%s\\n' \"$ORBIT_LOADTEST_PW\"\n"
+// ssh가 비밀번호를 물을 때 띄우는 도우미(SSH_ASKPASS)는 이 앱 실행 파일 자신이다.
+// 셸 스크립트는 Windows ssh가 실행하지 못해 비밀번호 등록이 늘 실패했다.
+// 비밀번호는 파일에 쓰지 않고 환경 변수로만 넘긴다.
+const (
+	askpassEnv  = "ORBIT_LOADTEST_ASKPASS"
+	passwordEnv = "ORBIT_LOADTEST_PW"
+)
+
+// AskpassMain은 ssh가 askpass로 앱을 띄웠을 때 비밀번호를 찍고 true를 돌려준다.
+// main은 true면 창을 띄우지 않고 바로 끝낸다.
+func AskpassMain() bool {
+	if os.Getenv(askpassEnv) != "1" {
+		return false
+	}
+	fmt.Println(os.Getenv(passwordEnv))
+	return true
+}
 
 // AppendWithPassword는 비밀번호로 host에 붙어 키를 넣는다. 공유 연결·키 인증은 쓰지 않는다.
 func AppendWithPassword(ctx context.Context, host, password string, key Key) error {
-	f, err := os.CreateTemp("", "orbit-askpass-*.sh")
+	exe, err := os.Executable()
 	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if _, err := f.WriteString(askpassScript); err != nil {
-		f.Close()
-		return err
-	}
-	f.Close()
-	if err := os.Chmod(f.Name(), 0o700); err != nil {
 		return err
 	}
 	cmd := proc.CommandContext(ctx, "ssh", "-T",
@@ -123,8 +128,10 @@ func AppendWithPassword(ctx context.Context, host, password string, key Key) err
 		"-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=10",
 		"-o", "StrictHostKeyChecking=accept-new",
 		host, "sh", "-s")
+	// Windows는 콘솔이 있으면 askpass 대신 보이지 않는 콘솔에서 비밀번호를 기다리므로 콘솔 없이 띄운다.
+	proc.NoConsole(cmd)
 	cmd.Env = append(os.Environ(),
-		"SSH_ASKPASS="+f.Name(), "SSH_ASKPASS_REQUIRE=force", "DISPLAY=none", "ORBIT_LOADTEST_PW="+password)
+		"SSH_ASKPASS="+exe, "SSH_ASKPASS_REQUIRE=force", "DISPLAY=none", askpassEnv+"=1", passwordEnv+"="+password)
 	cmd.Stdin = strings.NewReader(AppendScript(key.Line))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
