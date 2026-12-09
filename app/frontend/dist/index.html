@@ -51,12 +51,13 @@
       <span id="conn" class="pill">io 연결 중…</span>
       <div class="refresh" title="현황을 io에서 다시 읽는 주기. 차량이 수천 대일 때 짧게 하면 io가 바빠집니다">
         <select id="refresh-every" aria-label="현황 갱신 주기">
-          <option value="5">5초마다</option><option value="30">30초마다</option><option value="60">1분마다</option><option value="120">2분마다</option><option value="300">5분마다</option>
+          <option value="5">5초마다</option><option value="10">10초마다</option><option value="15">15초마다</option><option value="30">30초마다</option><option value="60">1분마다</option><option value="120">2분마다</option><option value="300">5분마다</option>
         </select>
         <button id="refresh-now" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신"><span>↻</span></button>
       </div>
       <button id="annot-btn" class="annot" title="Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작하거나 마감">구간 시작</button>
       <button id="head-launch" class="primary" data-goto="launch" hidden>차량 띄우기</button>
+      <button id="fullscreen-toggle" class="icon-only" title="전체 화면 (⌃⌘F)" aria-label="전체 화면" aria-pressed="false"><span class="fs-ico" aria-hidden="true"></span></button>
       <button id="theme-toggle" class="icon-only" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
     </div>
   </header>
@@ -64,7 +65,11 @@
   <main>
     <!-- 홈 -->
     <section id="tab-home" class="tab active">
-      <div id="host" class="cards metrics"></div>
+      <section class="foldable" data-fold="host">
+        <div class="sec-head"><h2>io 현황</h2><span id="host-mini" class="fold-mini"></span><span class="spacer"></span>
+          <button type="button" class="fold-btn mini-btn" aria-expanded="true" aria-controls="host"><span>접기</span><i class="chev-ud" aria-hidden="true"></i></button></div>
+        <div id="host" class="cards metrics fold-body"></div>
+      </section>
       <article class="card heat" data-heat="home">
         <div class="heat-head"><h3>차량 상태</h3><div class="heat-legend"></div>
           <button type="button" class="heat-fold mini-btn" aria-expanded="true"><span>접기</span><i class="chev-ud" aria-hidden="true"></i></button></div>
@@ -72,13 +77,15 @@
       </article>
       <div class="cols">
         <div class="col-main">
-          <div class="sec-head"><h2 id="batch-head">묶음</h2><button type="button" class="link" data-goto="vehicles">차량 화면에서 보기</button></div>
+          <div class="sec-head"><h2 id="batch-head">묶음</h2><span class="spacer"></span><button type="button" class="link" data-goto="vehicles">차량 화면에서 보기</button>
+            <button type="button" id="batch-fold-all" class="mini-btn fold-all">모두 접기</button></div>
           <div id="batches"></div>
         </div>
         <div class="col-side">
           <article id="home-scenario" class="card hero-card" data-goto="campaign" tabindex="0">
             <p class="k">진행 중인 시나리오 <span class="chev" aria-hidden="true">›</span></p>
             <p id="home-scenario-title" class="hero-title">없음</p>
+            <p id="home-scenario-owner" class="hero-owner" hidden></p>
             <div class="meter on-hero" id="home-scenario-meter" hidden><i style="width:0%"></i></div>
             <p id="home-scenario-sub" class="sub">캠페인 탭에서 시나리오를 열고 실행합니다</p>
           </article>
@@ -192,14 +199,8 @@
             </table>
             <button type="button" id="mix-add" class="weak">+ 분포 추가</button>
 
-            <details id="advanced">
-              <summary>고급 설정 <small class="muted">기본값 그대로 써도 됨</small></summary>
-              <div class="grid">
-                <label>시작 버전 <input name="initialVersion"></label>
-                <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1"></label>
-                <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1"></label>
-                <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16"></label>
-                <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01"></label>
+            <div class="card-head sub-head"><h3>차량 위치</h3><small class="muted">위치 모드에 맞는 칸만 켜집니다</small></div>
+            <div class="grid location-grid">
                 <label>위치 모드
                   <select name="locationMode">
                     <option value="fixed">fixed</option>
@@ -213,6 +214,16 @@
                 <label>wander 반경 (km) <input name="wanderRadiusKm" placeholder="1"></label>
                 <label>route 속도 (km/h) <input name="routeSpeedKmh" placeholder="90"></label>
                 <label>roam 속도 (km/h) <input name="roamSpeedKmh" placeholder="90"></label>
+            </div>
+
+            <details id="advanced">
+              <summary>고급 설정 <small class="muted">기본값 그대로 써도 됨</small></summary>
+              <div class="grid">
+                <label>시작 버전 <input name="initialVersion"></label>
+                <label>체크인 주기(초, 서버 값이 우선) <input name="checkInInterval" type="number" min="1"></label>
+                <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1"></label>
+                <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16"></label>
+                <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01"></label>
               </div>
             </details>
           </form>
@@ -374,11 +385,22 @@
             <label class="set-row">Vault 주소 · 펌웨어 서명 <input name="vaultAddr"></label>
             <label class="set-row">Vault CA 파일 <span class="path-field"><input name="vaultCaCert"><button type="button" class="mini-btn" data-pick-file="vaultCaCert">파일 선택</button></span></label>
             <div class="set-row token">
+              <span><b>OpenSSH 클라이언트</b><small>io 접속에 쓰는 ssh · ssh-keygen</small></span>
+              <span id="clients-state" class="badge"></span>
+              <span id="clients-detail" class="muted small"></span>
+              <button type="button" id="clients-check">다시 확인</button>
+            </div>
+            <div class="set-row token">
               <span><b>Mac 공개 키</b><small>비밀번호 없이 io에 붙는 키 · 없으면 새로 만듭니다</small></span>
               <span id="sshkey-state" class="badge"></span>
               <span></span>
               <button type="button" id="sshkey-register">io에 등록</button>
             </div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>접속한 앱</h3><span id="clients-count" class="badge"></span></div>
+            <p class="muted small">io에 붙어 있는 팀원 앱입니다. 앱마다 30초에 한 번 io에 알리고, 끄면 목록에서 빠집니다.</p>
+            <ul id="clients-list" class="client-list"></ul>
           </div>
           <div class="card">
             <div class="card-head"><h3>토큰 · 키체인</h3></div>
@@ -456,7 +478,7 @@
         <li><b>홈</b>: 모든 차량이 실행 중이고 재시작이 0인지 봅니다.</li>
         <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누릅니다. 띄우기는 구간을 만들지 않습니다.</li>
         <li>펌웨어가 필요하면 <b>캠페인 → 펌웨어</b>에서 만듭니다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나오고, <b>CSV 내보내기</b>로 등록할 값을 한 파일로 받습니다. 그 값으로 캠페인 대시보드에서 펌웨어를 등록합니다.</li>
-        <li>단계별 일괄 배포는 <b>캠페인 → 만들기</b>에서 시나리오(.campaign)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
+        <li>단계별 일괄 배포는 <b>캠페인 → 만들기</b>에서 시나리오(.scenario)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
         <li>필요하면 <b>차량</b>에서 차량을 고르고 <b>장애 주입</b>을 겁니다.</li>
         <li>끝나면 홈의 묶음 카드에서 <b>결과 요약</b> → <b>지우기</b>. 지우기는 50대씩 나눠 하며 진행이 위에 보입니다.</li>
       </ol>
@@ -534,6 +556,7 @@
       <button type="button" id="io-panel-refresh" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신"><span>↻</span></button>
       <button type="button" id="io-panel-close" class="icon-only" title="닫기" aria-label="닫기"><span>✕</span></button></header>
     <div id="io-panel-body" class="io-panel-body"></div>
+    <div id="io-panel-clients" class="io-panel-clients"></div>
     <button type="button" class="link-quiet io-panel-go" data-goto="home">홈에서 자세히 보기 ›</button>
   </section>
   <button type="button" id="io-fab" class="io-fab" title="io 현황 보기" aria-expanded="false" aria-controls="io-panel"><i aria-hidden="true"></i><b>io</b><span id="io-fab-text">연결 중</span></button>

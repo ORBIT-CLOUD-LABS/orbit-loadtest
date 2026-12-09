@@ -4,10 +4,29 @@ const api = () => new Proxy(window.go.main.App, {
   get: (t, k) => (typeof t[k] === "function" ? (...a) => trackBusy(k, t[k](...a)) : t[k]),
 });
 
+// ---- OS별 글자 ----
+// 화면 글자는 Mac 기준으로 쓰고, Windows에서는 단축키·Finder·Mac을 그 OS 말로 바꿔 보인다.
+const IS_WIN = /Windows/.test(navigator.userAgent);
+const OS_WORDS = [[/⌃⌘F/g, "F11"], [/⌘/g, "Ctrl+"], [/Finder/g, "탐색기"], [/Mac 설정/g, "Windows 설정"], [/Mac/g, "PC"]];
+function osText(s) {
+  if (!IS_WIN || !s) return s;
+  return OS_WORDS.reduce((t, [re, to]) => t.replace(re, to), s);
+}
+function osTextTree(root) {
+  if (!IS_WIN) return;
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) n.nodeValue = osText(n.nodeValue);
+  root.querySelectorAll("[title], [aria-label], [placeholder], [data-tip]").forEach((el) => {
+    for (const a of ["title", "aria-label", "placeholder", "data-tip"]) if (el.hasAttribute(a)) el.setAttribute(a, osText(el.getAttribute(a)));
+  });
+}
+document.documentElement.classList.toggle("os-win", IS_WIN);
+osTextTree(document.body);
+
 // ---- 누른 버튼 처리 중 표시 ----
 // 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
-const BACKGROUND_CALLS = new Set(["Status", "CheckUpdate", "ScenarioState", "OpenAnnotation", "AppVersion", "GetConfig",
-  "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "ListPresets", "LastSpec", "LatestAgentVersion"]);
+const BACKGROUND_CALLS = new Set(["Status", "CheckUpdate", "ScenarioState", "OpenAnnotation", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
+  "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "CheckClients", "ListPresets", "LastSpec", "LatestAgentVersion"]);
 // 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
 // 원래 버튼의 연장으로 보고 시각만 늦춘다.
 const PRESS_WINDOW_MS = 1500;
@@ -216,9 +235,9 @@ function tip(text) {
   t.className = "help-tip";
   t.tabIndex = 0;
   t.textContent = "?";
-  t.dataset.tip = text;
-  t.setAttribute("aria-label", text);
-  const place = () => { t.dataset.side = t.getBoundingClientRect().left > window.innerWidth / 2 ? "left" : "right"; };
+  t.dataset.tip = osText(text);
+  t.setAttribute("aria-label", osText(text));
+  const place = () => { t.dataset.side = t.getBoundingClientRect().left > document.documentElement.clientWidth / 2 ? "left" : "right"; };
   t.addEventListener("mouseenter", place);
   t.addEventListener("focus", place);
   return t;
@@ -251,6 +270,9 @@ function applyTheme() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("#theme-toggle").textContent = THEMES[pref];
   $("#theme-toggle").title = `화면 테마: ${THEME_NAMES[pref]}. 눌러서 바꾸기`;
+  // 창 바탕도 화면 바탕색에 맞춘다. 크기를 바꾸는 동안이나 캡처에 흰 테두리가 남지 않게 한다.
+  const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+  if (bg && window.runtime?.WindowSetBackgroundColour) window.runtime.WindowSetBackgroundColour(+bg[0], +bg[1], +bg[2], 255);
 }
 $("#theme-toggle").addEventListener("click", () => {
   const order = Object.keys(THEMES);
@@ -262,12 +284,19 @@ darkQuery.addEventListener("change", applyTheme);
 applyTheme();
 
 // ---- 사이드바 접기 ----
+// 아주 좁은 창(w-tiny)에서는 본문 자리를 위해 늘 접고, 사용자가 고른 값은 넓어지면 되살린다.
 function setSidebar(collapsed) {
+  localStorage.setItem("sidebarCollapsed", collapsed ? "1" : "");
+  applySidebar();
+}
+function applySidebar() {
+  const tiny = document.documentElement.classList.contains("w-tiny");
+  const collapsed = tiny || localStorage.getItem("sidebarCollapsed") === "1";
   $(".app").classList.toggle("collapsed", collapsed);
   $("#sidebar-toggle").setAttribute("aria-expanded", String(!collapsed));
-  localStorage.setItem("sidebarCollapsed", collapsed ? "1" : "");
+  $("#sidebar-toggle").disabled = tiny;
+  $("#sidebar-toggle").title = tiny ? "창이 좁아 사이드바를 접어 둡니다" : "사이드바 접기·펼치기 (⌘B)";
 }
-setSidebar(localStorage.getItem("sidebarCollapsed") === "1");
 $("#sidebar-toggle").addEventListener("click", () => setSidebar(!$(".app").classList.contains("collapsed")));
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") { e.preventDefault(); $("#sidebar-toggle").click(); }
@@ -279,7 +308,49 @@ const ZOOMS = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 function applyZoom(z) {
   document.documentElement.style.zoom = String(z);
   localStorage.setItem("zoom", String(z));
+  applyLayout();
 }
+
+// ---- 창 크기에 맞춘 배치 ----
+// 화면 배율(CSS zoom)을 쓰면 vh와 미디어 쿼리가 배율을 모른다. 100vh가 배율만큼 커지거나 작아져
+// 사이드바가 창보다 길거나 짧아지고, 125%에서도 미디어 쿼리는 원래 창 폭으로 판단한다.
+// 그래서 배율을 나눈 실제 보이는 폭·높이를 px 변수(--app-h, --app-w)와 폭 단계 클래스로 넣는다.
+// 단계: w-narrow(1180 미만, 오른쪽 칸을 아래로), w-tiny(860 미만, 사이드바 접음·여백 줄임).
+function applyLayout() {
+  const z = parseFloat(localStorage.getItem("zoom")) || 1;
+  const w = innerWidth / z, h = innerHeight / z;
+  const root = document.documentElement;
+  root.style.setProperty("--app-w", `${w}px`);
+  root.style.setProperty("--app-h", `${h}px`);
+  root.classList.toggle("w-wide", w >= 1800);
+  root.classList.toggle("w-narrow", w < 1180);
+  root.classList.toggle("w-tiny", w < 860);
+  root.classList.toggle("h-short", h < 640);
+  root.classList.toggle("h-tiny", h < 480);
+  applySidebar();
+}
+addEventListener("resize", applyLayout);
+
+// ---- 전체 화면·창 상태 ----
+// 버튼, ⌃⌘F(Mac), F11(Windows)로 전체 화면을 켜고 끈다. 창 크기가 바뀌면 잠깐 기다렸다가
+// 크기·위치를 남겨 다음에 켤 때 그대로 연다(앱을 닫을 때도 남긴다).
+async function toggleFullscreen() {
+  try {
+    const on = await api().ToggleFullscreen();
+    $("#fullscreen-toggle").setAttribute("aria-pressed", String(on));
+    $("#fullscreen-toggle").title = on ? "전체 화면 끝내기 (⌃⌘F)" : "전체 화면 (⌃⌘F)";
+  } catch (e) { toast(`전체 화면 전환 실패: ${errText(e)}`, 4000, true); }
+}
+$("#fullscreen-toggle").addEventListener("click", toggleFullscreen);
+document.addEventListener("keydown", (e) => {
+  const macKey = e.metaKey && e.ctrlKey && e.key.toLowerCase() === "f";
+  if (macKey || e.key === "F11") { e.preventDefault(); toggleFullscreen(); }
+});
+let windowSaveTimer = null;
+addEventListener("resize", () => {
+  clearTimeout(windowSaveTimer);
+  windowSaveTimer = setTimeout(() => api().SaveWindowState().catch(() => {}), 800);
+});
 applyZoom(parseFloat(localStorage.getItem("zoom")) || 1);
 document.addEventListener("keydown", (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
@@ -550,6 +621,8 @@ async function refresh() {
     renderVehicles(s.vehicles || []);
     renderBatchOptions(s.batches || []);
     renderHeatmaps();
+    window.campaignShared?.(s);
+    renderClients(s);
     updatePageSub();
     $("#vehicle-ids").innerHTML = (s.vehicles || []).map((v) => `<option value="${esc(v.id)}">`).join("");
   } catch (e) {
@@ -617,6 +690,9 @@ function renderHost(h) {
   const lh = $("#launch-host");
   if (lh) lh.innerHTML = html;
   renderIoPanel(h, pct(h.load1, h.cpus), pct(memUsed, h.memTotalBytes), pct(h.diskUsedBytes, h.diskTotalBytes), html);
+  // 접었을 때 머리에 남기는 한 줄 요약
+  const vs = state.snapshot.vehicles || [];
+  $("#host-mini").textContent = `CPU ${pct(h.load1, h.cpus).toFixed(0)}% · 메모리 ${pct(memUsed, h.memTotalBytes).toFixed(0)}% · 디스크 ${pct(h.diskUsedBytes, h.diskTotalBytes).toFixed(0)}% · 차량 ${vs.filter((v) => v.container === "running").length.toLocaleString()} / ${vs.length.toLocaleString()}대`;
 }
 
 // ---- io 현황 플로팅 버튼 ----
@@ -630,6 +706,38 @@ function renderIoPanel(h, cpu, mem, disk, html) {
   $("#io-panel-body").innerHTML = html;
   $("#io-panel-time").textContent = `${new Date().toLocaleTimeString("ko-KR", { hour12: false })} 갱신`;
 }
+// ---- 접속한 앱 ----
+// 앱마다 30초에 한 번 io에 알린다(share.go). 90초 넘게 소식이 없으면 끊긴 것으로 본다.
+const CLIENT_STALE = 90;
+const OS_NAMES = { darwin: "macOS", windows: "Windows", linux: "Linux" };
+function renderClients(snap) {
+  const now = snap.host?.time || Math.floor(Date.now() / 1000);
+  const me = state.owner || "";
+  const mine = state.appVersion || "";
+  const list = (snap.clients || []).map((c) => ({ ...c.doc, age: Math.max(0, now - c.modTime) }))
+    .filter((c) => c.owner)
+    .sort((a, b) => (a.owner === me ? -1 : b.owner === me ? 1 : a.age - b.age));
+  const live = list.filter((c) => c.age < CLIENT_STALE);
+  $("#clients-count").textContent = `${live.length}개 접속`;
+  $("#clients-count").className = `badge ${live.length > 1 ? "busy" : ""}`;
+  $("#clients-list").innerHTML = list.length ? list.map((c) => {
+    const off = c.age >= CLIENT_STALE;
+    const other = mine && c.version && c.version !== mine;
+    return `<li class="${off ? "off" : ""}"><span class="dot ${off ? "" : "on"}"></span>
+      <span class="who"><span class="who-name"><b>${esc(c.owner)}</b>${c.owner === me ? '<span class="badge">이 앱</span>' : ""}</span><small>${esc(OS_NAMES[c.os] || c.os || "")} · v${esc(c.version || "-")}${c.scenario ? ` · 시나리오 ${esc(c.scenario)} 실행 중` : ""}</small></span>
+      ${other ? '<span class="badge warn" title="이 앱과 버전이 다릅니다">다른 버전</span>' : ""}
+      <span class="muted small">${off ? `끊김 · ${agoText(c.age)}` : agoText(c.age)}</span></li>`;
+  }).join("") : '<li class="muted">아직 알린 앱이 없습니다</li>';
+  $("#io-panel-clients").innerHTML = live.length ? `<b>접속한 앱 ${live.length}개</b> <span class="muted">${live.map((c) => esc(c.owner)).join(" · ")}</span>` : "";
+}
+function agoText(s) {
+  if (s < 60) return `${s}초 전`;
+  if (s < 3600) return `${Math.floor(s / 60)}분 전`;
+  return `${Math.floor(s / 3600)}시간 전`;
+}
+api().ScenarioOwner?.().then((o) => { state.owner = o; }).catch(() => {});
+api().AppVersion?.().then((v) => { state.appVersion = v; }).catch(() => {});
+
 function setIoPanel(open) {
   $("#io-panel").hidden = !open;
   $("#io-fab").setAttribute("aria-expanded", String(open));
@@ -704,9 +812,12 @@ function renderBatches(batches) {
     const sp = target ? (b.succeeded * 100) / target : 0;
     const fp = target ? (b.failed * 100) / target : 0;
     const launching = target > b.total ? ` · 목표 ${target.toLocaleString()}` : "";
-    return `<article class="batch">
+    const folded = batchFolded(b.name);
+    return `<article class="batch${folded ? " folded" : ""}" data-name="${esc(b.name)}">
       <header>
+        <button type="button" class="batch-fold" aria-expanded="${!folded}" title="${folded ? "펼치기" : "접기"}" aria-label="${esc(b.name)} ${folded ? "펼치기" : "접기"}"><i class="chev-ud" aria-hidden="true"></i></button>
         <b>${esc(b.name)}</b>
+        ${folded ? `<span class="batch-mini">성공 ${b.succeeded.toLocaleString()} · 실패 ${b.failed.toLocaleString()}</span>` : ""}
         ${badge(`실행 ${b.running.toLocaleString()} / ${b.total.toLocaleString()}${launching}`, b.running === b.total ? "ok" : "warn")}
         ${b.restarts ? badge(`재시작 ${b.restarts}`, "warn") : ""}
         ${busyBadge(b)}
@@ -729,7 +840,44 @@ function renderBatches(batches) {
     </article>`;
   }).join("");
   $$("#batches .actions button").forEach((btn) => btn.addEventListener("click", () => batchAction(btn.closest(".actions").dataset.batch, btn.dataset.act, btn)));
+  $$("#batches .batch-fold").forEach((btn) => btn.addEventListener("click", () => {
+    const name = btn.closest(".batch").dataset.name;
+    setBatchFolded(name, !batchFolded(name));
+    renderBatches(state.snapshot?.batches || []);
+  }));
+  const all = batches.length && batches.every((b) => batchFolded(b.name));
+  $("#batch-fold-all").textContent = all ? "모두 펼치기" : "모두 접기";
+  $("#batch-fold-all").hidden = !batches.length;
 }
+
+// ---- 접기·펼치기 ----
+// 묶음 카드는 이름마다, 홈 현황 카드는 한 번에 접는다. 상태는 앱을 다시 켜도 남는다.
+function foldedBatches() { return JSON.parse(localStorage.getItem("batchFolded") || "[]"); }
+function batchFolded(name) { return foldedBatches().includes(name); }
+function setBatchFolded(name, on) {
+  const rest = foldedBatches().filter((n) => n !== name);
+  localStorage.setItem("batchFolded", JSON.stringify(on ? [...rest, name] : rest));
+}
+$("#batch-fold-all").addEventListener("click", () => {
+  const batches = state.snapshot?.batches || [];
+  const fold = !batches.every((b) => batchFolded(b.name));
+  batches.forEach((b) => setBatchFolded(b.name, fold));
+  renderBatches(batches);
+});
+function applyFold(sec) {
+  const folded = localStorage.getItem(`fold:${sec.dataset.fold}`) === "1";
+  sec.classList.toggle("folded", folded);
+  const btn = sec.querySelector(".fold-btn");
+  btn.setAttribute("aria-expanded", String(!folded));
+  btn.querySelector("span").textContent = folded ? "펼치기" : "접기";
+}
+$$(".foldable").forEach((sec) => {
+  applyFold(sec);
+  sec.querySelector(".fold-btn").addEventListener("click", () => {
+    localStorage.setItem(`fold:${sec.dataset.fold}`, sec.classList.contains("folded") ? "0" : "1");
+    applyFold(sec);
+  });
+});
 
 async function batchAction(batch, act, btn) {
   const msg = state.tab === "home" ? "#status-msg-home" : "#status-msg";
@@ -1576,6 +1724,26 @@ $$("[data-pick-file], [data-pick-dir]").forEach((b) => b.addEventListener("click
 
 // Mac 공개 키를 io의 authorized_keys에 넣는다. 키가 없으면 만들고, 지금 SSH로 못 붙으면
 // io 비밀번호를 한 번 물어 그걸로 붙어 넣는다. 비밀번호는 저장하지 않는다.
+// 앱이 부르는 ssh·ssh-keygen이 이 컴퓨터에 있는지 본다. Windows는 'OpenSSH 클라이언트'
+// 기능이 꺼져 있으면 없다. 없으면 켤 때 한 번 위쪽 알림으로도 알린다.
+async function showClients(startup = false) {
+  const el = $("#clients-state");
+  try {
+    const tools = await api().CheckClients();
+    const missing = tools.filter((t) => !t.ok);
+    el.textContent = missing.length ? `${missing.map((t) => t.name).join(" · ")} 없음` : "모두 있음";
+    el.className = `badge ${missing.length ? "bad" : "ok"}`;
+    el.title = tools.map((t) => `${t.name} (${t.purpose}): ${t.ok ? t.path : "없음"}`).join("\n");
+    $("#clients-detail").textContent = missing.length ? missing[0].hint : (tools.find((t) => t.version)?.version || "");
+    if (startup && missing.length) toast(osText(`${missing.map((t) => t.name).join(", ")}이 없어 io에 접속할 수 없습니다. 설정 → 연결을 확인합니다`), 10000);
+  } catch (e) {
+    el.textContent = "확인 실패";
+    el.title = errText(e);
+    el.className = "badge bad";
+  }
+}
+$("#clients-check").addEventListener("click", () => showClients());
+
 async function showSSHKeyState() {
   const el = $("#sshkey-state");
   try {
@@ -1610,7 +1778,7 @@ $("#sshkey-register").addEventListener("click", async () => {
 
 // ---- 앱 업데이트 ----
 // 시작할 때와 1분마다 GitHub Release의 최신 버전을 보고, 새 버전이 있으면
-// 사이드바에 업데이트 버튼을 띄운다. 누르면 dmg를 받아 앱을 바꾸고 다시 연다.
+// 사이드바에 업데이트 버튼을 띄운다. 누르면 새 버전을 받아 앱을 바꾸고 다시 연다.
 async function checkUpdate(manual = false) {
   const ver = $("#version-check");
   const btn = $("#update-btn");
@@ -1809,6 +1977,7 @@ async function loadAnnot() {
 (async () => {
   loadAnnot();
   await loadSettings();
+  showClients(true);
   showSSHKeyState();
   renderHeatmaps();
   await loadLaunchDefaults();
@@ -1816,3 +1985,48 @@ async function loadAnnot() {
   refresh();
   checkUpdate();
 })();
+
+// 앱 창(WKWebView)은 화면 배율(zoom)을 쓰면 기본 title 말풍선을 창 왼쪽 위에 띄운다.
+// 그래서 title을 data-title로 옮기고 요소 옆에 직접 그린다.
+const uiTip = document.createElement("div");
+uiTip.className = "ui-tip";
+uiTip.hidden = true;
+document.body.appendChild(uiTip);
+let uiTipFor = null;
+function tipScale() {
+  uiTip.style.left = "1000px";
+  return uiTip.getBoundingClientRect().left / 1000 || 1;
+}
+function showUiTip(el) {
+  uiTipFor = el;
+  uiTip.textContent = osText(el.dataset.title);
+  uiTip.style.visibility = "hidden";
+  uiTip.hidden = false;
+  const k = tipScale();
+  uiTip.style.left = "0px";
+  const r = el.getBoundingClientRect();
+  const w = uiTip.offsetWidth, h = uiTip.offsetHeight;
+  const vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight;
+  let left = r.left / k + r.width / k / 2 - w / 2;
+  left = Math.max(8, Math.min(left, vw / k - w - 8));
+  let top = r.bottom / k + 6;
+  if (top + h > vh / k - 8) top = r.top / k - h - 6;
+  uiTip.style.left = `${left}px`;
+  uiTip.style.top = `${Math.max(8, top)}px`;
+  uiTip.style.visibility = "";
+}
+function hideUiTip() { uiTipFor = null; uiTip.hidden = true; }
+document.addEventListener("mouseover", (e) => {
+  const el = e.target.closest?.("[title], [data-title]");
+  if (!el) { hideUiTip(); return; }
+  if (el.hasAttribute("title")) {
+    const t = el.getAttribute("title");
+    el.removeAttribute("title");
+    if (t) el.dataset.title = t; else delete el.dataset.title;
+  }
+  if (!el.dataset.title) { hideUiTip(); return; }
+  if (el !== uiTipFor) showUiTip(el);
+});
+document.addEventListener("mousedown", hideUiTip, true);
+document.addEventListener("scroll", hideUiTip, true);
+addEventListener("blur", hideUiTip);
