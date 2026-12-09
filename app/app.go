@@ -391,6 +391,24 @@ func (a *App) ClearServerVehicles(ids []string) (string, error) {
 	return a.clearOnServer(ctx, ids)
 }
 
+// ClearFirmwareBatch는 묶음 차량 컨테이너 안에 받은 펌웨어 파일을 지운다. 컨테이너는 그대로 둔다.
+func (a *App) ClearFirmwareBatch(batch string) (fleet.FirmwareClearResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	ids, err := a.manager().BatchVehicleIDs(ctx, batch)
+	if err != nil {
+		return fleet.FirmwareClearResult{}, err
+	}
+	return a.manager().ClearFirmware(ctx, ids)
+}
+
+// ClearFirmwareVehicles는 고른 차량 컨테이너 안에 받은 펌웨어 파일을 지운다.
+func (a *App) ClearFirmwareVehicles(ids []string) (fleet.FirmwareClearResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	return a.manager().ClearFirmware(ctx, ids)
+}
+
 // clearOnServer는 deleteOnServer와 같지만, 토큰이 없으면 아무것도 지우지 못하므로 오류로 알린다.
 func (a *App) clearOnServer(ctx context.Context, ids []string) (string, error) {
 	token, err := keychain.OTAAdmin.Get()

@@ -146,7 +146,8 @@
         <button id="sel-start" disabled>켜기</button>
         <button id="sel-fault" data-goto="faults">장애 주입</button>
         <button id="sel-log">로그 보기</button>
-        <button id="sel-clear" disabled title="컨테이너는 그대로 두고 OTA 서버 DB의 차량 기록만 지웁니다">서버 기록 지우기</button>
+        <button id="sel-fw-clear" disabled title="컨테이너는 그대로 두고 차량이 받은 펌웨어 파일(downloads·firmware 폴더)만 지웁니다">펌웨어 파일 지우기</button>
+        <button id="sel-server-clear" disabled title="컨테이너는 그대로 두고 OTA 서버 DB의 차량 기록만 지웁니다">서버 기록 지우기</button>
         <button id="sel-delete" class="danger" disabled>지우기</button>
       </div>
       <p id="status-msg" class="msg"></p>
@@ -464,10 +465,10 @@
             <div class="card-head"><h3>기본 차량 분포</h3></div>
             <p class="muted small">차량 띄우기의 기본값</p>
             <div id="default-mix">
-              <label class="set-row">차종 <input data-k="model" list="models" placeholder="목록에서 고르거나 입력"></label>
-              <label class="set-row">HW <input data-k="hwVersion" list="hws" placeholder="목록에서 고르거나 입력"></label>
+              <label class="set-row">차종 <input data-k="model" list="models" placeholder="고르거나 입력"></label>
+              <label class="set-row">HW <input data-k="hwVersion" list="hws" placeholder="고르거나 입력"></label>
               <label class="set-row">지역 <input data-k="region"></label>
-              <label class="set-row">공장 <input data-k="factory" list="factories" placeholder="목록에서 고르거나 입력"></label>
+              <label class="set-row">공장 <input data-k="factory" list="factories" placeholder="고르거나 입력"></label>
             </div>
           </div>
           <div class="card">

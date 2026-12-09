@@ -96,13 +96,17 @@ type RunOptions struct {
 	AddHosts []string
 }
 
-// OTAHostScript는 io env 파일의 OTA_SERVER_URL 호스트를 io에서 한 번 풀어
-// "<이름> <IPv4>"로 찍는다. 못 풀면 아무것도 찍지 않는다. 수천 대가 체크인마다
+// CDNHost는 서버가 매니페스트로 주는 Edge 주소(https://cdn.orbit-labs.space/<지역>)의
+// 이름이다. 다운로드마다 Docker 내장 DNS와 io 상위 DNS를 거치지 않게 OTA 이름과 함께 고정한다.
+const CDNHost = "cdn.orbit-labs.space"
+
+// OTAHostScript는 io env 파일의 OTA_SERVER_URL 호스트와 CDNHost를 io에서 한 번씩 풀어
+// 이름마다 "<이름> <IPv4>" 한 줄을 찍는다. 못 푼 이름은 찍지 않는다. 수천 대가 체크인마다
 // Docker 내장 DNS로 같은 이름을 물으면 dockerd가 바빠질 때 조회가 timeout 나고,
 // agent는 등록 실패로 종료해 재시작을 반복한다(12/7 1,500대에서 231대).
 func OTAHostScript(envFile string) string {
 	return fmt.Sprintf(`u=$(sed -n 's/^OTA_SERVER_URL=//p' %s | tail -1); h=${u#*://}; h=${h%%%%/*}; h=${h%%%%:*}; `+
-		`[ -n "$h" ] && ip=$(getent ahostsv4 "$h" | awk '{print $1; exit}') && [ -n "$ip" ] && echo "$h $ip" || true`+"\n", remote.Quote(envFile))
+		`for n in $h %s; do ip=$(getent ahostsv4 "$n" | awk '{print $1; exit}'); [ -n "$ip" ] && echo "$n $ip"; done; true`+"\n", remote.Quote(envFile), remote.Quote(CDNHost))
 }
 
 // RunScript는 차량 한 대의 볼륨과 컨테이너를 만드는 명령이다. 결과는
