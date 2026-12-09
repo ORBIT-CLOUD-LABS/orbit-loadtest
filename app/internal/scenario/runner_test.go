@@ -2,6 +2,7 @@ package scenario
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -227,4 +228,11 @@ func TestOtherCampaignBlocksNext(t *testing.T) {
 	require.NotNil(t, st.Next)
 	assert.False(t, st.Next.Ready)
 	assert.Len(t, e.ota.reg, 2)
+}
+
+// 차종이 없는 새 시나리오도 models가 null이 아닌 []로 나가야 화면에서 차종을 고를 수 있다.
+func TestNewModelsIsEmptyList(t *testing.T) {
+	b, err := json.Marshal(New())
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"models":[]`)
 }

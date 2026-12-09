@@ -85,6 +85,8 @@ func New() Scenario {
 	return Scenario{
 		Version: FileVersion, Title: "새 시나리오", BaseVersion: "1.0.0", NamePattern: DefaultNamePattern,
 		StartDelayMinutes: 3, DurationMinutes: 120,
+		// 빈 목록으로 둬야 JSON이 null이 아닌 []가 된다. null이면 화면에서 차종을 고를 때 멈췄다.
+		Models:    []ModelTarget{},
 		Phases:    []Phase{{Version: "1.1.0", Start: StartRule{Mode: StartAfter}}},
 		AutoPause: AutoPause{DiskPercent: 90, StallMinutes: 5, RestartingVehicles: 50, FailurePercent: 5},
 	}
@@ -106,6 +108,9 @@ func Load(path string) (Scenario, error) {
 	s.Version = FileVersion
 	if s.NamePattern == "" {
 		s.NamePattern = DefaultNamePattern
+	}
+	if s.Models == nil {
+		s.Models = []ModelTarget{}
 	}
 	return s, nil
 }

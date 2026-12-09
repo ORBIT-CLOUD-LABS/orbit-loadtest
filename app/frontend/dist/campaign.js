@@ -197,6 +197,7 @@ async function runCheck() {
 }
 
 function openFile(f) {
+  f.s.models ||= [];
   camp.files.push(f);
   camp.cur = camp.files.length - 1;
   camp.check = null;
@@ -261,6 +262,7 @@ editEl.addEventListener("click", async (e) => {
           if (o.error) { toast(`${o.name}: ${o.error}`, 4000); continue; }
           const at = camp.files.findIndex((f) => f.path === o.path);
           if (at >= 0) { camp.cur = at; continue; }
+          o.scenario.models ||= [];
           camp.files.push({ path: o.path, name: o.name, s: o.scenario, dirty: false });
           camp.cur = camp.files.length - 1;
         }

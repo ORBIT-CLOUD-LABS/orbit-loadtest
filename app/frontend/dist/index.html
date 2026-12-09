@@ -16,7 +16,7 @@
     <nav aria-label="주 메뉴">
       <button data-tab="home" class="active" title="홈"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6.5 8 6.5"/><path d="M6 9.5V19h12V9.5"/><path d="M10 19v-5h4v5"/></svg><span class="label">홈</span></button>
       <button data-tab="vehicles" title="차량"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v-3.5l2-5h12l2 5V16"/><path d="M3 16h18v2H3z"/><circle cx="7.5" cy="13" r=".8" fill="currentColor"/><circle cx="16.5" cy="13" r=".8" fill="currentColor"/></svg><span class="label">차량</span></button>
-      <button data-tab="campaign" title="캠페인"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V8M10 18V5M15 18v-7M20 18V9"/><path d="M3 20h18"/></svg><span class="label">캠페인</span></button>
+      <button data-tab="campaign" title="시나리오"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18V8M10 18V5M15 18v-7M20 18V9"/><path d="M3 20h18"/></svg><span class="label">시나리오</span></button>
       <button data-tab="faults" title="장애 주입"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L5 13.5h6l-1 8 8-11h-6l1-8z"/></svg><span class="label">장애 주입</span></button>
       <button data-tab="logs" title="로그"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></svg><span class="label">로그</span></button>
       <button data-tab="settings" title="설정"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg><span class="label">설정</span></button>
@@ -40,11 +40,6 @@
       <div class="title-block">
         <h1 id="page-title">홈</h1>
         <p id="page-sub" class="page-sub"></p>
-      </div>
-      <div id="campaign-seg" class="seg" role="tablist" hidden>
-        <button data-sub="run" class="on" role="tab">실행</button>
-        <button data-sub="edit" role="tab">만들기</button>
-        <button data-sub="fw" role="tab">펌웨어</button>
       </div>
     </div>
     <div class="topbar-right">
@@ -75,6 +70,11 @@
       <button id="fullscreen-toggle" class="icon-only" title="전체 화면 (⌃⌘F)" aria-label="전체 화면" aria-pressed="false"><span class="fs-ico" aria-hidden="true"></span></button>
       <button id="theme-toggle" class="icon-only" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
     </div>
+    <div id="campaign-seg" class="subtabs" role="tablist" aria-label="시나리오 화면" hidden>
+      <button data-sub="run" class="on" role="tab">실행</button>
+      <button data-sub="edit" role="tab">만들기</button>
+      <button data-sub="fw" role="tab">펌웨어</button>
+    </div>
   </header>
 
   <main>
@@ -102,12 +102,12 @@
             <p id="home-scenario-title" class="hero-title">없음</p>
             <p id="home-scenario-owner" class="hero-owner" hidden></p>
             <div class="meter on-hero" id="home-scenario-meter" hidden><i style="width:0%"></i></div>
-            <p id="home-scenario-sub" class="sub">캠페인 탭에서 시나리오를 열고 실행합니다</p>
+            <p id="home-scenario-sub" class="sub">시나리오 탭에서 시나리오를 열고 실행합니다</p>
           </article>
           <article class="card list-card">
             <p class="k">바로 가기</p>
             <button type="button" class="list-row" data-goto="launch"><span><b>차량 띄우기</b><small>프리셋 · 분포 · 대수</small></span><span class="chev">›</span></button>
-            <button type="button" class="list-row" data-goto="campaign"><span><b>캠페인 시나리오 실행</b><small>단계별 일괄 배포</small></span><span class="chev">›</span></button>
+            <button type="button" class="list-row" data-goto="campaign"><span><b>시나리오 실행</b><small>단계별 일괄 배포</small></span><span class="chev">›</span></button>
             <button type="button" class="list-row" data-goto="faults"><span><b>장애 주입</b><small>지연 · 끊기 · 강제 종료</small></span><span class="chev">›</span></button>
             <button type="button" class="list-row" data-goto="settings"><span><b>결과 저장 폴더</b><small>결과 요약은 묶음 카드의 결과 요약 버튼</small></span><span class="chev">›</span></button>
           </article>
@@ -263,7 +263,7 @@
       </div>
     </section>
 
-    <!-- 캠페인 -->
+    <!-- 시나리오 -->
     <section id="tab-campaign" class="tab">
       <div id="camp-run" class="camp-pane"></div>
       <div id="camp-edit" class="camp-pane" hidden></div>
@@ -298,7 +298,7 @@
               <button type="button" id="fw-register" class="primary full" disabled>만든 파일 서버에 등록</button>
               <button type="button" id="fw-register-csv" class="weak full" style="margin-top:8px">firmware.csv 골라 등록</button>
               <p id="fw-reg-msg" class="msg"></p>
-              <p class="muted small" style="margin-top:12px">등록하면 표에 '서버 등록됨'이 붙고, 캠페인 → 만들기의 실행 전 확인이 통과합니다.</p>
+              <p class="muted small" style="margin-top:12px">등록하면 표에 '서버 등록됨'이 붙고, 시나리오 → 만들기의 실행 전 확인이 통과합니다.</p>
             </div>
           </div>
         </div>
@@ -494,13 +494,13 @@
         <li><b>홈</b>: 모든 차량이 실행 중이고 재시작이 0인지 봅니다.</li>
         <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누릅니다. 띄우기는 구간을 만들지 않습니다.</li>
         <li>시험 중 문제가 보이면 위쪽 <b>핀 찍기</b>로 분류(POINT·SERVER·CDN·AWS·AGENT·NETWORK)와 메모를 골라 그 시점을 남깁니다. 시각은 핀 창을 연 때입니다.</li>
-        <li>펌웨어가 필요하면 <b>캠페인 → 펌웨어</b>에서 만듭니다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나오고, <b>CSV 내보내기</b>로 등록할 값을 한 파일로 받습니다. 그 값으로 캠페인 대시보드에서 펌웨어를 등록합니다.</li>
-        <li>단계별 일괄 배포는 <b>캠페인 → 만들기</b>에서 시나리오(.scenario)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
+        <li>펌웨어가 필요하면 <b>시나리오 → 펌웨어</b>에서 만듭니다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나오고, <b>CSV 내보내기</b>로 등록할 값을 한 파일로 받습니다. 그 값으로 캠페인 대시보드에서 펌웨어를 등록합니다.</li>
+        <li>단계별 일괄 배포는 <b>시나리오 → 만들기</b>에서 시나리오(.scenario)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
         <li>필요하면 <b>차량</b>에서 차량을 고르고 <b>장애 주입</b>을 겁니다.</li>
         <li>끝나면 홈의 묶음 카드에서 <b>결과 요약</b> → <b>지우기</b>. 지우기는 50대씩 나눠 하며 진행이 위에 보입니다.</li>
       </ol>
 
-      <h2>캠페인 시나리오</h2>
+      <h2>시나리오</h2>
       <p>시나리오는 단계 목록입니다. 단계마다 차종별 캠페인(목표 버전)을 같은 시각에 등록합니다. 다음 단계 시작 방식은 둘입니다.</p>
       <table>
         <tr><th>앞 단계 완료 뒤</th><td>앞 단계의 모든 차량이 목표 버전이 되고 시작 조건을 다 채우면 시작합니다. "확인 뒤 시작"을 켜면 버튼을 눌러야 시작합니다.</td></tr>

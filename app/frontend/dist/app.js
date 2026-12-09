@@ -113,7 +113,7 @@ const TABS = {
   home: { title: "홈", nav: "home" },
   vehicles: { title: "차량", nav: "vehicles" },
   launch: { title: "차량 띄우기", nav: "vehicles", sub: "프리셋 · 분포 · 대수를 정해 io에 띄웁니다" },
-  campaign: { title: "캠페인", nav: "campaign" },
+  campaign: { title: "시나리오", nav: "campaign" },
   faults: { title: "장애 주입", nav: "faults" },
   logs: { title: "로그", nav: "logs" },
   settings: { title: "설정", nav: "settings" },
