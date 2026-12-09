@@ -792,7 +792,7 @@ function countBadges(m, classOf) {
 
 // 묶음 멈추기·켜기·지우기가 도는 동안 묶음 카드에 보일 말이다. 2,500대를 멈추면 몇 분 걸리고,
 // 그동안 아직 도는 차량은 체크인을 계속하므로 진행 중임을 카드에 남긴다.
-const BUSY_TEXT = { stop: "멈추는 중", start: "켜는 중", delete: "지우는 중", clear: "서버 기록 지우는 중" };
+const BUSY_TEXT = { stop: "멈추는 중", start: "켜는 중", delete: "지우는 중", clear: "서버 기록 지우는 중", fwclear: "펌웨어 파일 지우는 중" };
 state.busy = {};
 function busyBadge(b) {
   const act = state.busy[b.name];
@@ -826,6 +826,7 @@ function renderBatches(batches) {
           <button data-act="report">결과 요약</button>
           <button data-act="stop">멈추기</button>
           <button data-act="start">켜기</button>
+          <button data-act="fwclear" title="컨테이너는 그대로 두고 차량이 받은 펌웨어 파일만 지웁니다">펌웨어 파일 지우기</button>
           <button data-act="clear" title="컨테이너는 그대로 두고 OTA 서버 DB의 차량 기록만 지웁니다">서버 기록 지우기</button>
           <button data-act="delete" class="danger">지우기</button>
         </span>
@@ -886,11 +887,23 @@ function clearAsk(what) {
   return `${what}의 컨테이너는 그대로 두고 OTA 서버 DB에서 차량 기록(업데이트 결과·이벤트 포함)만 지울까요? 켜져 있는 차량은 다음 체크인 때 다시 등록됩니다. 되돌릴 수 없습니다.`;
 }
 
+// fwClearAsk·fwClearText는 차량 컨테이너 안 펌웨어 파일을 지울 때 묻는 글과 결과 글이다.
+function fwClearAsk(what) {
+  return `${what} 컨테이너 안에 받은 펌웨어 파일(downloads·firmware 폴더)을 지울까요? 컨테이너·상태·현재 버전은 그대로이고, 업데이트 중인 차량은 건너뜁니다.`;
+}
+function fwClearText(r) {
+  const mb = (r.freedKB / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const busy = r.busy?.length ? ` · 업데이트 중이라 건너뜀 ${r.busy.length}대` : "";
+  const gone = r.missing ? ` · 볼륨 없음 ${r.missing}대` : "";
+  return `펌웨어 파일 ${r.cleared.toLocaleString()}대에서 ${mb}MB 지움${busy}${gone}`;
+}
+
 async function batchAction(batch, act, btn) {
   const msg = state.tab === "home" ? "#status-msg-home" : "#status-msg";
   if (act === "stop" && !(await ask(`${batch}의 컨테이너를 모두 멈출까요? 상태와 받은 펌웨어는 남습니다.`, "멈추기"))) return;
   if (act === "delete" && !(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없습니다.`, "지우기"))) return;
   if (act === "clear" && !(await ask(clearAsk(batch), "서버 기록 지우기"))) return;
+  if (act === "fwclear" && !(await ask(fwClearAsk(batch), "펌웨어 파일 지우기"))) return;
   if (btn) btn.disabled = true;
   if (BUSY_TEXT[act]) {
     state.busy[batch] = act;
@@ -910,6 +923,10 @@ async function batchAction(batch, act, btn) {
     if (act === "clear") {
       const server = await api().ClearServerBatch(batch);
       alertMsg(msg, `${batch} 서버 기록: ${server}`);
+      return;
+    }
+    if (act === "fwclear") {
+      alertMsg(msg, `${batch} ${fwClearText(await api().ClearFirmwareBatch(batch))}`);
       return;
     }
     if (act === "report") {
@@ -1140,7 +1157,7 @@ function updateSelection() {
   $("#sel-all").checked = shown.length > 0 && shown.every((id) => state.selected.has(id));
   $("#selection-bar").hidden = n === 0;
   $("#selection-count").textContent = `${n.toLocaleString()}대 선택됨`;
-  ["#sel-stop", "#sel-start", "#sel-clear", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
+  ["#sel-stop", "#sel-start", "#sel-server-clear", "#sel-fw-clear", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
   $("#sel-log").disabled = n !== 1;
   $("#sel-log").title = n === 1 ? "" : "한 대만 골랐을 때 씁니다";
   updatePageSub();
@@ -1163,7 +1180,15 @@ async function vehicleAction(action) {
 $("#sel-stop").addEventListener("click", () => vehicleAction("stop"));
 $("#sel-start").addEventListener("click", () => vehicleAction("start"));
 $("#sel-delete").addEventListener("click", () => vehicleAction("delete"));
-$("#sel-clear").addEventListener("click", async () => {
+$("#sel-fw-clear").addEventListener("click", async () => {
+  const ids = [...state.selected];
+  if (!ids.length || !(await ask(fwClearAsk(`고른 ${ids.length}대`), "펌웨어 파일 지우기"))) return;
+  alertMsg("#status-msg", `고른 ${ids.length}대 펌웨어 파일 지우는 중…`);
+  try {
+    alertMsg("#status-msg", fwClearText(await api().ClearFirmwareVehicles(ids)));
+  } catch (e) { alertMsg("#status-msg", errText(e), true); }
+});
+$("#sel-server-clear").addEventListener("click", async () => {
   const ids = [...state.selected];
   if (!ids.length || !(await ask(clearAsk(`고른 ${ids.length}대`), "서버 기록 지우기"))) return;
   try {
