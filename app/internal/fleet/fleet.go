@@ -51,8 +51,8 @@ type Progress struct {
 	LoadPercent float64 `json:"loadPercent"`
 	// Restarting은 단계 사이에 마지막으로 센 이 묶음의 재시작 중 컨테이너 수다. 못 셌으면 -1이다.
 	Restarting int `json:"restarting"`
-	// PinnedHost는 컨테이너 /etc/hosts에 고정한 OTA 서버 "이름:IP"다. 비었으면
-	// io에서 이름을 못 풀어 차량이 Docker 내장 DNS로 조회한다.
+	// PinnedHost는 컨테이너 /etc/hosts에 고정한 OTA 서버·CDN "이름:IP"를 ", "로 이은 것이다.
+	// 비었으면 io에서 이름을 못 풀어 차량이 Docker 내장 DNS로 조회한다.
 	PinnedHost string `json:"pinnedHost"`
 	// Canceled면 띄우기를 중단해 남은 차량을 띄우지 않았다.
 	Canceled bool `json:"canceled"`
@@ -122,9 +122,9 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 	}
 	phases := PhaseBounds(len(p.Vehicles), spec.Phases)
 	prog := Progress{Batch: p.Batch, Total: len(p.Vehicles), Phases: len(phases), LoadPercent: -1, Restarting: -1}
-	if host, ok := parseOTAHost(setupOut); ok {
-		opts.AddHosts = []string{host}
-		prog.PinnedHost = host
+	if hosts := parsePinnedHosts(setupOut); len(hosts) > 0 {
+		opts.AddHosts = hosts
+		prog.PinnedHost = strings.Join(hosts, ", ")
 	}
 	canceled := func() error {
 		prog.Canceled = true
@@ -188,15 +188,19 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 	return nil
 }
 
-// parseOTAHost는 OTAHostScript가 찍은 "<이름> <IP>" 줄을 "이름:IP"로 바꾼다.
-func parseOTAHost(out string) (string, bool) {
+// parsePinnedHosts는 OTAHostScript가 찍은 "<이름> <IP>" 줄을 모두 "이름:IP"로 바꾼다.
+// 같은 이름은 한 번만 넣는다(OTA_SERVER_URL이 CDN 이름이어도 겹치지 않게).
+func parsePinnedHosts(out string) []string {
+	var hosts []string
+	seen := map[string]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) == 2 && net.ParseIP(f[1]) != nil {
-			return f[0] + ":" + f[1], true
+		if len(f) == 2 && net.ParseIP(f[1]) != nil && !seen[f[0]] {
+			seen[f[0]] = true
+			hosts = append(hosts, f[0]+":"+f[1])
 		}
 	}
-	return "", false
+	return hosts
 }
 
 // PhaseBounds는 count대를 phases개 단계로 고르게 나눈 [시작, 끝) 구간이다.

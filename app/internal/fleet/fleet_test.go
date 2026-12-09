@@ -3,7 +3,9 @@ package fleet
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -525,7 +527,7 @@ func TestLaunchPinsOTAHost(t *testing.T) {
 	r := &fakeRunner{outputs: func(script string) string {
 		switch {
 		case strings.Contains(script, "OTA_SERVER_URL"):
-			return "ota.orbit-labs.space 10.10.20.100\n"
+			return "ota.orbit-labs.space 10.10.20.100\ncdn.orbit-labs.space 10.10.20.100\n"
 		case strings.Contains(script, "docker run -d --name"):
 			return "ok x"
 		}
@@ -538,7 +540,7 @@ func TestLaunchPinsOTAHost(t *testing.T) {
 
 	var last Progress
 	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { last = pr }))
-	assert.Equal(t, "ota.orbit-labs.space:10.10.20.100", last.PinnedHost)
+	assert.Equal(t, "ota.orbit-labs.space:10.10.20.100, cdn.orbit-labs.space:10.10.20.100", last.PinnedHost)
 	run := ""
 	for _, s := range r.scripts {
 		if strings.Contains(s, "docker run -d --name") {
@@ -546,6 +548,16 @@ func TestLaunchPinsOTAHost(t *testing.T) {
 		}
 	}
 	assert.Contains(t, run, "--add-host 'ota.orbit-labs.space:10.10.20.100'")
+	assert.Contains(t, run, "--add-host 'cdn.orbit-labs.space:10.10.20.100'")
+}
+
+// OTAHostScript는 OTA 이름과 CDN 이름을 한 줄씩 찍고, 못 풀어도 실패하지 않아야 한다.
+func TestOTAHostScriptPrintsBothNames(t *testing.T) {
+	env := filepath.Join(t.TempDir(), "agent.env")
+	require.NoError(t, os.WriteFile(env, []byte("OTA_SERVER_URL=https://localhost:8443/api\n"), 0o644))
+	out, err := exec.Command("sh", "-c", OTAHostScript(env)).CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Contains(t, string(out), "localhost 127.0.0.1")
 }
 
 func TestLaunchWithoutOTAHost(t *testing.T) {

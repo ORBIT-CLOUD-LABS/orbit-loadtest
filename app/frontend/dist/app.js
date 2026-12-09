@@ -580,7 +580,7 @@ window.runtime.EventsOn("launch:progress", (p) => {
     : `<span class="badge busy">띄우는 중</span>`;
   const phase = p.phases > 1 ? ` · ${p.phase}/${p.phases}단계` : "";
   const load = p.loadPercent >= 0 ? ` · io CPU 부하 ${p.loadPercent.toFixed(0)}%` : p.waiting ? " · io 부하 읽는 중" : "";
-  const pin = p.pinnedHost ? ` · OTA 이름 고정 ${esc(p.pinnedHost)}` : " · OTA 이름 고정 안 됨(Docker DNS)";
+  const pin = p.pinnedHost ? ` · 이름 고정 ${esc(p.pinnedHost)}` : " · 이름 고정 안 됨(Docker DNS)";
   const restarting = p.restarting >= 0 && (p.waiting || p.restarting > 0) ? ` · 재시작 중 ${p.restarting.toLocaleString()}대` : "";
   const cancelBtn = p.done ? "" : `<button type="button" class="danger" data-cancel-launch="${esc(p.batch)}">띄우기 중단</button>`;
   $("#launch-progress").innerHTML = `
