@@ -51,3 +51,41 @@ func TestLatest(t *testing.T) {
 		t.Fatalf("got %+v", r)
 	}
 }
+
+// 두 번째부터는 ETag로 물어 304를 받으면 저장한 목록을 쓴다. 한도를 넘으면 풀리는 시각을 알린다.
+func TestLatestETagAndRateLimit(t *testing.T) {
+	calls, limited := 0, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if limited {
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", "1765242000")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Write([]byte(`[{"tag_name":"app-v2.1.0","assets":[{"name":"` + AssetName + `","browser_download_url":"a"}]}]`))
+	}))
+	defer srv.Close()
+	c := Client{BaseURL: srv.URL}
+	for i := 0; i < 2; i++ {
+		r, err := c.Latest(context.Background())
+		if err != nil || r.Version != "2.1.0" {
+			t.Fatalf("call %d: %+v %v", i, r, err)
+		}
+	}
+	limited = true
+	listCache.Lock()
+	listCache.etag = ""
+	listCache.Unlock()
+	if _, err := c.Latest(context.Background()); err == nil || !strings.Contains(err.Error(), "한도") {
+		t.Fatalf("err = %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("calls = %d", calls)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -57,14 +58,9 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 		return Release{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := c.http().Do(req)
+	body, err := c.fetchList(req)
 	if err != nil {
 		return Release{}, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		return Release{}, fmt.Errorf("GitHub Release 목록: %s %s", resp.Status, strings.TrimSpace(string(b)))
 	}
 	var list []struct {
 		TagName    string `json:"tag_name"`
@@ -76,7 +72,7 @@ func (c Client) Latest(ctx context.Context) (Release, error) {
 			URL  string `json:"browser_download_url"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+	if err := json.Unmarshal(body, &list); err != nil {
 		return Release{}, fmt.Errorf("GitHub Release 목록 읽기: %w", err)
 	}
 	var best Release
@@ -162,4 +158,50 @@ func (c Client) download(ctx context.Context, url, dst string) error {
 		return fmt.Errorf("받기: %w", err)
 	}
 	return f.Close()
+}
+
+// listCache는 마지막으로 받은 Release 목록과 그 ETag다. 로그인 없는 GitHub API는 IP마다
+// 1시간에 60번까지라, 1분마다 확인하고 같은 공유기 뒤 팀원 앱까지 더하면 한도를 넘는다.
+// If-None-Match로 물어 바뀌지 않았으면(304) 한도에 세지 않고 저장한 목록을 쓴다.
+var listCache struct {
+	sync.Mutex
+	url, etag string
+	body      []byte
+}
+
+func (c Client) fetchList(req *http.Request) ([]byte, error) {
+	url := req.URL.String()
+	listCache.Lock()
+	if listCache.url == url && listCache.etag != "" {
+		req.Header.Set("If-None-Match", listCache.etag)
+	}
+	listCache.Unlock()
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNotModified:
+		listCache.Lock()
+		defer listCache.Unlock()
+		return listCache.body, nil
+	case http.StatusOK:
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("GitHub Release 목록 읽기: %w", err)
+		}
+		listCache.Lock()
+		listCache.url, listCache.etag, listCache.body = url, resp.Header.Get("ETag"), body
+		listCache.Unlock()
+		return body, nil
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			return nil, fmt.Errorf("GitHub 확인 한도(1시간 60번)를 넘었습니다. %s 이후 다시 확인합니다", time.Unix(reset, 0).Format("15:04"))
+		}
+		return nil, fmt.Errorf("GitHub 확인 한도(1시간 60번)를 넘었습니다")
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+	return nil, fmt.Errorf("GitHub Release 목록: %s %s", resp.Status, strings.TrimSpace(string(b)))
 }
