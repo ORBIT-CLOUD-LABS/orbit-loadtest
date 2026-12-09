@@ -371,6 +371,38 @@ func (a *App) DeleteBatch(batch string) (string, error) {
 	return a.deleteOnServer(ctx, ids), nil
 }
 
+// ClearServerBatch는 묶음 컨테이너는 그대로 두고 그 차량들을 OTA 서버 DB에서만 지운다.
+// 시나리오를 처음부터 다시 돌릴 때 서버 기록(업데이트 결과·이벤트)을 비우는 용도다.
+// 켜져 있는 차량은 다음 체크인 때 다시 등록된다.
+func (a *App) ClearServerBatch(batch string) (string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	ids, err := a.manager().BatchVehicleIDs(ctx, batch)
+	if err != nil {
+		return "", err
+	}
+	return a.clearOnServer(ctx, ids)
+}
+
+// ClearServerVehicles는 고른 차량을 OTA 서버 DB에서만 지운다. 컨테이너는 그대로 둔다.
+func (a *App) ClearServerVehicles(ids []string) (string, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	return a.clearOnServer(ctx, ids)
+}
+
+// clearOnServer는 deleteOnServer와 같지만, 토큰이 없으면 아무것도 지우지 못하므로 오류로 알린다.
+func (a *App) clearOnServer(ctx context.Context, ids []string) (string, error) {
+	token, err := keychain.OTAAdmin.Get()
+	if err != nil {
+		return "", fmt.Errorf("키체인 읽기 실패: %w", err)
+	}
+	if token == "" {
+		return "", fmt.Errorf("설정에 OTA 관리자 토큰이 없어 서버 기록을 지울 수 없습니다")
+	}
+	return a.deleteOnServer(ctx, ids), nil
+}
+
 // VehicleAction은 고른 차량을 stop, start, delete 한다. delete면 OTA 서버
 // DB에서도 지우고 그 결과 한 줄을 돌려준다.
 // 지우기는 fleet.DeleteChunk대씩 나눠 한다.
