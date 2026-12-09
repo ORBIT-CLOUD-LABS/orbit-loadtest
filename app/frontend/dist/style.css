@@ -638,7 +638,6 @@ button.is-busy:not(.icon-only):not(.update-card button)::after {
 .w-tiny .set-row.token > span:empty { display: none; }
 .w-tiny .topbar { padding-top: 16px; padding-bottom: 12px; }
 .w-tiny .topbar-left { flex-wrap: wrap; }
-.w-tiny #campaign-seg { order: 3; }
 .w-tiny #mix { display: block; overflow-x: auto; }
 /* 낮은 창: 사이드바 간격을 줄여 버전 칸까지 한 화면에 들어오게 한다. */
 .h-short .brand p small { display: none; }
@@ -697,3 +696,14 @@ button.is-busy:not(.icon-only):not(.update-card button)::after {
 .pin-recent li .pin-memo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pin-recent li.muted { font-size: 12px; color: var(--grey500); }
 .annot-list td.pin { color: var(--violet500); font-weight: 600; }
+
+/* 시나리오 화면의 실행·만들기·펌웨어: 머리줄 아래 한 줄 전체를 쓰는 밑줄 탭 */
+.subtabs { flex-basis: 100%; display: flex; gap: 4px; margin: 4px 0 -20px; border-bottom: 1px solid var(--grey200); }
+.subtabs button {
+  position: relative; height: 48px; padding: 0 18px; border-radius: 0; background: transparent;
+  color: var(--grey500); font-size: 16px; font-weight: 500;
+}
+.subtabs button:hover { color: var(--grey700); }
+.subtabs button.on { color: var(--grey900); font-weight: 700; }
+.subtabs button.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--grey900); }
+.topbar:has(.subtabs:not([hidden])) + main { padding-top: 24px; }
