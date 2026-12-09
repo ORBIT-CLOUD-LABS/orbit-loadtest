@@ -669,3 +669,31 @@ button.is-busy:not(.icon-only):not(.update-card button)::after {
 .io-panel-clients:empty { display: none; }
 .client-list .who-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #clients-detail { font-size: 12px; line-height: 1.4; }
+
+/* 핀 찍기: 머리줄 버튼 아래에 뜨는 작은 창 */
+.pin-wrap { position: relative; }
+#pin-btn.open { background: var(--violet50); color: var(--violet500); }
+.pin-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: 360px;
+  display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; border-radius: 16px;
+  background: var(--white); box-shadow: 0 0 0 1px var(--grey200), 0 8px 28px var(--shadow); text-align: left;
+}
+.pin-head { display: flex; align-items: center; gap: 8px; }
+.pin-head b { font-size: 16px; color: var(--grey900); }
+#pin-time { color: var(--violet500); font-size: 13px; font-weight: 500; }
+.pin-sub { margin: -4px 0 0; font-size: 12px; color: var(--grey600); }
+.pin-label { font-size: 12px; font-weight: 500; color: var(--grey600); }
+.pin-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.pin-cats button { height: 30px; padding: 0 12px; border-radius: 999px; background: var(--grey100); color: var(--grey700); font-size: 12px; font-weight: 600; }
+.pin-cats button.on { background: var(--violet500); color: var(--onPrimary, #fff); }
+#pin-memo { width: 100%; }
+.pin-acts { display: flex; align-items: center; gap: 8px; }
+.pin-acts small { color: var(--grey500); font-size: 12px; }
+.pin-recent { border-top: 1px solid var(--grey100); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.pin-recent ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pin-recent li { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--grey900); min-width: 0; }
+.pin-recent li .mono { font-size: 12px; color: var(--grey600); }
+.pin-recent li .pin-tag { padding: 2px 8px; border-radius: 6px; background: var(--violet50); color: var(--violet700); font-size: 11px; font-weight: 600; }
+.pin-recent li .pin-memo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pin-recent li.muted { font-size: 12px; color: var(--grey500); }
+.annot-list td.pin { color: var(--violet500); font-weight: 600; }

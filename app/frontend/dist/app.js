@@ -25,7 +25,7 @@ osTextTree(document.body);
 
 // ---- 누른 버튼 처리 중 표시 ----
 // 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
-const BACKGROUND_CALLS = new Set(["Status", "CheckUpdate", "ScenarioState", "OpenAnnotation", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
+const BACKGROUND_CALLS = new Set(["Status", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
   "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "CheckClients", "ListPresets", "LastSpec", "LatestAgentVersion"]);
 // 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
 // 원래 버튼의 연장으로 보고 시각만 늦춘다.
@@ -1922,6 +1922,74 @@ $("#annot-btn").addEventListener("click", async () => {
     showAnnot();
   }
 });
+// ---- 핀 ----
+// 문제가 보인 한 시점을 Grafana에 남긴다(태그 loadtest-pin). 시각은 창을 연 때로
+// 고정해, 메모를 쓰는 동안 시각이 밀리지 않게 한다. 분류는 마지막 고른 것을 기억한다.
+const PIN_CAT_KEY = "pinCategory";
+let pinAt = 0;
+function pinCat() { return localStorage.getItem(PIN_CAT_KEY) || "POINT"; }
+function showPinCats() {
+  const cur = pinCat();
+  $$("#pin-cats button").forEach((b) => { const on = b.dataset.cat === cur; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+}
+function pinParts(text) {
+  const m = /^\[([A-Z]+)\]\s*(.*)$/.exec(text || "");
+  return m ? { cat: m[1], memo: m[2] } : { cat: "", memo: text || "" };
+}
+const isPin = (a) => (a.tags || []).includes("loadtest-pin");
+const pinClock = (ms) => { const d = new Date(ms); return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":"); };
+async function loadPins() {
+  const ul = $("#pin-list");
+  try {
+    const list = (await api().RecentPins()) || [];
+    ul.innerHTML = list.length ? list.map((p) => {
+      const { cat, memo } = pinParts(p.text);
+      return `<li><span class="mono">${pinClock(p.time)}</span>${cat ? `<span class="pin-tag">${esc(cat)}</span>` : ""}<span class="pin-memo" title="${esc(memo)}">${esc(memo || "메모 없음")}</span></li>`;
+    }).join("") : `<li class="muted">아직 찍은 핀이 없습니다</li>`;
+  } catch (e) { ul.innerHTML = `<li class="muted">${esc(errText(e))}</li>`; }
+}
+function setPinPop(open) {
+  $("#pin-pop").hidden = !open;
+  $("#pin-btn").classList.toggle("open", open);
+  $("#pin-btn").setAttribute("aria-expanded", open);
+  if (!open) return;
+  pinAt = Date.now();
+  $("#pin-time").textContent = pinClock(pinAt);
+  $("#pin-memo").value = "";
+  showPinCats();
+  $("#pin-memo").focus();
+  loadPins();
+}
+async function dropPin() {
+  const ok = $("#pin-ok");
+  if (ok.disabled) return;
+  ok.disabled = true;
+  try {
+    const p = await api().AddPin(pinCat(), $("#pin-memo").value, pinAt);
+    setPinPop(false);
+    toast(`핀 남김 ${pinClock(p.time)} · ${p.text}`, 2400);
+  } catch (e) {
+    toast(`핀 실패: ${errText(e)}`, 4000, true);
+  } finally { ok.disabled = false; }
+}
+$("#pin-btn").addEventListener("click", () => setPinPop($("#pin-pop").hidden));
+$("#pin-cats").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-cat]");
+  if (!b) return;
+  localStorage.setItem(PIN_CAT_KEY, b.dataset.cat);
+  showPinCats();
+  $("#pin-memo").focus();
+});
+$("#pin-ok").addEventListener("click", dropPin);
+$("#pin-cancel").addEventListener("click", () => setPinPop(false));
+$("#pin-pop").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.stopPropagation(); setPinPop(false); $("#pin-btn").focus(); }
+  if (e.key === "Enter" && e.target.id === "pin-memo" && !e.isComposing) { e.preventDefault(); dropPin(); }
+});
+document.addEventListener("mousedown", (e) => {
+  if (!$("#pin-pop").hidden && !e.target.closest(".pin-wrap")) setPinPop(false);
+});
+
 // ---- 설정: Grafana 구간 목록·삭제 ----
 state.annots = [];
 const annotSelected = new Set();
@@ -1941,13 +2009,15 @@ function renderAnnots() {
   $("#annot-list").hidden = !list.length;
   $("#annot-foot").hidden = !list.length;
   $("#annot-count").hidden = false;
-  $("#annot-count").textContent = `loadtest 태그 ${list.length.toLocaleString()}개`;
+  const pins = list.filter(isPin).length;
+  $("#annot-count").textContent = `구간 ${(list.length - pins).toLocaleString()}개 · 핀 ${pins.toLocaleString()}개`;
   $("#annot-list tbody").innerHTML = list.map((a) => {
-    const r = annotRange(a);
+    const pin = isPin(a);
+    const r = pin ? { open: false, text: `${annotRange(a).text.split(" ~ ")[0]} 시점` } : annotRange(a);
     const on = annotSelected.has(a.id);
     return `<tr class="${on ? "on" : ""}" data-id="${a.id}"><td class="check"><input type="checkbox" ${on ? "checked" : ""} aria-label="${esc(a.text)} 고르기"></td>
       <td class="name" title="${esc(a.text)}">${esc(a.text || "(이름 없음)")}</td><td>${esc(r.text)}</td>
-      <td class="${r.open ? "open" : ""}">${r.open ? "진행 중" : annotLength(a)}</td></tr>`;
+      <td class="${pin ? "pin" : r.open ? "open" : ""}">${pin ? "핀" : r.open ? "진행 중" : annotLength(a)}</td></tr>`;
   }).join("");
   $("#annot-sel").textContent = `${annotSelected.size}개 선택됨`;
   $("#annot-delete").disabled = !annotSelected.size;
@@ -1959,7 +2029,7 @@ async function loadAnnots(quiet = false) {
     state.annots = (await api().ListAnnotations()) || [];
     for (const id of [...annotSelected]) if (!state.annots.some((a) => a.id === id)) annotSelected.delete(id);
     renderAnnots();
-    if (!quiet) alertMsg("#annot-msg", state.annots.length ? `${state.annots.length}개 불러옴` : "loadtest 태그 구간이 없습니다");
+    if (!quiet) alertMsg("#annot-msg", state.annots.length ? `${state.annots.length}개 불러옴` : "남긴 구간과 핀이 없습니다");
   } catch (e) { alertMsg("#annot-msg", errText(e), true); }
 }
 $("#annot-load").addEventListener("click", loadAnnots);
@@ -1979,7 +2049,7 @@ $("#annot-delete").addEventListener("click", async () => {
   const picked = state.annots.filter((a) => annotSelected.has(a.id));
   if (!picked.length) return;
   const names = picked.slice(0, 5).map((a) => `· ${a.text || a.id}`).join("\n") + (picked.length > 5 ? `\n· 외 ${picked.length - 5}개` : "");
-  if (!(await ask(`Grafana 구간 ${picked.length}개를 지울까요? 되돌릴 수 없습니다.\n${names}`, "지우기"))) return;
+  if (!(await ask(`Grafana 구간·핀 ${picked.length}개를 지울까요? 되돌릴 수 없습니다.\n${names}`, "지우기"))) return;
   alertMsg("#annot-msg", `${picked.length}개 지우는 중…`);
   try {
     const n = await api().DeleteAnnotations(picked.map((a) => a.id));
