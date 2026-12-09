@@ -1,12 +1,16 @@
 // 캠페인 탭의 시나리오 만들기·실행 화면. app.js의 $, esc, api, ask, toast, state를 쓴다.
-// 시나리오는 .campaign 파일 하나이고, 여러 파일을 탭처럼 열어 두고 고친다.
+// 시나리오는 .scenario 파일 하나이고, 여러 파일을 탭처럼 열어 두고 고친다.
 
 const camp = {
   files: [], // { path, name, s, dirty }
   cur: 0,
   check: null,
   checking: false,
-  run: null, // 실행 상태(ScenarioState)
+  run: null, // 화면에 보이는 실행 상태: 이 앱 것(ScenarioState) 또는 다른 앱이 io에 올린 것
+  local: null, // 이 앱의 실행 상태
+  shared: null, // io에 올라온 진행 {owner, state, ageSeconds}
+  owner: "", // 이 앱 이름(계정@컴퓨터)
+  readonly: null, // 다른 앱 진행을 보는 중이면 그 진행
 };
 
 const curFile = () => camp.files[camp.cur];
@@ -79,14 +83,14 @@ function renderEdit() {
   const bar = `<div class="file-bar">
     <div class="file-tabs">${tabs}</div><span class="spacer"></span>
     <button type="button" class="mini-btn" data-act="new">새로 만들기</button>
-    <button type="button" class="mini-btn" data-act="open">열기 (여러 개)</button>
+    <button type="button" class="mini-btn" data-act="open">불러오기(.scenario)</button>
     <button type="button" class="mini-btn" data-act="save-as" ${camp.files.length ? "" : "disabled"}>다른 이름으로 저장</button>
     <button type="button" class="mini-btn primary" data-act="save" ${camp.files.length ? "" : "disabled"}>저장</button>
   </div>`;
   if (!camp.files.length) {
     el.innerHTML = `${bar}<div class="card empty-card"><h3>열린 시나리오 없음</h3>
-      <p class="muted">단계별로 버전을 올리는 배포를 .campaign 파일 하나로 만듭니다. 여러 파일을 한 번에 열 수 있습니다.</p>
-      <div class="row"><button type="button" class="primary" data-act="new">새로 만들기</button><button type="button" data-act="open">열기 (여러 개)</button></div></div>`;
+      <p class="muted">단계별로 버전을 올리는 배포를 .scenario 파일 하나로 만듭니다. 여러 파일을 한 번에 열 수 있습니다.</p>
+      <div class="row"><button type="button" class="primary" data-act="new">새로 만들기</button><button type="button" data-act="open">불러오기(.scenario)</button></div></div>`;
     return;
   }
   const s = curFile().s;
@@ -154,7 +158,7 @@ function summaryHTML() {
   return `${head}${facts}${disk}
     <div class="field-label" style="margin-top:16px">실행 전 확인</div>
     <ul class="checks">${probs}${items}</ul>${server}
-    <button type="button" class="primary full" data-act="run" ${c.canRun && !running ? "" : "disabled"}>${running ? "다른 시나리오 실행 중" : "실행"}</button>
+    <button type="button" class="primary full" data-act="run" ${c.canRun && !running ? "" : "disabled"}>${!running ? "실행" : camp.readonly ? `${esc(camp.readonly.owner)}에서 실행 중` : "다른 시나리오 실행 중"}</button>
     <p class="muted small">실행하면 1단계 캠페인을 서버에 바로 등록합니다</p>`;
 }
 
@@ -248,7 +252,7 @@ editEl.addEventListener("click", async (e) => {
   const s = curFile()?.s;
   switch (b.dataset.act) {
     case "new":
-      openFile({ path: "", name: "새 시나리오.campaign", s: await api().NewScenario(), dirty: true });
+      openFile({ path: "", name: "새 시나리오.scenario", s: await api().NewScenario(), dirty: true });
       break;
     case "open":
       try {
@@ -362,21 +366,23 @@ function renderRun() {
   const byModel = (p.byModel || []).map((m) => `<div class="model-row"><span>${esc(m.model)}</span><span class="muted">${m.done.toLocaleString()} / ${m.total.toLocaleString()}</span>
     <div class="meter"><i style="width:${m.total ? (m.done * 100) / m.total : 0}%"></i></div></div>`).join("");
   const ids = (p.campaigns || []).map((c) => `<span class="badge" title="${esc(c.name)}">#${c.id} ${esc(c.model)}</span>`).join(" ");
+  const ro = camp.readonly;
   const next = r.next;
   const conds = next ? next.conditions.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><span>${esc(c.label)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ""}</li>`).join("") : "";
   const nextCard = next ? `<div class="card">
       <div class="card-head"><h3>다음 단계 · ${esc(r.phases[next.index]?.version)}</h3>${next.ready ? '<span class="badge ok">조건 충족</span>' : '<span class="badge">기다리는 중</span>'}</div>
       <ul class="checks">${conds}</ul>
       ${next.ready && !next.needsConfirm ? '<p class="muted small">조건이 맞아 곧 자동으로 시작합니다</p>' : ""}
-      <button type="button" class="${next.ready ? "primary" : ""} full" data-run="next" data-force="${next.ready ? "" : "1"}" ${r.paused ? "disabled" : ""}>${next.ready ? "다음 단계 시작" : "조건 무시하고 시작"}</button>
+      ${ro ? "" : `<button type="button" class="${next.ready ? "primary" : ""} full" data-run="next" data-force="${next.ready ? "" : "1"}" ${r.paused ? "disabled" : ""}>${next.ready ? "다음 단계 시작" : "조건 무시하고 시작"}</button>`}
     </div>` : r.finished ? "" : `<div class="card"><div class="card-head"><h3>다음 단계</h3></div><p class="muted small">마지막 단계입니다</p></div>`;
+  const roBadge = ro ? `<span class="badge" title="다른 앱이 실행 중인 시나리오입니다. 이 앱에서는 보기만 합니다">${esc(ro.owner)} · 읽기 전용</span>${ro.ageSeconds >= SHARE_STALE ? `<span class="badge warn">${Math.floor(ro.ageSeconds / 60)}분째 갱신 없음</span>` : ""}` : "";
   const log = (r.log || []).slice(-30).reverse().map((l) => `<li><span class="muted">${clock(l.at)}</span> ${esc(l.text)}</li>`).join("");
   el.innerHTML = `
   <div class="card run-head">
     <div class="card-head"><h3>${esc(s.title || r.file.split("/").pop())}</h3><span class="badge ${state[1]}">${state[0]}</span>
-      <span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
-      ${r.finished ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
-      ${r.finished ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
+      ${roBadge}<span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
+      ${r.finished || ro ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
+      ${r.finished || ro ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
     ${r.pause ? `<p class="msg error">${r.pause.auto ? "자동 일시 중지" : "일시 중지"} · ${esc(r.pause.reason)} · ${clock(r.pause.at)}</p>` : ""}
     ${r.error ? `<p class="msg error">${esc(r.error)}</p>` : ""}
     <ol class="stepper">${steps}</ol>
@@ -445,6 +451,8 @@ function renderHomeScenario() {
   $("#home-scenario-title").textContent = on ? (r.scenario.title || r.file.split("/").pop()) : "없음";
   $("#home-scenario-meter").hidden = !on;
   if (on) $("#home-scenario-meter i").style.width = `${p.total ? (p.done * 100) / p.total : 0}%`;
+  $("#home-scenario-owner").hidden = !(on && camp.readonly);
+  $("#home-scenario-owner").textContent = camp.readonly ? camp.readonly.owner : "";
   $("#home-scenario-sub").textContent = !on ? "캠페인 탭에서 시나리오를 열고 실행합니다"
     : r.finished ? `${r.phases.length}단계 모두 끝남`
     : `${p.index + 1} / ${r.phases.length}단계 · ${p.version} · ${p.done.toLocaleString()} / ${p.total.toLocaleString()}대${r.paused ? " · 일시 중지" : ""}`;
@@ -452,7 +460,7 @@ function renderHomeScenario() {
 
 window.campaignSub = () => {
   const sub = $("#campaign-seg button.on")?.dataset.sub;
-  if (sub === "edit") return camp.files.length ? `${camp.files.length}개 열림 · ${curFile().name}` : "시나리오(.campaign) 만들기";
+  if (sub === "edit") return camp.files.length ? `${camp.files.length}개 열림 · ${curFile().name}` : "시나리오(.scenario) 만들기";
   if (sub === "fw") return "시험용 펌웨어 만들기 · 서명";
   const r = camp.run;
   if (!r || (!r.running && !r.finished)) return "실행 중인 시나리오 없음";
@@ -460,8 +468,39 @@ window.campaignSub = () => {
   return `${p.index + 1} / ${r.phases.length}단계 · ${r.finished ? "끝남" : r.paused ? "일시 중지" : "진행 중"}`;
 };
 
+// SHARE_STALE은 다른 앱 진행이 이 시간(초) 넘게 안 바뀌면 그 앱이 꺼졌다고 알리는 기준이다(share.go와 같음).
+const SHARE_STALE = 120;
+
+// pickRun은 이 앱이 돌리는 시나리오를 먼저 보이고, 없으면 다른 앱이 돌리는 시나리오를 보인다.
+function pickRun() {
+  const mine = camp.local;
+  const other = camp.shared && camp.shared.owner !== camp.owner && camp.shared.state?.running && !camp.shared.state?.finished ? camp.shared : null;
+  if (mine?.running && !mine.finished) return [mine, null];
+  if (other) return [other.state, other];
+  return [mine, null];
+}
+
 function setRun(r) {
+  camp.local = r;
+  showRun();
+}
+
+// io 현황을 읽을 때마다 app.js가 부른다. 다른 앱이 올린 진행을 받아 둔다.
+window.campaignShared = (snap) => {
+  const sh = snap?.sharedScenario;
+  let next = null;
+  if (sh?.doc) {
+    next = { ...sh.doc, ageSeconds: snap.host?.time ? Math.max(0, snap.host.time - sh.modTime) : 0 };
+  }
+  const changed = JSON.stringify(next) !== JSON.stringify(camp.shared);
+  camp.shared = next;
+  if (changed) showRun();
+};
+
+function showRun() {
+  const [r, ro] = pickRun();
   camp.run = r;
+  camp.readonly = ro;
   renderRun();
   renderHomeScenario();
   if (state.tab === "campaign") updatePageSub();
@@ -489,4 +528,5 @@ window.runtime?.EventsOn("scenario:reminder", (m) => {
 });
 
 renderEdit();
+api().ScenarioOwner?.().then((o) => { camp.owner = o; showRun(); }).catch(() => {});
 api().ScenarioState().then(setRun).catch(() => setRun(null));

@@ -11,6 +11,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/proc"
 )
 
 // Runner는 원격 호스트에서 sh 스크립트를 실행한다.
@@ -34,16 +36,13 @@ func (s SSH) sshArgs() []string {
 	return append(append([]string{"-T"}, controlOpts...), s.Host, "sh", "-s")
 }
 
-var controlOpts = []string{
+var controlOpts = append([]string{
 	"-o", "BatchMode=yes",
 	"-o", "ConnectTimeout=10",
 	// 처음 보는 호스트 키는 받아 known_hosts에 적고, 바뀐 키는 거절한다.
 	// BatchMode라 앱에서는 yes를 칠 수 없다.
 	"-o", "StrictHostKeyChecking=accept-new",
-	"-o", "ControlMaster=auto",
-	"-o", "ControlPath=~/.ssh/orbit-loadtest-%C",
-	"-o", "ControlPersist=120",
-}
+}, muxOpts...)
 
 // muxBroken은 공유 연결(master)이 죽고 소켓 파일만 남았을 때 ssh가 내는
 // 메시지인지 본다. 이 상태면 소켓을 지울 때까지 매번 실패하거나 공유 없이
@@ -56,8 +55,8 @@ func muxBroken(stderr string) bool {
 
 // resetControl은 남은 공유 연결 소켓을 지운다. 경로는 ssh -G로 %C를 풀어 얻는다.
 func (s SSH) resetControl(ctx context.Context) {
-	_ = exec.CommandContext(ctx, "ssh", append(append([]string{"-O", "exit"}, controlOpts...), s.Host)...).Run()
-	out, err := exec.CommandContext(ctx, "ssh", append(append([]string{"-G"}, controlOpts...), s.Host)...).Output()
+	_ = proc.CommandContext(ctx, "ssh", append(append([]string{"-O", "exit"}, controlOpts...), s.Host)...).Run()
+	out, err := proc.CommandContext(ctx, "ssh", append(append([]string{"-G"}, controlOpts...), s.Host)...).Output()
 	if err != nil {
 		return
 	}
@@ -69,7 +68,7 @@ func (s SSH) resetControl(ctx context.Context) {
 }
 
 func (s SSH) command(ctx context.Context, script string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "ssh", s.sshArgs()...)
+	cmd := proc.CommandContext(ctx, "ssh", s.sshArgs()...)
 	cmd.Stdin = strings.NewReader(script)
 	return cmd
 }

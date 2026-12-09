@@ -141,6 +141,31 @@ func (s Store) ClearOpenAnnotation() error {
 	return err
 }
 
+// WindowState는 앱 창의 크기·위치·상태다. 다음에 켤 때 그대로 연다.
+type WindowState struct {
+	Width       int  `json:"width"`
+	Height      int  `json:"height"`
+	X           int  `json:"x"`
+	Y           int  `json:"y"`
+	HasPosition bool `json:"hasPosition"`
+	Maximised   bool `json:"maximised"`
+	Fullscreen  bool `json:"fullscreen"`
+}
+
+// LoadWindow는 남긴 창 상태를 읽는다. 없으면 ok가 false다.
+func (s Store) LoadWindow() (w WindowState, ok bool, err error) {
+	if err := s.read("window.json", &w); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return WindowState{}, false, nil
+		}
+		return WindowState{}, false, err
+	}
+	return w, true, nil
+}
+
+// SaveWindow는 창 상태를 남긴다.
+func (s Store) SaveWindow(w WindowState) error { return s.write("window.json", w) }
+
 // LastSpec은 마지막으로 띄운 부하 설정을 반환한다. 없으면 ok가 false다.
 func (s Store) LastSpec() (spec fleet.Spec, ok bool, err error) {
 	if err := s.read("last.json", &spec); err != nil {
@@ -229,7 +254,7 @@ const scenarioRunFile = "scenario-run.json"
 // LoadScenarioRun은 저장해 둔 시나리오 실행 상태를 v에 읽는다. 없으면 ok가 false다.
 func (s Store) LoadScenarioRun(v any) (ok bool, err error) {
 	err = s.read(scenarioRunFile, v)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	return err == nil, err

@@ -275,6 +275,8 @@ const (
 	sectionNetworks   = "#networks"
 	sectionTargets    = "#targets"
 	sectionHost       = "#host"
+	sectionScenario   = "#scenario"
+	sectionClients    = "#clients"
 )
 
 // PhaseCheckScript는 1분 부하, 코어 수, 묶음의 재시작 중 컨테이너 수를
@@ -320,6 +322,12 @@ func StatusScript(dockerCLI string) string {
 			q("label="+LabelApp+"=1"), LabelBatch, LabelSpec),
 		"echo '" + sectionNetworks + "'",
 		fmt.Sprintf(`docker network ls --filter %s --format '{{.Name}}'`, q("label="+LabelApp+"=1")),
+		"echo '" + sectionScenario + "'",
+		// 시나리오를 실행 중인 앱이 올린 진행 상태. "<수정 시각(유닉스 초)>\t<JSON 한 줄>"이다.
+		`f="$HOME/` + SharedScenarioFile + `"; [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo`,
+		"echo '" + sectionClients + "'",
+		// io에 붙어 있는 앱마다 하나. 줄 형식은 #scenario와 같다.
+		`for f in "$HOME/` + ClientsDir + `"/*.json; do [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo; done`,
 		"echo '" + sectionHost + "'",
 		"cat /proc/loadavg",
 		"nproc",
@@ -346,4 +354,51 @@ func BatchLogScript(batch, pattern, since string) string {
 	}
 	return fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}' | while read -r n; do docker logs %s"$n" 2>&1 | grep -E %s | sed "s|^|$n\t|"; done`+"\n",
 		batchFilter(batch), sinceArg, remote.Quote(pattern))
+}
+
+// SharedScenarioFile은 io 계정 홈 아래에서 시나리오 진행 상태를 나누는 파일이다.
+// 시나리오를 실행 중인 앱이 진행이 바뀔 때마다 쓰고, 다른 앱은 현황과 함께 읽는다.
+const SharedScenarioFile = ".orbit-loadtest/scenario.json"
+
+// ShareScenarioScript는 진행 상태 JSON(한 줄)을 io에 쓴다. 임시 파일에 쓰고 바꿔
+// 읽는 쪽이 반쯤 쓴 파일을 보지 않게 한다.
+func ShareScenarioScript(doc []byte) string {
+	const eof = "ORBIT_SCENARIO_EOF"
+	return fmt.Sprintf("f=\"$HOME/%s\"\nmkdir -p \"$(dirname \"$f\")\"\ncat > \"$f.tmp\" <<'%s'\n%s\n%s\nmv \"$f.tmp\" \"$f\"\n",
+		SharedScenarioFile, eof, strings.ReplaceAll(string(doc), "\n", " "), eof)
+}
+
+// ReadSharedScenarioScript는 io의 시나리오 진행 상태를 sectionScenario 형식으로 찍는다.
+func ReadSharedScenarioScript() string {
+	return "echo '" + sectionScenario + "'\n" +
+		`f="$HOME/` + SharedScenarioFile + `"; [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo` + "\n"
+}
+
+// ClientsDir는 io 계정 홈 아래에서 앱마다 살아 있음을 알리는 파일을 두는 폴더다.
+// 앱이 30초마다 자기 파일을 쓰고, 현황을 읽을 때 모두 읽어 지금 붙어 있는 앱을 보인다.
+const ClientsDir = ".orbit-loadtest/clients"
+
+// clientFileName은 앱 이름(계정@컴퓨터)을 파일 이름에 쓸 수 있는 글자만 남긴다.
+func clientFileName(owner string) string {
+	b := []byte(owner)
+	for i, c := range b {
+		ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' || c == '@'
+		if !ok {
+			b[i] = '_'
+		}
+	}
+	return string(b) + ".json"
+}
+
+// HeartbeatScript는 이 앱의 상태 JSON(한 줄)을 io에 쓴다. 하루 넘게 안 바뀐 다른 앱
+// 파일은 지운다(꺼진 앱).
+func HeartbeatScript(owner string, doc []byte) string {
+	const eof = "ORBIT_CLIENT_EOF"
+	return fmt.Sprintf("d=\"$HOME/%s\"\nmkdir -p \"$d\"\nf=\"$d/%s\"\ncat > \"$f.tmp\" <<'%s'\n%s\n%s\nmv \"$f.tmp\" \"$f\"\nfind \"$d\" -name '*.json' -mmin +1440 -delete 2>/dev/null || true\n",
+		ClientsDir, clientFileName(owner), eof, strings.ReplaceAll(string(doc), "\n", " "), eof)
+}
+
+// LeaveScript는 앱을 끌 때 자기 파일을 지운다.
+func LeaveScript(owner string) string {
+	return fmt.Sprintf("rm -f \"$HOME/%s/%s\"\n", ClientsDir, clientFileName(owner))
 }
