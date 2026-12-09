@@ -1,7 +1,7 @@
 name: Load Test App
 
-# app/ 코드를 검사하고, app-v<버전> 태그를 push하면 Mac 앱(.app)을 빌드해
-# GitHub Release에 dmg로 올린다.
+# app/ 코드를 검사하고, app-v<버전> 태그를 push하면 Mac 앱(.app)과 Windows 앱(.exe)을
+# 빌드해 GitHub Release에 dmg와 exe로 올린다.
 
 on:
   pull_request:
@@ -33,15 +33,15 @@ jobs:
         run: go test ./internal/...
       - name: Vet
         run: go vet ./...
+      - name: Vet (Windows)
+        run: GOOS=windows go vet ./...
       - name: Frontend syntax
         run: node --check frontend/dist/app.js
 
-  build:
+  build-mac:
     needs: test
     if: startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -70,9 +70,56 @@ jobs:
         with:
           name: orbit-loadtest-mac
           path: app/build/bin/orbit-loadtest-mac.dmg
+
+  build-windows:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/app-v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: app/go.sum
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+      - name: Build
+        env:
+          REF: ${{ github.ref_name }}
+        run: |
+          version=dev
+          case "$REF" in app-v*) version="${REF#app-v}" ;; esac
+          wails build -platform windows/amd64 -trimpath -clean -ldflags "-X main.version=$version"
+          mv build/bin/orbit-loadtest.exe build/bin/orbit-loadtest-windows.exe
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orbit-loadtest-windows
+          path: app/build/bin/orbit-loadtest-windows.exe
+
+  release:
+    needs: [build-mac, build-windows]
+    if: startsWith(github.ref, 'refs/tags/app-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/app-v')
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" build/bin/orbit-loadtest-mac.dmg --title "$TAG" --notes "Mac 앱 (서명 안 함, README의 처음 열기 참고)"
+        run: |
+          gh release create "$TAG" dist/orbit-loadtest-mac.dmg dist/orbit-loadtest-windows.exe \
+            --repo "${{ github.repository }}" --title "$TAG" \
+            --notes "Mac 앱(dmg)과 Windows 앱(exe). 둘 다 서명 안 함, README의 처음 열기 참고"

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -61,6 +60,9 @@ func newApp(st store.Store) *App { return &App{store: st} }
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	if exe, err := os.Executable(); err == nil {
+		selfupdate.CleanupOld(exe)
+	}
 	cfg, err := a.store.LoadConfig()
 	if err != nil {
 		runtime.LogErrorf(ctx, "load config: %v", err)
@@ -119,18 +121,14 @@ func (a *App) CheckUpdate() (UpdateInfo, error) {
 	return UpdateInfo{Current: version, Latest: r.Version, URL: r.URL, Available: selfupdate.Newer(r.Version, version)}, nil
 }
 
-// InstallUpdate는 최신 dmg를 받아 새 앱을 준비하고, 앱이 끝나면 지금 .app을
-// 바꿔 다시 여는 프로세스를 띄운 뒤 앱을 끝낸다. 띄운 차량은 io에서 계속 돈다.
+// InstallUpdate는 이 OS용 최신 파일(Mac dmg, Windows exe)로 앱을 바꾸고 새 앱을
+// 여는 일을 띄운 뒤 앱을 끝낸다. 띄운 차량은 io에서 계속 돈다.
 func (a *App) InstallUpdate() error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return err
-	}
-	bundle, err := selfupdate.BundlePath(exe)
-	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Minute)
@@ -143,12 +141,8 @@ func (a *App) InstallUpdate() error {
 	if !selfupdate.Newer(r.Version, version) {
 		return fmt.Errorf("이미 최신 버전(%s)이다", version)
 	}
-	newApp, err := c.Prepare(ctx, r.DMG)
-	if err != nil {
+	if err := c.Install(ctx, exe, r); err != nil {
 		return err
-	}
-	if err := selfupdate.StartSwap(bundle, newApp); err != nil {
-		return fmt.Errorf("업데이트 시작: %w", err)
 	}
 	go func() {
 		time.Sleep(300 * time.Millisecond)
@@ -470,12 +464,12 @@ func (a *App) ChooseFirmwareDir() (string, error) {
 	})
 }
 
-// RevealInFinder는 파일이나 폴더를 Finder에서 보여 준다.
+// RevealInFinder는 파일이나 폴더를 Finder(Windows는 탐색기)에서 보여 준다.
 func (a *App) RevealInFinder(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}
-	return exec.Command("open", "-R", path).Run()
+	return reveal(path)
 }
 
 // ---- Grafana 구간 표시 ----

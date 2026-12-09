@@ -8,10 +8,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/proc"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 )
 
@@ -44,7 +44,7 @@ func Find(ctx context.Context, host string) (Key, bool, error) {
 	if err != nil {
 		return Key{}, false, err
 	}
-	out, err := exec.CommandContext(ctx, "ssh", "-G", host).Output()
+	out, err := proc.CommandContext(ctx, "ssh", "-G", host).Output()
 	if err != nil {
 		return Key{}, false, fmt.Errorf("ssh -G %s: %w", host, err)
 	}
@@ -75,7 +75,7 @@ func Create(ctx context.Context) (Key, error) {
 	if _, err := os.Stat(priv); err == nil {
 		return Key{}, fmt.Errorf("%s가 있지만 .pub가 없습니다. ssh-keygen -y로 공개 키를 다시 만들어 주십시오", priv)
 	}
-	cmd := exec.CommandContext(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "orbit-loadtest", "-f", priv)
+	cmd := proc.CommandContext(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "orbit-loadtest", "-f", priv)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return Key{}, fmt.Errorf("ssh-keygen: %w: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -117,7 +117,7 @@ func AppendWithPassword(ctx context.Context, host, password string, key Key) err
 	if err := os.Chmod(f.Name(), 0o700); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "ssh", "-T",
+	cmd := proc.CommandContext(ctx, "ssh", "-T",
 		"-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=keyboard-interactive,password",
 		"-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=10",
