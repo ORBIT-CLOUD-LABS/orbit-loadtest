@@ -56,6 +56,21 @@
         <button id="refresh-now" class="icon-only" title="io 현황 지금 갱신" aria-label="지금 갱신"><span>↻</span></button>
       </div>
       <button id="annot-btn" class="annot" title="Grafana에 부하 시험 구간(태그 loadtest)을 지금 시각으로 시작하거나 마감">구간 시작</button>
+      <div class="pin-wrap">
+        <button id="pin-btn" class="annot" aria-haspopup="dialog" aria-expanded="false" title="문제가 보인 지금 시점을 Grafana에 핀(태그 loadtest-pin)으로 남깁니다">핀 찍기</button>
+        <div id="pin-pop" class="pin-pop" role="dialog" aria-label="핀 찍기" hidden>
+          <div class="pin-head"><b>핀 찍기</b><span class="spacer"></span><span id="pin-time" class="mono"></span></div>
+          <p class="pin-sub">버튼을 누른 시각에 Grafana 세로줄 하나로 남습니다</p>
+          <span class="pin-label">분류</span>
+          <div id="pin-cats" class="pin-cats" role="radiogroup" aria-label="핀 분류">
+            <button type="button" data-cat="POINT" role="radio">POINT</button><button type="button" data-cat="SERVER" role="radio">SERVER</button><button type="button" data-cat="CDN" role="radio">CDN</button><button type="button" data-cat="AWS" role="radio">AWS</button><button type="button" data-cat="AGENT" role="radio">AGENT</button><button type="button" data-cat="NETWORK" role="radio">NETWORK</button>
+          </div>
+          <label class="pin-label" for="pin-memo">메모 (선택)</label>
+          <input id="pin-memo" maxlength="200" placeholder="예: ota 5xx 급증, Edge 캐시 미스" autocomplete="off">
+          <div class="pin-acts"><small>Enter 찍기 · Esc 닫기</small><span class="spacer"></span><button type="button" id="pin-cancel" class="weak">취소</button><button type="button" id="pin-ok" class="primary">핀 찍기</button></div>
+          <div class="pin-recent"><span class="pin-label">최근 핀</span><ul id="pin-list"></ul></div>
+        </div>
+      </div>
       <button id="head-launch" class="primary" data-goto="launch" hidden>차량 띄우기</button>
       <button id="fullscreen-toggle" class="icon-only" title="전체 화면 (⌃⌘F)" aria-label="전체 화면" aria-pressed="false"><span class="fs-ico" aria-hidden="true"></span></button>
       <button id="theme-toggle" class="icon-only" title="화면 테마 바꾸기" aria-label="화면 테마 바꾸기"></button>
@@ -420,7 +435,7 @@
           </div>
           <div class="card" id="annot-card">
             <div class="card-head"><h3>Grafana 구간</h3><span id="annot-count" class="badge" hidden></span><span class="spacer"></span><button type="button" id="annot-load" class="weak">불러오기</button></div>
-            <p class="muted small">이 앱이 남긴 loadtest 태그 구간을 최근 순으로 불러옵니다. 고른 구간은 Grafana에서 지워지고 되돌릴 수 없습니다.</p>
+            <p class="muted small">이 앱이 남긴 구간(loadtest)과 핀(loadtest-pin)을 최근 순으로 불러옵니다. 고른 구간은 Grafana에서 지워지고 되돌릴 수 없습니다.</p>
             <div class="annot-list" id="annot-list" hidden>
               <table><thead><tr><th class="check"><input type="checkbox" id="annot-all" aria-label="모두 고르기"></th><th>이름</th><th>구간</th><th>길이</th></tr></thead><tbody></tbody></table>
             </div>
@@ -478,6 +493,7 @@
         <li><b>차량 → 차량 띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 씁니다. 나머지는 고급 설정의 기본값입니다. 마지막에 띄운 값이 다음에 그대로 채워집니다.</li>
         <li><b>홈</b>: 모든 차량이 실행 중이고 재시작이 0인지 봅니다.</li>
         <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누릅니다. 띄우기는 구간을 만들지 않습니다.</li>
+        <li>시험 중 문제가 보이면 위쪽 <b>핀 찍기</b>로 분류(POINT·SERVER·CDN·AWS·AGENT·NETWORK)와 메모를 골라 그 시점을 남깁니다. 시각은 핀 창을 연 때입니다.</li>
         <li>펌웨어가 필요하면 <b>캠페인 → 펌웨어</b>에서 만듭니다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나오고, <b>CSV 내보내기</b>로 등록할 값을 한 파일로 받습니다. 그 값으로 캠페인 대시보드에서 펌웨어를 등록합니다.</li>
         <li>단계별 일괄 배포는 <b>캠페인 → 만들기</b>에서 시나리오(.scenario)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
         <li>필요하면 <b>차량</b>에서 차량을 고르고 <b>장애 주입</b>을 겁니다.</li>

@@ -573,7 +573,7 @@ const annotationTag = "loadtest"
 // annotationListLimit는 설정 화면에서 한 번에 불러오는 구간 수다.
 const annotationListLimit = 200
 
-// ListAnnotations는 Grafana에 남은 loadtest 구간을 최근 것부터 읽는다.
+// ListAnnotations는 Grafana에 남은 loadtest 구간과 핀을 최근 것부터 읽는다.
 func (a *App) ListAnnotations() ([]grafana.Item, error) {
 	g, ok := a.grafana()
 	if !ok {
@@ -581,7 +581,15 @@ func (a *App) ListAnnotations() ([]grafana.Item, error) {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
-	return g.List(ctx, annotationTag, annotationListLimit)
+	ranges, err := g.List(ctx, annotationTag, annotationListLimit)
+	if err != nil {
+		return nil, err
+	}
+	pins, err := g.List(ctx, pinTag, annotationListLimit)
+	if err != nil {
+		return nil, err
+	}
+	return mergeByTime(ranges, pins), nil
 }
 
 // DeleteAnnotations는 고른 구간을 Grafana에서 지우고 지운 수를 돌려준다. 하나가
