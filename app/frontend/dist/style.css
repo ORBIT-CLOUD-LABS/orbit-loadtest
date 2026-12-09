@@ -707,3 +707,18 @@ button.is-busy:not(.icon-only):not(.update-card button)::after {
 .subtabs button.on { color: var(--grey900); font-weight: 700; }
 .subtabs button.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--grey900); }
 .topbar:has(.subtabs:not([hidden])) + main { padding-top: 24px; }
+
+/* 펌웨어 만들기: 차종 칩과 버전 토큰 칸 */
+.fw-chips { margin-bottom: 16px; }
+.fw-chips .model-add { width: 160px; height: 40px; }
+.token-field {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 44px; padding: 6px 8px;
+  border-radius: 12px; background: var(--grey100); cursor: text;
+}
+.token-field:focus-within { box-shadow: inset 0 0 0 2px var(--violet500); }
+.token-field .tokens { display: contents; }
+.token-field input { flex: 1; min-width: 72px; height: 30px; padding: 0 6px; background: transparent; box-shadow: none; }
+.token-field input:focus { box-shadow: none; outline: none; }
+.token { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; border-radius: 8px; background: var(--violet50); color: var(--violet700); font-size: 14px; font-weight: 600; }
+.token button { width: 18px; height: 18px; padding: 0; border-radius: 4px; background: transparent; color: var(--violet500); font-size: 14px; line-height: 1; }
+.token button:hover { background: var(--violet100); }

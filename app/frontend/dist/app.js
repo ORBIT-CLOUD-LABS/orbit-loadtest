@@ -623,6 +623,7 @@ async function refresh() {
     renderHeatmaps();
     window.campaignShared?.(s);
     renderClients(s);
+    renderFwModels();
     updatePageSub();
     $("#vehicle-ids").innerHTML = (s.vehicles || []).map((v) => `<option value="${esc(v.id)}">`).join("");
   } catch (e) {
@@ -1539,6 +1540,86 @@ $("#scenario-desc").textContent = SCENARIOS[0].desc;
 // ---- 펌웨어 만들기 ----
 let fwLast = "";
 const fwCount = (s) => s.split(/[,\s]+/).filter(Boolean).length;
+
+// 차종은 io 차량 차종을 칩으로 고르고(목록에 없으면 입력해 추가), 버전은 쉼표·Space·Enter를
+// 누를 때마다 칩이 된다. 만들기는 숨은 칸의 쉼표 목록을 그대로 쓴다.
+const fwSel = { models: [], versions: [] };
+function fwSync() {
+  $("#fw-models").value = fwSel.models.join(", ");
+  $("#fw-versions").value = fwSel.versions.join(", ");
+  const pending = $("#fw-ver-input")?.value.trim() && !fwSel.versions.includes($("#fw-ver-input").value.trim()) ? 1 : 0;
+  const n = fwSel.models.length * (fwSel.versions.length + pending);
+  $("#fw-make").textContent = n ? `${n}개 만들기` : "만들기";
+}
+function renderFwModels() {
+  const box = $("#fw-model-chips");
+  // 차종을 입력하는 중에는 갱신으로 칸을 다시 그리지 않는다.
+  const typing = document.activeElement?.classList.contains("model-add") && box.contains(document.activeElement) && document.activeElement.value;
+  if (typing) return;
+  const counts = {};
+  for (const v of state.snapshot?.vehicles || []) if (v.model) counts[v.model] = (counts[v.model] || 0) + 1;
+  const all = [...new Set([...Object.keys(counts), ...fwSel.models])].sort();
+  box.innerHTML = all.map((m) => `<button type="button" class="chip-check ${fwSel.models.includes(m) ? "on" : ""}" data-m="${esc(m)}">${esc(m)} <span class="muted">${counts[m] || 0}대</span></button>`).join("")
+    + `<input class="model-add" placeholder="차종 추가 후 Enter" aria-label="차종 추가">`;
+  fwSync();
+}
+function renderFwVersions() {
+  $("#fw-ver-tokens").innerHTML = fwSel.versions.map((v, i) => `<span class="token">${esc(v)}<button type="button" data-i="${i}" aria-label="${esc(v)} 빼기">×</button></span>`).join("");
+  fwSync();
+}
+function addFwVersions(text) {
+  for (const v of text.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean)) if (!fwSel.versions.includes(v)) fwSel.versions.push(v);
+  renderFwVersions();
+}
+// 다른 화면(시나리오 실행 전 확인의 '펌웨어 화면')에서 차종·버전을 채운다.
+window.fwSet = (models, versions) => {
+  fwSel.models = [...models]; fwSel.versions = [];
+  renderFwModels();
+  addFwVersions(versions.join(","));
+};
+$("#fw-model-chips").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-m]");
+  if (!b) return;
+  const m = b.dataset.m, at = fwSel.models.indexOf(m);
+  if (at >= 0) fwSel.models.splice(at, 1); else fwSel.models.push(m);
+  renderFwModels();
+});
+$("#fw-model-chips").addEventListener("keydown", (e) => {
+  if (!e.target.classList.contains("model-add") || e.key !== "Enter" || e.isComposing) return;
+  const m = e.target.value.trim().toUpperCase();
+  if (!m) return;
+  if (!fwSel.models.includes(m)) fwSel.models.push(m);
+  e.target.blur();
+  renderFwModels();
+  $("#fw-model-chips .model-add").focus();
+});
+$("#fw-ver-box").addEventListener("click", (e) => {
+  const x = e.target.closest(".token button");
+  if (x) { e.preventDefault(); fwSel.versions.splice(+x.dataset.i, 1); renderFwVersions(); }
+  $("#fw-ver-input").focus();
+});
+$("#fw-ver-input").addEventListener("keydown", (e) => {
+  const inp = e.target;
+  if (e.isComposing) return;
+  if (e.key === "," || e.key === " " || e.key === "Enter") {
+    e.preventDefault();
+    addFwVersions(inp.value); inp.value = "";
+  } else if (e.key === "Backspace" && !inp.value && fwSel.versions.length) {
+    fwSel.versions.pop(); renderFwVersions();
+  }
+});
+// 붙여 넣기처럼 쉼표·공백이 한꺼번에 들어오면 마지막 조각만 칸에 남긴다.
+$("#fw-ver-input").addEventListener("input", (e) => {
+  const parts = e.target.value.split(/[,\s]+/);
+  if (parts.length < 2) return;
+  e.target.value = parts.pop();
+  addFwVersions(parts.join(","));
+});
+// 칸을 떠날 때는 칩으로 바꾸지 않는다. 칸이 두 줄이 되면 누르던 만들기 버튼이 밀려 눌리지 않았다.
+// 남은 글은 만들기를 누를 때 칩으로 바꾼다.
+$("#fw-ver-input").addEventListener("input", fwSync);
+renderFwModels();
+renderFwVersions();
 window.runtime.EventsOn("firmware:progress", (p) => {
   alertMsg("#fw-msg", `만드는 중… ${p.done} / ${p.total}개 (${p.file.name})`);
 });
@@ -1550,6 +1631,7 @@ $("#fw-dir-pick").addEventListener("click", async () => {
 });
 $("#fw-make").addEventListener("click", async () => {
   const btn = $("#fw-make");
+  if ($("#fw-ver-input").value.trim()) { addFwVersions($("#fw-ver-input").value); $("#fw-ver-input").value = ""; }
   const models = $("#fw-models").value, versions = $("#fw-versions").value;
   const size = parseInt($("#fw-size").value || "0", 10) || 0;
   const n = fwCount(models) * fwCount(versions);
