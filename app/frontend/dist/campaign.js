@@ -312,8 +312,7 @@ editEl.addEventListener("click", async (e) => {
       s.phases[i].reminders.splice(+b.dataset.j, 1); markDirty(); renderEdit();
       break;
     case "make-fw":
-      $("#fw-models").value = b.dataset.m;
-      $("#fw-versions").value = b.dataset.v;
+      window.fwSet([b.dataset.m], [b.dataset.v]);
       showCampaignPane("fw");
       break;
     case "run": {
