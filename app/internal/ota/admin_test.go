@@ -80,3 +80,23 @@ func TestAdminCalls(t *testing.T) {
 	_, err = Client{BaseURL: srv.URL, Token: "bad"}.Artifacts(ctx, "")
 	assert.ErrorContains(t, err, "401")
 }
+
+func TestDeleteArtifact(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/admin/artifacts/7":
+			_, _ = w.Write([]byte(`{"isSuccess":true,"code":"OK","data":null}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/admin/artifacts/8":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"isSuccess":false,"code":"ARTIFACT_IN_USE","message":"사용 중"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := Client{BaseURL: srv.URL, Token: "tok"}
+	require.NoError(t, c.DeleteArtifact(context.Background(), 7))
+	var ae *APIError
+	require.ErrorAs(t, c.DeleteArtifact(context.Background(), 8), &ae)
+	assert.Equal(t, "ARTIFACT_IN_USE", ae.Code)
+}

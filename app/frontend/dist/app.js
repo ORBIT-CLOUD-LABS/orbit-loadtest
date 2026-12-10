@@ -25,7 +25,7 @@ osTextTree(document.body);
 
 // ---- 누른 버튼 처리 중 표시 ----
 // 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
-const BACKGROUND_CALLS = new Set(["Status", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
+const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
   "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "CheckClients", "ListPresets", "LastSpec", "LatestAgentVersion"]);
 // 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
 // 원래 버튼의 연장으로 보고 시각만 늦춘다.
@@ -118,12 +118,17 @@ const TABS = {
   logs: { title: "로그", nav: "logs" },
   settings: { title: "설정", nav: "settings" },
   help: { title: "사용법", nav: "" },
+  demo: { title: "시연 모드", nav: "", sub: "차량 상태 히트맵만 짧은 주기로 갱신합니다" },
 };
 state.tab = "home";
 function showTab(name) {
   const t = TABS[name];
   if (!t) return;
+  if (state.demo && name !== "demo") setDemo(false);
+  const prev = state.tab;
+  if (prev === "logs" && name !== "logs") pauseLogFollow();
   state.tab = name;
+  if (name === "logs" && prev !== "logs") resumeLogFollow();
   $$("nav button").forEach((x) => x.classList.toggle("active", x.dataset.tab === t.nav));
   $$(".tab").forEach((x) => x.classList.toggle("active", x.id === `tab-${name}`));
   $("#page-title").textContent = t.title;
@@ -134,6 +139,8 @@ function showTab(name) {
   hideHeatTip();
   $("main").scrollTop = 0;
   window.scrollTo(0, 0);
+  // 이 화면에 필요한 조각을 한 주기보다 오래전에 읽었으면 바로 다시 읽는다.
+  if (partsStale()) refresh();
 }
 // updatePageSub는 제목 아래 한 줄을 탭에 맞춰 쓴다.
 function updatePageSub() {
@@ -610,8 +617,9 @@ async function refresh() {
   state.refreshAgain = false;
   $("#refresh-now").classList.add("spinning");
   try {
-    const s = await api().Status();
+    const s = await api().StatusFor(wantParts());
     state.snapshot = s;
+    applyRefreshRule(s.refresh);
     $("#conn").textContent = `io 연결됨 · ${new Date().toLocaleTimeString("ko-KR", { hour12: false })}`;
     $("#conn").title = "마지막 갱신 시각";
     $("#conn").classList.remove("error");
@@ -727,10 +735,38 @@ function renderClients(snap) {
     return `<li class="${off ? "off" : ""}"><span class="dot ${off ? "" : "on"}"></span>
       <span class="who"><span class="who-name"><b>${esc(c.owner)}</b>${c.owner === me ? '<span class="badge">이 앱</span>' : ""}</span><small>${esc(OS_NAMES[c.os] || c.os || "")} · v${esc(c.version || "-")}${c.scenario ? ` · 시나리오 ${esc(c.scenario)} 실행 중` : ""}</small></span>
       ${other ? '<span class="badge warn" title="이 앱과 버전이 다릅니다">다른 버전</span>' : ""}
+      ${clientRefreshCell(c, off)}
       <span class="muted small">${off ? `끊김 · ${agoText(c.age)}` : agoText(c.age)}</span></li>`;
   }).join("") : '<li class="muted">아직 알린 앱이 없습니다</li>';
   $("#io-panel-clients").innerHTML = live.length ? `<b>접속한 앱 ${live.length}개</b> <span class="muted">${live.map((c) => esc(c.owner)).join(" · ")}</span>` : "";
 }
+// clientRefreshCell은 앱 줄 끝의 새로고침 주기다. hyn128 계정이면 고를 수 있고, 아니면 지정된 값만 보인다.
+const CLIENT_REFRESH = [5, 10, 15, 30, 60, 120, 300];
+function clientRefreshCell(c, off) {
+  const rule = state.refreshRule && state.refreshRule.by === REFRESH_ADMIN ? state.refreshRule.clients || {} : {};
+  const cur = rule[c.owner] || 0;
+  if (!state.isRefreshAdmin) return cur ? `<span class="badge busy" title="${REFRESH_ADMIN}이 정한 갱신 주기">${secText(cur)}마다</span>` : "";
+  return `<select class="client-refresh" data-owner="${esc(c.owner)}" aria-label="${esc(c.owner)} 갱신 주기" ${off ? "disabled" : ""}>
+    <option value="0">각자 설정</option>${CLIENT_REFRESH.map((s) => `<option value="${s}" ${s === cur ? "selected" : ""}>${secText(s)}마다</option>`).join("")}</select>`;
+}
+$("#clients-list").addEventListener("change", async (e) => {
+  const sel = e.target.closest(".client-refresh");
+  if (!sel) return;
+  sel.disabled = true;
+  try {
+    await api().SetClientRefresh(sel.dataset.owner, parseInt(sel.value, 10) || 0);
+    toast(`${sel.dataset.owner} 갱신 주기 ${sel.value === "0" ? "각자 설정으로" : `${secText(Number(sel.value))}마다로`} 바뀜`);
+    refresh();
+  } catch (err) {
+    await ask(`갱신 주기 바꾸기 실패: ${errText(err)}`, "닫기");
+  } finally { sel.disabled = false; }
+});
+api().IsRefreshAdmin?.().then((ok) => {
+  state.isRefreshAdmin = !!ok;
+  $("#clients-admin").hidden = !ok;
+  if (state.snapshot) renderClients(state.snapshot);
+}).catch(() => {});
+
 function agoText(s) {
   if (s < 60) return `${s}초 전`;
   if (s < 3600) return `${Math.floor(s / 60)}분 전`;
@@ -1157,7 +1193,7 @@ function updateSelection() {
   $("#sel-all").checked = shown.length > 0 && shown.every((id) => state.selected.has(id));
   $("#selection-bar").hidden = n === 0;
   $("#selection-count").textContent = `${n.toLocaleString()}대 선택됨`;
-  ["#sel-stop", "#sel-start", "#sel-server-clear", "#sel-fw-clear", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
+  ["#sel-stop", "#sel-start", "#sel-server-clear", "#sel-fw-clear", "#sel-log-export", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
   $("#sel-log").disabled = n !== 1;
   $("#sel-log").title = n === 1 ? "" : "한 대만 골랐을 때 씁니다";
   updatePageSub();
@@ -1197,6 +1233,26 @@ $("#sel-server-clear").addEventListener("click", async () => {
   } catch (e) { alertMsg("#status-msg", errText(e), true); }
 });
 $("#sel-log").addEventListener("click", () => { const [id] = [...state.selected]; if (id) openVehicleLog(id); });
+$("#sel-log-export").addEventListener("click", () => exportLogs([...state.selected], "#status-msg"));
+
+// exportLogs는 고른 차량의 컨테이너 로그를 결과 저장 폴더 아래 logs-<시각> 폴더에
+// 차량마다 파일로 저장하고 Finder로 보여 준다. 줄마다 이 컴퓨터 시간대의 시각이 붙는다.
+let logExportMsg = "#status-msg";
+async function exportLogs(ids, msg) {
+  if (!ids.length) return;
+  const what = ids.length === 1 ? ids[0] : `고른 ${ids.length.toLocaleString()}대`;
+  if (!(await ask(`${what}의 컨테이너 로그 전체를 시각과 함께 결과 저장 폴더(${state.config?.reportDir || "설정"})에 차량마다 파일로 저장합니까?`, "로그 뽑기"))) return;
+  logExportMsg = msg;
+  alertMsg(msg, `${what} 로그 뽑는 중…`);
+  try {
+    const r = await api().ExportVehicleLogs(ids, 0);
+    alertMsg(msg, `로그 ${r.files.toLocaleString()}개 파일 · ${r.lines.toLocaleString()}줄 저장됨${r.missing ? ` · 못 읽음 ${r.missing}대` : ""}: ${r.dir}`);
+    api().RevealInFinder(r.dir).catch(() => {});
+  } catch (e) { alertMsg(msg, errText(e), true); }
+}
+window.runtime.EventsOn("logs:export", (p) => {
+  if (p.done < p.total) alertMsg(logExportMsg, `로그 뽑는 중… ${p.done.toLocaleString()} / ${p.total.toLocaleString()}대`);
+});
 
 // 지우기는 io에서 50대씩 나눠 하고, 한 번 끝날 때마다 진행을 알린다(fleet.DeleteChunk).
 const DELETE_CHUNK = 50;
@@ -1278,7 +1334,73 @@ function slotOf(id) {
 state.heat = {};
 function renderHeatmaps() {
   $$(".heat").forEach(renderHeatmap);
+  renderVersionAggs();
 }
+
+// ---- 버전 집계 ----
+// 지금 버전(state.json current_version)별로 차량 수를 센다. '업데이트 성공'은 그 버전에서
+// 마지막 업데이트 결과가 성공인 차량, '받는 중'은 그 버전을 목표로 받거나 설치 중인 차량이다.
+// 차량 화면은 묶음·거르기 조건에 맞는 차량만, 시연 모드는 전부 센다.
+function versionAgg(vs) {
+  const by = new Map();
+  const row = (ver) => {
+    if (!by.has(ver)) by.set(ver, { ver, total: 0, ok: 0, coming: 0, models: {} });
+    return by.get(ver);
+  };
+  for (const v of vs) {
+    const r = row(v.currentVersion || "");
+    r.total++;
+    if (v.lastResult === "SUCCEEDED") r.ok++;
+    const m = v.model || "-";
+    r.models[m] = (r.models[m] || 0) + 1;
+    if (v.targetVersion && v.targetVersion !== v.currentVersion) row(v.targetVersion).coming++;
+  }
+  return [...by.values()].sort((a, b) => cmpVersion(b.ver, a.ver));
+}
+// cmpVersion은 점으로 나눈 숫자를 차례로 견준다. 숫자가 아니면 글자로 견준다. 빈 버전은 맨 뒤다.
+function cmpVersion(a, b) {
+  if (!a || !b) return a ? 1 : b ? -1 : 0;
+  const x = a.split(/[.-]/), y = b.split(/[.-]/);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const p = x[i] ?? "", q = y[i] ?? "";
+    const d = /^\d+$/.test(p) && /^\d+$/.test(q) ? Number(p) - Number(q) : p.localeCompare(q);
+    if (d) return d;
+  }
+  return 0;
+}
+function renderVersionAggs() {
+  $$(".ver-agg").forEach(renderVersionAgg);
+}
+function renderVersionAgg(card) {
+  const scope = card.dataset.ver;
+  const folded = localStorage.getItem(`verFolded:${scope}`) === "1";
+  card.classList.toggle("folded", folded);
+  const fold = card.querySelector(".ver-fold");
+  fold.setAttribute("aria-expanded", String(!folded));
+  fold.querySelector("span").textContent = folded ? "펼치기" : "접기";
+  const all = state.snapshot?.vehicles || [];
+  const vs = scope === "vehicles" ? all.filter(vehicleFilter()) : all;
+  const rows = versionAgg(vs);
+  card.querySelector(".ver-agg-sub").textContent = `${vs.length.toLocaleString()}대 · 버전 ${rows.filter((r) => r.total).length}개`;
+  const max = Math.max(1, ...rows.map((r) => r.total));
+  card.querySelector(".ver-agg-body").innerHTML = rows.length ? `<table class="dense ver-table">
+    <thead><tr><th>버전</th><th class="num">대수</th><th class="bar-col"></th><th class="num">업데이트 성공</th><th class="num">받는 중</th><th>차종별</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td class="mono"><b>${r.ver ? esc(r.ver) : '<span class="muted">모름</span>'}</b></td>
+      <td class="num"><b>${r.total.toLocaleString()}</b></td>
+      <td class="bar-col"><div class="meter"><i style="width:${(r.total * 100) / max}%"></i></div></td>
+      <td class="num">${r.ok ? `<span class="ok-text">${r.ok.toLocaleString()}</span>` : "-"}</td>
+      <td class="num">${r.coming ? r.coming.toLocaleString() : "-"}</td>
+      <td>${Object.entries(r.models).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span class="badge">${esc(m)} ${n.toLocaleString()}</span>`).join(" ")}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="heat-empty">띄운 차량이 없습니다</p>`;
+}
+document.addEventListener("click", (e) => {
+  const fold = e.target.closest(".ver-fold");
+  if (!fold) return;
+  const card = fold.closest(".ver-agg");
+  const key = `verFolded:${card.dataset.ver}`;
+  localStorage.setItem(key, localStorage.getItem(key) === "1" ? "" : "1");
+  renderVersionAgg(card);
+});
 function renderHeatmap(card) {
   const scope = card.dataset.heat;
   const folded = localStorage.getItem(`heatFolded:${scope}`) === "1";
@@ -1423,19 +1545,43 @@ window.runtime.EventsOn("logs:line", (l) => {
   }
   if (atBottom) out.scrollTop = out.scrollHeight;
 });
-$("#log-follow").addEventListener("click", () => {
-  const id = $("#log-vehicle").value.trim();
-  if (!id) return;
+// followLog는 차량 한 대의 로그를 따라 본다. 줄 앞에는 이 컴퓨터 시간대의 시각이 붙어 온다.
+function followLog(id, note = "보는 중") {
   $("#log-out").textContent = "";
   logLines = 0;
-  $("#log-state").textContent = `${id} 보는 중`;
-  $("#log-state").className = "badge busy";
+  state.logFollowing = id;
+  state.logPaused = "";
+  setLogState(`${id} ${note}`, "busy");
   api().FollowLogs(id).catch((e) => { $("#log-out").textContent = errText(e); });
+}
+function setLogState(text, cls = "") {
+  $("#log-state").textContent = text;
+  $("#log-state").className = `badge ${cls}`;
+}
+// 로그 화면을 떠나면 따라 보기를 멈춘다. 다른 화면에서 io 로그를 계속 받지 않게 하고,
+// 돌아오면 같은 차량을 다시 이어 본다(최근 200줄부터).
+function pauseLogFollow() {
+  if (!state.logFollowing) return;
+  api().StopLogs();
+  state.logPaused = state.logFollowing;
+  state.logFollowing = "";
+  setLogState(`${state.logPaused} 쉬는 중 · 로그 화면에서 다시 이어 봄`);
+}
+function resumeLogFollow() {
+  if (state.logPaused) followLog(state.logPaused, "다시 보는 중");
+}
+$("#log-follow").addEventListener("click", () => {
+  const id = $("#log-vehicle").value.trim();
+  if (id) followLog(id);
 });
 $("#log-stop").addEventListener("click", () => {
   api().StopLogs();
-  $("#log-state").textContent = "멈춤";
-  $("#log-state").className = "badge";
+  state.logFollowing = state.logPaused = "";
+  setLogState("멈춤");
+});
+$("#log-export").addEventListener("click", () => {
+  const id = $("#log-vehicle").value.trim() || state.logFollowing || state.logPaused;
+  if (id) exportLogs([id], "#log-msg");
 });
 $("#log-clear").addEventListener("click", () => { $("#log-out").textContent = ""; logLines = 0; });
 $("#log-vehicle").addEventListener("keydown", (e) => { if (e.key === "Enter") $("#log-follow").click(); });
@@ -1697,6 +1843,7 @@ function showFirmware(files) {
     setTimeout(() => { b.textContent = b.dataset.label; }, 1500);
   }));
   $("#fw-result").hidden = !files.length;
+  $("#fw-files-delete").disabled = !files.some((f) => f.path);
   $("#fw-count").textContent = `만든 파일 ${files.length}개`;
   $("#fw-signed").hidden = !files.length || !files.every((f) => f.signature);
 }
@@ -1758,6 +1905,73 @@ $("#fw-csv").addEventListener("click", async () => {
     if (path) toast(`CSV 저장됨: ${path}`, 3000);
   } catch (e) { alertMsg("#fw-msg", errText(e), true); }
 });
+
+// 만든 파일 지우기: 이 컴퓨터의 .bin과 firmware.csv 줄만 지운다. 서버에 등록된 것은 그대로다.
+$("#fw-files-delete").addEventListener("click", async () => {
+  const files = fwFiles.filter((f) => f.path);
+  if (!files.length) return;
+  if (!(await ask(`만든 파일 ${files.length}개를 이 컴퓨터에서 지웁니까? firmware.csv에서도 빠지고, 서버에 등록된 펌웨어는 그대로입니다.`, "만든 파일 지우기"))) return;
+  try {
+    const n = await api().DeleteFirmwareFiles(files);
+    showFirmware([]);
+    alertMsg("#fw-msg", `만든 파일 ${n}개 지워짐`);
+  } catch (e) { alertMsg("#fw-msg", errText(e), true); }
+});
+
+// ---- 서버 펌웨어 ----
+// 서버에 등록된 펌웨어를 불러와 골라 지운다. 지우면 서버 기록과 Origin 저장소 파일이
+// 함께 지워진다(DELETE /api/v1/admin/artifacts/{id}). 캠페인이 쓰는 펌웨어는 서버가 거절한다.
+let fwServerArts = [];
+const fwServerPicked = new Set();
+const FW_STATUS = { ACTIVE: ["사용 가능", "ok"], REVOKED: ["폐기됨", "warn"] };
+function renderFwServerList(fails = {}) {
+  $("#fw-server-count").textContent = fwServerArts.length ? `${fwServerArts.length}개` : "";
+  $("#fw-server-list").innerHTML = fwServerArts.length ? fwServerArts.map((a) => {
+    const [label, cls] = FW_STATUS[a.status] || [a.status || "-", ""];
+    const err = fails[a.artifactId];
+    return `<li class="${err ? "failed" : ""}"><label class="chip-check"><input type="checkbox" data-art="${a.artifactId}" ${fwServerPicked.has(a.artifactId) ? "checked" : ""}>
+      <span class="fw-art"><b>${esc(a.model)} ${esc(a.version)}</b><small>#${a.artifactId} · ${bytes(a.fileSize || 0)}${err ? ` · <span class="error">${esc(err)}</span>` : ""}</small></span></label>
+      <span class="badge ${cls}">${esc(label)}</span></li>`;
+  }).join("") : '<li class="muted">불러오기를 누르면 서버 펌웨어 목록이 나옵니다</li>';
+  $("#fw-server-delete").disabled = !fwServerPicked.size;
+  $("#fw-server-delete").textContent = fwServerPicked.size ? `고른 펌웨어 ${fwServerPicked.size}개 삭제 (서버 · Origin)` : "고른 펌웨어 삭제 (서버 · Origin)";
+}
+async function loadFwServer() {
+  alertMsg("#fw-server-msg", "불러오는 중…");
+  try {
+    fwServerArts = (await api().ServerFirmware()) || [];
+    const ids = new Set(fwServerArts.map((a) => a.artifactId));
+    for (const id of [...fwServerPicked]) if (!ids.has(id)) fwServerPicked.delete(id);
+    renderFwServerList();
+    alertMsg("#fw-server-msg", "");
+  } catch (e) { alertMsg("#fw-server-msg", errText(e), true); }
+}
+$("#fw-server-load").addEventListener("click", loadFwServer);
+$("#fw-server-list").addEventListener("change", (e) => {
+  const c = e.target.closest("[data-art]");
+  if (!c) return;
+  const id = Number(c.dataset.art);
+  if (c.checked) fwServerPicked.add(id); else fwServerPicked.delete(id);
+  renderFwServerList();
+});
+$("#fw-server-delete").addEventListener("click", async () => {
+  const ids = [...fwServerPicked];
+  const names = fwServerArts.filter((a) => fwServerPicked.has(a.artifactId)).map((a) => `${a.model} ${a.version}`);
+  if (!ids.length || !(await ask(`펌웨어 ${ids.length}개(${names.slice(0, 5).join(", ")}${names.length > 5 ? " 외" : ""})를 서버와 Origin 저장소에서 지웁니까? 되돌릴 수 없습니다.`, "삭제"))) return;
+  alertMsg("#fw-server-msg", "지우는 중…");
+  try {
+    const res = await api().DeleteServerFirmware(ids);
+    const fails = {};
+    for (const r of res) if (r.error) fails[r.artifactId] = r.error;
+    const ok = res.length - Object.keys(fails).length;
+    for (const r of res) if (!r.error) fwServerPicked.delete(r.artifactId);
+    fwServerArts = fwServerArts.filter((a) => !res.some((r) => r.artifactId === a.artifactId && !r.error));
+    renderFwServerList(fails);
+    alertMsg("#fw-server-msg", `삭제됨 ${ok}개${Object.keys(fails).length ? ` · 실패 ${Object.keys(fails).length}개` : ""}`, Object.keys(fails).length > 0);
+    if (ok) refreshFwServer();
+  } catch (e) { alertMsg("#fw-server-msg", errText(e), true); }
+});
+renderFwServerList();
 
 // ---- 설정 ----
 async function loadSettings() {
@@ -1946,7 +2160,7 @@ $("#update-btn").addEventListener("click", async () => {
 });
 // 로그인 없는 GitHub API는 IP마다 1시간 60번이다. 같은 공유기 뒤 앱 5개 기준 10분이면 30번이라
 // 손으로 다시 확인할 여유가 남는다(ETag 304는 한도에 세지 않는다).
-setInterval(checkUpdate, 10 * 60 * 1000);
+setInterval(() => { if (!state.demo) checkUpdate(); }, 10 * 60 * 1000);
 
 $("#refresh-now").addEventListener("click", () => {
   if (state.refreshing) toast("갱신 중입니다. 끝나면 한 번 더 읽습니다");
@@ -1958,10 +2172,80 @@ $("#refresh-now").addEventListener("click", () => {
 // 설정과 어긋난다. 그래서 갱신이 끝날 때마다, 그리고 주기를 바꿀 때 다시 잡는다.
 function startTimer() {
   if (state.timer) clearTimeout(state.timer);
-  const sec = Math.max(5, state.config?.refreshSeconds || 30);
+  const sec = refreshSeconds();
   state.timer = setTimeout(refresh, sec * 1000);
-  showRefreshEvery(sec);
+  showRefreshEvery(state.forcedRefresh || Math.max(5, state.config?.refreshSeconds || 30));
 }
+// refreshSeconds는 지금 쓰는 갱신 주기다. 시연 모드 주기 > 관리자 지정 > 내 설정 순이다.
+function refreshSeconds() {
+  if (state.demo) return Math.max(3, parseInt($("#demo-every").value, 10) || 5);
+  return state.forcedRefresh || Math.max(5, state.config?.refreshSeconds || 30);
+}
+
+// ---- 화면별 현황 조각 ----
+// 현황은 조각으로 나눠 읽는다(fleet.Part*). 화면에 필요한 조각만 io에서 읽고, 나머지는
+// 앱이 마지막으로 읽은 내용을 그대로 보인다. io 조각(자원·접속한 앱·주기 지정)은 늘 읽는다.
+// 상태 파일을 모으는 states 조각이 가장 무겁다.
+const TAB_PARTS = {
+  home: ["vehicles", "states", "scenario"],
+  vehicles: ["vehicles", "states"],
+  launch: ["vehicles"],
+  campaign: ["vehicles", "states", "scenario"],
+  faults: ["vehicles", "states"],
+  logs: ["vehicles"],
+  settings: [],
+  help: [],
+  demo: ["vehicles", "states"],
+};
+function wantParts() {
+  return TAB_PARTS[state.demo ? "demo" : state.tab] || [];
+}
+// partsStale은 이 화면 조각 가운데 한 주기보다 오래전에 읽은(또는 안 읽은) 것이 있는지다.
+function partsStale() {
+  const at = state.snapshot?.partsAt || {};
+  const limit = refreshSeconds() * 1000;
+  return wantParts().some((p) => !at[p] || Date.now() - at[p] > limit);
+}
+
+// ---- 관리자 주기 지정 ----
+// hyn128 계정이 설정 → 접속한 앱에서 앱마다 주기를 정하면 io의 refresh.json에 남는다.
+// 내 몫이 있으면 그 주기를 쓰고 위쪽 주기 고르기를 잠근다.
+const REFRESH_ADMIN = "hyn128";
+function applyRefreshRule(rule) {
+  state.refreshRule = rule || null;
+  const mine = rule && rule.by === REFRESH_ADMIN ? rule.clients?.[state.owner] || 0 : 0;
+  const changed = mine !== (state.forcedRefresh || 0);
+  state.forcedRefresh = mine || 0;
+  $("#refresh-every").disabled = !!mine;
+  const badge = $("#refresh-forced");
+  badge.hidden = !mine;
+  badge.textContent = mine ? `${REFRESH_ADMIN} 지정` : "";
+  badge.title = mine ? `${REFRESH_ADMIN} 계정이 이 앱의 갱신 주기를 ${secText(mine)}로 정했습니다. 내 설정은 지정이 풀리면 다시 씁니다` : "";
+  if (changed && !state.demo) toast(mine ? `${REFRESH_ADMIN}이 갱신 주기를 ${secText(mine)}로 정함` : "갱신 주기 지정이 풀려 내 설정으로 돌아감");
+}
+function secText(sec) { return sec % 60 ? `${sec}초` : `${sec / 60}분`; }
+
+// ---- 시연 모드 ----
+// 히트맵만 짧은 주기로 읽는다. 버전 업데이트 확인·핀 목록 같은 다른 주기 호출도 쉰다.
+function setDemo(on) {
+  if (state.demo === on) return;
+  state.demo = on;
+  document.body.classList.toggle("demo", on);
+  $("#demo-toggle").classList.toggle("on", on);
+  $("#demo-toggle").setAttribute("aria-pressed", String(on));
+  $("#demo-toggle").textContent = on ? "시연 끝내기" : "시연 모드";
+  if (on) {
+    state.beforeDemo = state.tab;
+    showTab("demo");
+    refresh();
+  } else {
+    if (state.tab === "demo") showTab(state.beforeDemo && state.beforeDemo !== "demo" ? state.beforeDemo : "home");
+    startTimer();
+  }
+}
+$("#demo-toggle").addEventListener("click", () => setDemo(!state.demo));
+$("#demo-every").addEventListener("change", () => { localStorage.setItem("demoEvery", $("#demo-every").value); startTimer(); });
+if (localStorage.getItem("demoEvery")) $("#demo-every").value = localStorage.getItem("demoEvery");
 
 // 위쪽 갱신 주기 고르기. 설정의 현황 갱신(초)과 같은 값이며, 바꾸면 바로 저장한다.
 // 설정에서 목록에 없는 값을 넣었으면 그 값도 고를 수 있게 더한다.

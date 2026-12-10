@@ -187,7 +187,7 @@ func TestScriptsAreValidShell(t *testing.T) {
 		"vstop":   VehiclesScript("stop", []string{"a", "b"}),
 		"vdelete": VehiclesScript("delete", []string{"a"}),
 		"logs":    LogsFollowScript("a", 200),
-		"blog":    BatchLogScript("1207-1-LoadTest", `"level":"(warn|error)"`, "30m"),
+		"blog":    BatchLogScript("1207-1-LoadTest", `"level":"(warn|error)"`, "30m", true),
 		"network": CreateNetworkScript(3),
 	} {
 		t.Run(name, func(t *testing.T) { shellSyntaxOK(t, s) })
