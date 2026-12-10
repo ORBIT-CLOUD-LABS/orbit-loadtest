@@ -2005,6 +2005,8 @@ $("#fw-files-delete").addEventListener("click", async () => {
 // 서버에 등록된 펌웨어를 불러와 골라 지운다. 지우면 서버 기록과 Origin 저장소 파일이
 // 함께 지워진다(DELETE /api/v1/admin/artifacts/{id}). 캠페인이 쓰는 펌웨어는 서버가 거절한다.
 let fwServerArts = [];
+let fwCamps = [];
+let fwCampsLoaded = false;
 const fwServerPicked = new Set();
 const FW_STATUS = { ACTIVE: ["사용 가능", "ok"], REVOKED: ["폐기됨", "warn"] };
 function renderFwServerList(fails = {}) {
@@ -2013,13 +2015,20 @@ function renderFwServerList(fails = {}) {
     const [label, cls] = FW_STATUS[a.status] || [a.status || "-", ""];
     const err = fails[a.artifactId];
     return `<li class="${err ? "failed" : ""}"><label class="chip-check"><input type="checkbox" data-art="${a.artifactId}" ${fwServerPicked.has(a.artifactId) ? "checked" : ""}>
-      <span class="fw-art"><b>${esc(a.model)} ${esc(a.version)}</b><small>#${a.artifactId} · ${bytes(a.fileSize || 0)}${err ? ` · <span class="error">${esc(err)}</span>` : ""}</small></span></label>
+      <span class="fw-art"><b>${esc(a.model)} ${esc(a.version)}</b><small>#${a.artifactId} · ${bytes(a.fileSize || 0)}${campUse(a)}${err ? ` · <span class="error">${esc(err)}</span>` : ""}</small></span></label>
       <span class="badge ${cls}">${esc(label)}</span></li>`;
   }).join("") : '<li class="muted">불러오기를 누르면 서버 펌웨어 목록이 나옵니다</li>';
   $("#fw-server-delete").disabled = !fwServerPicked.size;
   $("#fw-server-delete").textContent = fwServerPicked.size ? `고른 펌웨어 ${fwServerPicked.size}개 삭제 (서버 · Origin)` : "고른 펌웨어 삭제 (서버 · Origin)";
 }
+// campUse는 펌웨어(차종·버전)를 쓰는 캠페인 수다. 캠페인을 불러오기 전에는 비운다.
+function campUse(a) {
+  if (!fwCampsLoaded) return "";
+  const n = fwCamps.filter((c) => c.model === a.model && c.targetVersion === a.version).length;
+  return n ? ` · 캠페인 ${n}개가 씀` : "";
+}
 async function loadFwServer() {
+  if (!fwCampsLoaded) loadFwCamps();
   alertMsg("#fw-server-msg", "불러오는 중…");
   try {
     fwServerArts = (await api().ServerFirmware()) || [];
@@ -2055,6 +2064,63 @@ $("#fw-server-delete").addEventListener("click", async () => {
   } catch (e) { alertMsg("#fw-server-msg", errText(e), true); }
 });
 renderFwServerList();
+
+// 서버 캠페인을 불러와 골라 지운다(DELETE /api/v1/admin/campaigns/{id}). 펌웨어가
+// ARTIFACT_IN_USE로 지워지지 않을 때 그 펌웨어를 쓰는 캠페인을 먼저 지우는 데 쓴다.
+const fwCampPicked = new Set();
+const CAMP_STATUS = { ACTIVE: ["진행 중", "ok"], PAUSED: ["멈춤", "warn"], INACTIVE: ["비활성", ""] };
+function renderFwCamps(fails = {}) {
+  $("#fw-camp-count").textContent = fwCamps.length ? `${fwCamps.length}개` : "";
+  $("#fw-camp-list").innerHTML = fwCamps.length ? fwCamps.map((c) => {
+    const [label, cls] = CAMP_STATUS[c.status] || [c.status || "-", ""];
+    const err = fails[c.campaignId];
+    return `<li class="${err ? "failed" : ""}"><label class="chip-check"><input type="checkbox" data-camp="${c.campaignId}" ${fwCampPicked.has(c.campaignId) ? "checked" : ""}>
+      <span class="fw-art"><b>${esc(c.name)}</b><small>#${c.campaignId} · ${esc(c.model)} ${esc(c.targetVersion)}${err ? ` · <span class="error">${esc(err)}</span>` : ""}</small></span></label>
+      <span class="badge ${cls}">${esc(label)}</span></li>`;
+  }).join("") : `<li class="muted">${fwCampsLoaded ? "캠페인이 없습니다" : "불러오기를 누르면 서버 캠페인 목록이 나옵니다"}</li>`;
+  $("#fw-camp-delete").disabled = !fwCampPicked.size;
+  $("#fw-camp-delete").textContent = fwCampPicked.size ? `고른 캠페인 ${fwCampPicked.size}개 삭제` : "고른 캠페인 삭제";
+}
+async function loadFwCamps() {
+  alertMsg("#fw-camp-msg", "불러오는 중…");
+  try {
+    fwCamps = (await api().ServerCampaigns()) || [];
+    fwCampsLoaded = true;
+    const ids = new Set(fwCamps.map((c) => c.campaignId));
+    for (const id of [...fwCampPicked]) if (!ids.has(id)) fwCampPicked.delete(id);
+    renderFwCamps();
+    renderFwServerList();
+    alertMsg("#fw-camp-msg", "");
+  } catch (e) { alertMsg("#fw-camp-msg", errText(e), true); }
+}
+$("#fw-camp-load").addEventListener("click", loadFwCamps);
+$("#fw-camp-list").addEventListener("change", (e) => {
+  const c = e.target.closest("[data-camp]");
+  if (!c) return;
+  const id = Number(c.dataset.camp);
+  if (c.checked) fwCampPicked.add(id); else fwCampPicked.delete(id);
+  renderFwCamps();
+});
+$("#fw-camp-delete").addEventListener("click", async () => {
+  const ids = [...fwCampPicked];
+  const picked = fwCamps.filter((c) => fwCampPicked.has(c.campaignId));
+  const names = picked.map((c) => c.name);
+  const active = picked.filter((c) => c.status === "ACTIVE").length;
+  if (!ids.length || !(await ask(`캠페인 ${ids.length}개(${names.slice(0, 5).join(", ")}${names.length > 5 ? " 외" : ""})를 서버에서 지웁니까? 업데이트 결과·차량 이벤트 이력도 함께 지워지고 되돌릴 수 없습니다.${active ? `\n진행 중인 캠페인 ${active}개가 들어 있습니다.` : ""}`, "삭제"))) return;
+  alertMsg("#fw-camp-msg", "지우는 중…");
+  try {
+    const res = await api().DeleteServerCampaigns(ids);
+    const fails = {};
+    for (const r of res) if (r.error) fails[r.campaignId] = r.error;
+    const ok = res.length - Object.keys(fails).length;
+    for (const r of res) if (!r.error) fwCampPicked.delete(r.campaignId);
+    fwCamps = fwCamps.filter((c) => !res.some((r) => r.campaignId === c.campaignId && !r.error));
+    renderFwCamps(fails);
+    renderFwServerList();
+    alertMsg("#fw-camp-msg", `삭제됨 ${ok}개${Object.keys(fails).length ? ` · 실패 ${Object.keys(fails).length}개` : ""}`, Object.keys(fails).length > 0);
+  } catch (e) { alertMsg("#fw-camp-msg", errText(e), true); }
+});
+renderFwCamps();
 
 // ---- 설정 ----
 async function loadSettings() {

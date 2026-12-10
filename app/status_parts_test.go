@@ -6,10 +6,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,4 +53,13 @@ func TestDeleteFirmwareFilesUpdatesCSV(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rest, 1)
 	assert.Equal(t, "1.0.1", rest[0].Version)
+}
+
+func TestDeleteCampaignError(t *testing.T) {
+	if got := deleteCampaignError(&ota.APIError{Status: 404, Code: "CAMPAIGN_NOT_FOUND"}); got != "서버에 없습니다(이미 지워짐)" {
+		t.Fatalf("not found = %q", got)
+	}
+	if got := deleteCampaignError(&ota.APIError{Status: 405}); !strings.Contains(got, "캠페인 삭제 API") {
+		t.Fatalf("405 = %q", got)
+	}
 }

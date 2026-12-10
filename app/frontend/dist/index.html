@@ -318,6 +318,13 @@
               <button type="button" id="fw-server-delete" class="danger full" disabled>고른 펌웨어 삭제 (서버 · Origin)</button>
               <p id="fw-server-msg" class="msg"></p>
             </div>
+            <div class="card" id="fw-camp-card">
+              <div class="card-head"><h3>서버 캠페인</h3><span id="fw-camp-count" class="badge"></span><span class="spacer"></span><button type="button" id="fw-camp-load" class="weak">불러오기</button></div>
+              <p class="muted small">OTA 서버에 등록된 캠페인입니다. 지우면 대상·롤아웃 정책과 업데이트 결과·차량 이벤트 이력이 서버 DB에서 함께 지워지고 되돌릴 수 없습니다. 진행 중인 캠페인도 지워집니다.</p>
+              <ul id="fw-camp-list" class="fw-server-list"></ul>
+              <button type="button" id="fw-camp-delete" class="danger full" disabled>고른 캠페인 삭제</button>
+              <p id="fw-camp-msg" class="msg"></p>
+            </div>
           </div>
         </div>
         <div class="card" id="fw-result" hidden>
