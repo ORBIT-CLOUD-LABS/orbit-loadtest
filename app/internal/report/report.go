@@ -108,7 +108,11 @@ func Updates(lines []fleet.LogLine) []Update {
 
 // Input은 결과 요약의 재료다.
 type Input struct {
-	Batch      string
+	Batch string
+	// Title은 문서 제목이다. 비면 Batch다.
+	Title string
+	// Scope는 요약 범위(묶음, 캠페인, 시나리오)를 사람이 읽는 글로 적은 것이다.
+	Scope      string
 	Spec       fleet.Spec
 	Summary    fleet.BatchSummary
 	Vehicles   []fleet.VehicleStatus // 이 묶음의 차량
@@ -129,11 +133,18 @@ func Markdown(in Input) string {
 	s := in.Spec
 	row := func(k, v string) { fmt.Fprintf(&b, "| %s | %s |\n", k, v) }
 
-	fmt.Fprintf(&b, "# 부하 시험 결과 %s\n\n", in.Batch)
+	title := in.Title
+	if title == "" {
+		title = in.Batch
+	}
+	fmt.Fprintf(&b, "# 부하 시험 결과 %s\n\n", title)
 	fmt.Fprintf(&b, "작성: %s\n\n", in.Generated.Format("2006-01-02 15:04:05 MST"))
 
 	first, last := span(in.Updates)
 	b.WriteString("## 개요\n\n| 항목 | 값 |\n| --- | --- |\n")
+	if in.Scope != "" {
+		row("범위", in.Scope)
+	}
 	if first.IsZero() {
 		row("업데이트 구간", "기록 없음")
 	} else {
@@ -147,17 +158,9 @@ func Markdown(in Input) string {
 		}
 	}
 
-	b.WriteString("\n## 조건\n\n| 항목 | 값 |\n| --- | --- |\n")
-	row("대수", fmt.Sprint(s.Count))
-	row("agent 버전", s.AgentVersion)
-	row("시작 버전", s.InitialVersion)
-	row("체크인 주기(서버 값 없을 때)", fmt.Sprintf("%d초", s.CheckInInterval))
-	row("위치 모드", s.LocationMode)
-	row("띄우는 속도", fmt.Sprintf("초당 %d대", s.RatePerSecond))
-	row("유지 시간", durationText(s.DurationMinutes))
-	row("컨테이너 상한", fmt.Sprintf("메모리 %dMB, CPU %g", s.MemoryMB, s.CPUs))
-	for i, m := range s.Mix {
-		row(fmt.Sprintf("분포 %d", i+1), fmt.Sprintf("%s / %s / %s / %s, %d%%", m.Model, m.HWVersion, m.Region, m.Factory, m.Percent))
+	// 묶음을 고르지 않으면 묶음마다 띄운 값이 달라 조건을 적지 않는다
+	if s.Count > 0 {
+		writeSpec(&b, s)
 	}
 
 	sum := in.Summary
@@ -274,6 +277,41 @@ func Markdown(in Input) string {
 		}
 	}
 	return b.String()
+}
+
+// writeSpec은 묶음을 띄운 값을 적는다.
+func writeSpec(b *strings.Builder, s fleet.Spec) {
+	row := func(k, v string) { fmt.Fprintf(b, "| %s | %s |\n", k, v) }
+	b.WriteString("\n## 조건\n\n| 항목 | 값 |\n| --- | --- |\n")
+	row("대수", fmt.Sprint(s.Count))
+	row("agent 버전", s.AgentVersion)
+	row("시작 버전", s.InitialVersion)
+	row("체크인 주기(서버 값 없을 때)", fmt.Sprintf("%d초", s.CheckInInterval))
+	row("위치 모드", s.LocationMode)
+	row("띄우는 속도", fmt.Sprintf("초당 %d대", s.RatePerSecond))
+	row("유지 시간", durationText(s.DurationMinutes))
+	row("컨테이너 상한", fmt.Sprintf("메모리 %dMB, CPU %g", s.MemoryMB, s.CPUs))
+	for i, m := range s.Mix {
+		row(fmt.Sprintf("분포 %d", i+1), fmt.Sprintf("%s / %s / %s / %s, %d%%", m.Model, m.HWVersion, m.Region, m.Factory, m.Percent))
+	}
+}
+
+// ForCampaigns는 고른 캠페인의 업데이트만 남긴다. ids가 비면 그대로다.
+func ForCampaigns(ups []Update, ids []int64) []Update {
+	if len(ids) == 0 {
+		return ups
+	}
+	want := map[int64]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []Update
+	for _, u := range ups {
+		if want[u.CampaignID] {
+			out = append(out, u)
+		}
+	}
+	return out
 }
 
 func span(ups []Update) (first, last time.Time) {

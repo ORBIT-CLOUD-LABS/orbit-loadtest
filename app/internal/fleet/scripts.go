@@ -449,7 +449,7 @@ func SplitExportedLogs(out string) (order []string, logs map[string][]string) {
 }
 
 // BatchLogScript는 묶음 차량들의 로그에서 pattern에 맞는 줄을 "<ID>\t<줄>"로
-// 모은다. since가 비어 있으면 전체를 읽는다.
+// 모은다. since가 비어 있으면 전체를, batch가 비면 모든 묶음을 읽는다.
 func BatchLogScript(batch, pattern, since string, timestamps bool) string {
 	sinceArg := ""
 	if since != "" {
@@ -458,8 +458,12 @@ func BatchLogScript(batch, pattern, since string, timestamps bool) string {
 	if timestamps {
 		sinceArg += "--timestamps "
 	}
+	filter := batchFilter(batch)
+	if batch == "" { // 묶음을 안 고르면 앱이 띄운 차량 전부다
+		filter = remote.Quote("label=" + LabelApp + "=1")
+	}
 	return fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}' | while read -r n; do docker logs %s"$n" 2>&1 | grep -E %s | sed "s|^|$n\t|"; done`+"\n",
-		batchFilter(batch), sinceArg, remote.Quote(pattern))
+		filter, sinceArg, remote.Quote(pattern))
 }
 
 // SharedScenarioFile은 io 계정 홈 아래에서 시나리오 진행 상태를 나누는 파일이다.
