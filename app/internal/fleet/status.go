@@ -101,6 +101,11 @@ type Snapshot struct {
 	SharedScenario *SharedScenario `json:"sharedScenario,omitempty"`
 	// Clients는 io에 붙어 있다고 알린 앱들이다(HeartbeatScript). 형식은 SharedScenario와 같다.
 	Clients []SharedScenario `json:"clients,omitempty"`
+	// Refresh는 관리자가 정한 앱별 새로고침 주기다. 없으면 nil이다.
+	Refresh *RefreshRule `json:"refresh,omitempty"`
+	// PartsAt은 조각마다 io에서 마지막으로 읽은 때(유닉스 밀리초)다. 이번에 안 읽은
+	// 조각은 그때 읽은 내용을 그대로 보인다.
+	PartsAt map[string]int64 `json:"partsAt,omitempty"`
 }
 
 // SharedScenario는 시나리오를 실행 중인 앱이 io에 올린 진행 상태다. ModTime은 io 시계로
@@ -201,6 +206,11 @@ func ParseStatus(out string) Snapshot {
 			hostLines = append(hostLines, line)
 		case sectionScenario:
 			snap.SharedScenario = ParseSharedScenario(line)
+		case sectionRefresh:
+			var r RefreshRule
+			if json.Unmarshal([]byte(line), &r) == nil {
+				snap.Refresh = &r
+			}
 		case sectionClients:
 			if c := ParseSharedScenario(line); c != nil {
 				snap.Clients = append(snap.Clients, *c)

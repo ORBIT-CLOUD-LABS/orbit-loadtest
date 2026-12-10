@@ -243,3 +243,9 @@ func (c Client) CampaignStats(ctx context.Context, id int64) (Stats, error) {
 	err := c.call(ctx, http.MethodGet, fmt.Sprintf("/api/v1/admin/campaigns/%d/stats", id), nil, &out)
 	return out, err
 }
+
+// DeleteArtifact는 캠페인에 쓰이지 않는 펌웨어를 서버와 Origin 저장소에서 함께 지운다.
+// 되돌릴 수 없다. 캠페인이 쓰는 파일이면 서버가 ARTIFACT_IN_USE로 거절한다.
+func (c Client) DeleteArtifact(ctx context.Context, id int64) error {
+	return c.call(ctx, http.MethodDelete, fmt.Sprintf("/api/v1/admin/artifacts/%d", id), nil, nil)
+}

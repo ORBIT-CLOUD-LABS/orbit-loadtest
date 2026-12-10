@@ -281,6 +281,7 @@ const (
 	sectionHost       = "#host"
 	sectionScenario   = "#scenario"
 	sectionClients    = "#clients"
+	sectionRefresh    = "#refresh"
 )
 
 // PhaseCheckScript는 1분 부하, 코어 수, 묶음의 재시작 중 컨테이너 수를
@@ -304,57 +305,158 @@ const readTemp = `t=$(for h in /sys/class/hwmon/hwmon*; do [ "$(cat "$h/name" 2>
 const readWiredNICs = `for d in /sys/class/net/*; do n=${d##*/}; [ -e "$d/device" ] || continue; { [ -d "$d/wireless" ] || [ -e "$d/phy80211" ]; } && continue; [ "$(cat "$d/operstate" 2>/dev/null)" = up ] || continue; ` +
 	`echo "nic $n $(cat "$d/statistics/rx_bytes") $(cat "$d/statistics/tx_bytes") $(cat "$d/speed" 2>/dev/null || echo 0)"; done`
 
-// StatusScript는 컨테이너 목록, 재시작 수, 차량 상태 파일, io 자원을 한 번에
-// 읽는다. 상태 파일은 볼륨 폴더를 읽기 전용으로 붙인 보조 컨테이너 하나로
-// 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
-func StatusScript(dockerCLI string) string {
-	q := remote.Quote
-	// 상태 파일마다 "<ID>\t<수정 시각(유닉스 초)>\t<JSON>" 한 줄을 찍는다. 수정 시각은 상태가 바뀐 때다.
-	readStates := `for d in /v/` + VolumePrefix + `*/_data; do n=${d#/v/` + VolumePrefix + `}; n=${n%/_data}; [ -f "$d/state.json" ] || continue; printf '%s\t%s\t' "$n" "$(stat -c %Y "$d/state.json")"; tr -d '\n' < "$d/state.json"; echo; done`
-	return strings.Join([]string{
-		`root=$(docker info -f '{{.DockerRootDir}}')`,
-		"echo '" + sectionContainers + "'",
-		fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}\t{{.State}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}'`,
-			q("label="+LabelApp+"=1"), LabelBatch, LabelNetwork, LabelAnnotation, LabelModel, LabelHWVersion, LabelRegion, LabelFactory),
-		"echo '" + sectionRestarts + "'",
-		fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.StartedAt}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
-		"echo '" + sectionStates + "'",
-		fmt.Sprintf(`docker run --rm -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(dockerCLI), q(readStates)),
-		"echo '" + sectionTargets + "'",
-		// 묶음마다 띄우기 값(spec 라벨) 하나만 찍는다. 목표 대수(count)를 읽어 히트맵 칸 수로 쓴다.
-		fmt.Sprintf(`docker ps -a --filter %s --format '{{.Label "%s"}}\t{{.Label "%s"}}' | awk -F '\t' '$1 != "" && !seen[$1]++'`,
-			q("label="+LabelApp+"=1"), LabelBatch, LabelSpec),
-		"echo '" + sectionNetworks + "'",
-		fmt.Sprintf(`docker network ls --filter %s --format '{{.Name}}'`, q("label="+LabelApp+"=1")),
-		"echo '" + sectionScenario + "'",
-		// 시나리오를 실행 중인 앱이 올린 진행 상태. "<수정 시각(유닉스 초)>\t<JSON 한 줄>"이다.
-		`f="$HOME/` + SharedScenarioFile + `"; [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo`,
-		"echo '" + sectionClients + "'",
-		// io에 붙어 있는 앱마다 하나. 줄 형식은 #scenario와 같다.
-		`for f in "$HOME/` + ClientsDir + `"/*.json; do [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo; done`,
-		"echo '" + sectionHost + "'",
-		"cat /proc/loadavg",
-		"nproc",
-		"grep -E '^(MemTotal|MemAvailable):' /proc/meminfo",
-		`df -P -B1 "$root" | tail -1`,
-		readWiredNICs,
-		readTemp,
-		"date +%s",
-		"",
-	}, "\n")
+// 현황은 조각(part)으로 나눠 읽는다. 화면마다 필요한 조각만 읽고, 나머지는 앱이
+// 마지막으로 읽은 내용을 그대로 쓴다(App.StatusFor). 가장 무거운 것은 상태 파일을
+// 모으는 보조 컨테이너(PartStates)라, 그게 필요 없는 화면에서는 io 부담이 크게 준다.
+const (
+	// PartVehicles는 컨테이너 목록(차량 ID·묶음·라벨·실행 여부)이다.
+	PartVehicles = "vehicles"
+	// PartStates는 재시작 수, 차량 상태 파일, 묶음 목표 대수다.
+	PartStates = "states"
+	// PartNetworks는 차량 네트워크 목록이다.
+	PartNetworks = "networks"
+	// PartScenario는 io에 올라온 시나리오 진행 상태다.
+	PartScenario = "scenario"
+	// PartIO는 io 자원, 접속한 앱, 새로고침 주기 지정이다. 파일 몇 개라 늘 읽는다.
+	PartIO = "io"
+)
+
+// AllParts는 현황 전체다.
+var AllParts = []string{PartVehicles, PartStates, PartNetworks, PartScenario, PartIO}
+
+// PartSections는 조각마다 찍는 구역 머리다. 캐시를 조각 단위로 바꿀 때 쓴다.
+var PartSections = map[string][]string{
+	PartVehicles: {sectionContainers},
+	PartStates:   {sectionRestarts, sectionStates, sectionTargets},
+	PartNetworks: {sectionNetworks},
+	PartScenario: {sectionScenario},
+	PartIO:       {sectionClients, sectionRefresh, sectionHost},
 }
 
-// LogsFollowScript는 차량 한 대의 로그를 따라 읽는다.
+// StatusScript는 현황 전체를 한 번에 읽는다.
+func StatusScript(dockerCLI string) string { return StatusPartsScript(dockerCLI, AllParts) }
+
+// StatusPartsScript는 parts에 든 조각만 읽는다. 상태 파일은 볼륨 폴더를 읽기 전용으로
+// 붙인 보조 컨테이너 하나로 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
+func StatusPartsScript(dockerCLI string, parts []string) string {
+	want := map[string]bool{}
+	for _, p := range parts {
+		want[p] = true
+	}
+	lines := []string{`root=$(docker info -f '{{.DockerRootDir}}')`}
+	for _, p := range AllParts {
+		if want[p] {
+			lines = append(lines, partLines(p, dockerCLI)...)
+		}
+	}
+	return strings.Join(append(lines, ""), "\n")
+}
+
+func partLines(part, dockerCLI string) []string {
+	q := remote.Quote
+	switch part {
+	case PartVehicles:
+		return []string{
+			"echo '" + sectionContainers + "'",
+			fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}\t{{.State}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}\t{{.Label "%s"}}'`,
+				q("label="+LabelApp+"=1"), LabelBatch, LabelNetwork, LabelAnnotation, LabelModel, LabelHWVersion, LabelRegion, LabelFactory),
+		}
+	case PartStates:
+		// 상태 파일마다 "<ID>\t<수정 시각(유닉스 초)>\t<JSON>" 한 줄을 찍는다. 수정 시각은 상태가 바뀐 때다.
+		readStates := `for d in /v/` + VolumePrefix + `*/_data; do n=${d#/v/` + VolumePrefix + `}; n=${n%/_data}; [ -f "$d/state.json" ] || continue; printf '%s\t%s\t' "$n" "$(stat -c %Y "$d/state.json")"; tr -d '\n' < "$d/state.json"; echo; done`
+		return []string{
+			"echo '" + sectionRestarts + "'",
+			fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.StartedAt}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
+			"echo '" + sectionStates + "'",
+			fmt.Sprintf(`docker run --rm -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(dockerCLI), q(readStates)),
+			"echo '" + sectionTargets + "'",
+			// 묶음마다 띄우기 값(spec 라벨) 하나만 찍는다. 목표 대수(count)를 읽어 히트맵 칸 수로 쓴다.
+			fmt.Sprintf(`docker ps -a --filter %s --format '{{.Label "%s"}}\t{{.Label "%s"}}' | awk -F '\t' '$1 != "" && !seen[$1]++'`,
+				q("label="+LabelApp+"=1"), LabelBatch, LabelSpec),
+		}
+	case PartNetworks:
+		return []string{
+			"echo '" + sectionNetworks + "'",
+			fmt.Sprintf(`docker network ls --filter %s --format '{{.Name}}'`, q("label="+LabelApp+"=1")),
+		}
+	case PartScenario:
+		return []string{
+			"echo '" + sectionScenario + "'",
+			// 시나리오를 실행 중인 앱이 올린 진행 상태. "<수정 시각(유닉스 초)>\t<JSON 한 줄>"이다.
+			`f="$HOME/` + SharedScenarioFile + `"; [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo`,
+		}
+	case PartIO:
+		return []string{
+			"echo '" + sectionClients + "'",
+			// io에 붙어 있는 앱마다 하나. 줄 형식은 #scenario와 같다.
+			`for f in "$HOME/` + ClientsDir + `"/*.json; do [ -f "$f" ] && printf '%s\t' "$(stat -c %Y "$f")" && tr -d '\n' < "$f" && echo; done`,
+			"echo '" + sectionRefresh + "'",
+			`f="$HOME/` + RefreshRuleFile + `"; [ -f "$f" ] && tr -d '\n' < "$f" && echo`,
+			"echo '" + sectionHost + "'",
+			"cat /proc/loadavg",
+			"nproc",
+			"grep -E '^(MemTotal|MemAvailable):' /proc/meminfo",
+			`df -P -B1 "$root" | tail -1`,
+			readWiredNICs,
+			readTemp,
+			"date +%s",
+		}
+	}
+	return nil
+}
+
+// LogsFollowScript는 차량 한 대의 로그를 따라 읽는다. 줄마다 docker가 받은 시각을 붙인다.
 func LogsFollowScript(id string, tail int) string {
-	return fmt.Sprintf("docker logs -f --tail %d %s 2>&1\n", tail, remote.Quote(id))
+	return fmt.Sprintf("docker logs -f --timestamps --tail %d %s 2>&1\n", tail, remote.Quote(id))
+}
+
+// logExportMark는 로그 뽑기 출력에서 차량이 바뀌는 줄의 머리다. 로그 본문에 나올 수 없게 제어 문자로 시작한다.
+const logExportMark = "\x1eORBIT-LOG "
+
+// ExportLogsScript는 차량들의 로그 전체를 시각과 함께 찍는다. 차량마다
+// logExportMark+ID 한 줄 뒤에 그 차량 로그가 온다. since가 비어 있으면 처음부터다.
+func ExportLogsScript(ids []string, since string) string {
+	sinceArg := ""
+	if since != "" {
+		sinceArg = "--since " + remote.Quote(since) + " "
+	}
+	var b strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&b, "printf '%%s%%s\\n' %s %s; docker logs --timestamps %s%s 2>&1\n",
+			remote.Quote(logExportMark), remote.Quote(id), sinceArg, remote.Quote(id))
+	}
+	return b.String()
+}
+
+// SplitExportedLogs는 ExportLogsScript 출력을 차량별 줄 목록으로 나눈다. 순서는 ids를 따른다.
+func SplitExportedLogs(out string) (order []string, logs map[string][]string) {
+	logs = map[string][]string{}
+	cur := ""
+	for _, line := range strings.Split(out, "\n") {
+		if id, ok := strings.CutPrefix(line, logExportMark); ok {
+			cur = id
+			if _, seen := logs[cur]; !seen {
+				order = append(order, cur)
+				logs[cur] = []string{}
+			}
+			continue
+		}
+		if cur != "" && line != "" {
+			logs[cur] = append(logs[cur], line)
+		}
+	}
+	return order, logs
 }
 
 // BatchLogScript는 묶음 차량들의 로그에서 pattern에 맞는 줄을 "<ID>\t<줄>"로
 // 모은다. since가 비어 있으면 전체를 읽는다.
-func BatchLogScript(batch, pattern, since string) string {
+func BatchLogScript(batch, pattern, since string, timestamps bool) string {
 	sinceArg := ""
 	if since != "" {
 		sinceArg = "--since " + remote.Quote(since) + " "
+	}
+	if timestamps {
+		sinceArg += "--timestamps "
 	}
 	return fmt.Sprintf(`docker ps -a --filter %s --format '{{.Names}}' | while read -r n; do docker logs %s"$n" 2>&1 | grep -E %s | sed "s|^|$n\t|"; done`+"\n",
 		batchFilter(batch), sinceArg, remote.Quote(pattern))

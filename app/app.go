@@ -50,7 +50,13 @@ type App struct {
 	lastStatus fleet.Snapshot
 	// lastStatusAt은 lastStatus를 읽은 때다. 시나리오 실행기가 오래된 현황인지 본다.
 	lastStatusAt time.Time
-	scenario     *scenario.Runner
+	// sections는 현황 구역 머리별로 마지막으로 읽은 본문, partsAt은 조각마다 읽은 때다.
+	// 화면이 조각 일부만 읽을 때 나머지를 여기서 채운다. statusMu로 지킨다.
+	sections map[string]string
+	partsAt  map[string]time.Time
+	// ghLogin은 키체인 GitHub PAT의 계정 이름이다. 처음 확인할 때 채운다.
+	ghLogin  string
+	scenario *scenario.Runner
 	// launches는 진행 중인 띄우기를 묶음 이름으로 찾아 멈추는 함수다. mu로 지킨다.
 	launches map[string]context.CancelFunc
 	share    scenarioShare
@@ -305,21 +311,7 @@ func (a *App) CancelLaunch(batch string) {
 // 차량이 많으면 한 번 읽는 데 갱신 주기보다 오래 걸린다. 읽기가 겹치면 SSH
 // 세션이 쌓여 io sshd의 MaxSessions(기본 10)를 넘으므로, 읽는 중이면 기다렸다가
 // 한 번에 하나씩만 읽는다.
-func (a *App) Status() (fleet.Snapshot, error) {
-	a.statusMu.Lock()
-	defer a.statusMu.Unlock()
-	ctx, cancel := context.WithTimeout(a.ctx, 90*time.Second)
-	defer cancel()
-	s, err := a.manager().Status(ctx)
-	if err != nil {
-		return fleet.Snapshot{}, err
-	}
-	a.mu.Lock()
-	a.lastStatus = s
-	a.lastStatusAt = time.Now()
-	a.mu.Unlock()
-	return s, nil
-}
+func (a *App) Status() (fleet.Snapshot, error) { return a.StatusFor(nil) }
 
 // ---- 멈추기·켜기·지우기 ----
 
@@ -656,7 +648,7 @@ func (a *App) FollowLogs(id string) {
 	a.mu.Unlock()
 	go func() {
 		err := a.manager().FollowLogs(ctx, id, func(line string) {
-			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: line})
+			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: fleet.LocalLogTime(line, time.Local)})
 		})
 		if err != nil {
 			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: "[로그 끊김] " + err.Error()})
