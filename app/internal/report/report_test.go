@@ -53,3 +53,23 @@ func TestUpdatesAndMarkdown(t *testing.T) {
 	assert.True(t, strings.HasPrefix(rows[1], "v1,7,SUCCEEDED,,edge-seoul,"))
 	assert.True(t, strings.HasSuffix(rows[1], ",12.500,10.000,2.500"), rows[1])
 }
+
+func TestForCampaignsAndScopeMarkdown(t *testing.T) {
+	ups := []Update{{Vehicle: "1", CampaignID: 3, Result: "SUCCEEDED"}, {Vehicle: "2", CampaignID: 4, Result: "FAILED"}}
+	if got := ForCampaigns(ups, nil); len(got) != 2 {
+		t.Fatalf("no filter = %d", len(got))
+	}
+	got := ForCampaigns(ups, []int64{4})
+	if len(got) != 1 || got[0].Vehicle != "2" {
+		t.Fatalf("filter = %+v", got)
+	}
+	md := Markdown(Input{Title: "1208 단계 배포", Scope: "모든 묶음, 캠페인 #4", Updates: got, Generated: time.Now()})
+	for _, want := range []string{"# 부하 시험 결과 1208 단계 배포", "| 범위 | 모든 묶음, 캠페인 #4 |"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("markdown에 %q 없음", want)
+		}
+	}
+	if strings.Contains(md, "## 조건") {
+		t.Fatal("묶음 없이 조건을 적었다")
+	}
+}

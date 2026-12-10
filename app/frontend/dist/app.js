@@ -25,7 +25,7 @@ osTextTree(document.body);
 
 // ---- 누른 버튼 처리 중 표시 ----
 // 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
-const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
+const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "ReportScopes", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
   "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "CheckClients", "ListPresets", "LastSpec", "LatestAgentVersion"]);
 // 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
 // 원래 버튼의 연장으로 보고 시각만 늦춘다.
@@ -828,7 +828,7 @@ function countBadges(m, classOf) {
 
 // 묶음 멈추기·켜기·지우기가 도는 동안 묶음 카드에 보일 말이다. 2,500대를 멈추면 몇 분 걸리고,
 // 그동안 아직 도는 차량은 체크인을 계속하므로 진행 중임을 카드에 남긴다.
-const BUSY_TEXT = { stop: "멈추는 중", start: "켜는 중", delete: "지우는 중", clear: "서버 기록 지우는 중", fwclear: "펌웨어 파일 지우는 중" };
+const BUSY_TEXT = { stop: "멈추는 중", start: "켜는 중", delete: "지우는 중", clear: "서버 기록 지우는 중", fwclear: "펌웨어 파일 지우는 중", reset: "상태 지우는 중" };
 state.busy = {};
 function busyBadge(b) {
   const act = state.busy[b.name];
@@ -862,6 +862,7 @@ function renderBatches(batches) {
           <button data-act="report">결과 요약</button>
           <button data-act="stop">멈추기</button>
           <button data-act="start">켜기</button>
+          <button data-act="reset" title="차량을 멈추고 상태·받은 펌웨어를 지운 뒤 다시 켭니다. 시작 버전으로 돌아갑니다">상태 지우기</button>
           <button data-act="fwclear" title="컨테이너는 그대로 두고 차량이 받은 펌웨어 파일만 지웁니다">펌웨어 파일 지우기</button>
           <button data-act="clear" title="컨테이너는 그대로 두고 OTA 서버 DB의 차량 기록만 지웁니다">서버 기록 지우기</button>
           <button data-act="delete" class="danger">지우기</button>
@@ -934,12 +935,77 @@ function fwClearText(r) {
   return `펌웨어 파일 ${r.cleared.toLocaleString()}대에서 ${mb}MB 지움${busy}${gone}`;
 }
 
+// resetAsk·resetText는 차량 상태를 지울 때 묻는 글과 결과 글이다.
+function resetAsk(what) {
+  return `${what}을(를) 멈추고 상태 파일과 받은 펌웨어를 지운 뒤 다시 켤까요? 차량은 시작 버전·대기 상태로 돌아갑니다. 서버 기록은 그대로이고, 되돌릴 수 없습니다.`;
+}
+function resetText(r) {
+  const gone = r.missing ? ` · 볼륨 없음 ${r.missing}대` : "";
+  return `상태 ${r.reset.toLocaleString()}대 지움 · 다시 켬 ${r.restarted.toLocaleString()}대${gone}`;
+}
+
+// askReport는 결과 요약 범위(묶음, 모든 캠페인·시나리오·캠페인)를 고르게 한다.
+// 고르지 않고 닫으면 null이다.
+async function askReport(batch) {
+  const box = $("#report-modal");
+  const sel = $("#report-batch"), scen = $("#report-scenario"), list = $("#report-campaigns"), note = $("#report-note");
+  const names = (state.snapshot?.batches || []).map((b) => b.name);
+  sel.innerHTML = `<option value="">모든 묶음</option>` + names.map((n) => `<option value="${esc(n)}"${n === batch ? " selected" : ""}>${esc(n)}</option>`).join("");
+  let kind = "all";
+  const setKind = (k) => {
+    kind = k;
+    box.querySelectorAll("#report-kind button").forEach((b) => b.classList.toggle("on", b.dataset.k === k));
+    scen.hidden = k !== "scenario";
+    list.hidden = k !== "campaign";
+  };
+  setKind("all");
+  scen.innerHTML = ""; list.innerHTML = ""; note.textContent = "시나리오·캠페인 불러오는 중…";
+  box.hidden = false;
+  let scopes = { scenarios: [], campaigns: [] };
+  api().ReportScopes().then((r) => {
+    scopes = r;
+    const sc = r.scenarios || [];
+    scen.innerHTML = sc.length ? sc.map((x, i) => `<option value="${i}">${esc(x.title)} · ${new Date(x.startedAt).toLocaleString(undefined, { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })} · 캠페인 ${x.campaignIds.length}개 · ${esc(x.owner)}</option>`).join("")
+      : `<option value="" disabled selected>캠페인을 등록한 시나리오 실행이 없습니다</option>`;
+    const cs = r.campaigns || [];
+    list.innerHTML = cs.length ? cs.map((c) => `<label><input type="checkbox" value="${c.campaignId}"> #${c.campaignId} ${esc(c.name)} <small>${esc(c.model)} · ${esc(c.targetVersion)} · ${esc(c.status)}</small></label>`).join("")
+      : `<p class="muted">${esc(r.campaignError ? "캠페인 목록을 읽지 못했습니다" : "캠페인이 없습니다")}</p>`;
+    note.textContent = r.campaignError ? `캠페인 목록을 읽지 못함: ${r.campaignError}` : "";
+  }).catch((e) => { note.textContent = errText(e); });
+  return new Promise((resolve) => {
+    const done = (v) => { box.hidden = true; $("#report-ok").onclick = null; $("#report-cancel").onclick = null; box.onkeydown = null; box.onclick = null; resolve(v); };
+    $("#report-kind").onclick = (e) => { const b = e.target.closest("button[data-k]"); if (b) setKind(b.dataset.k); };
+    $("#report-cancel").onclick = () => done(null);
+    box.onkeydown = (e) => { if (e.key === "Escape") done(null); };
+    box.onclick = (e) => { if (e.target === box) done(null); };
+    $("#report-ok").onclick = () => {
+      const req = { batch: sel.value, campaignIds: [], label: "" };
+      if (kind === "scenario") {
+        const x = (scopes.scenarios || [])[Number(scen.value)];
+        if (!x) { note.textContent = "시나리오를 골라 주십시오"; return; }
+        req.campaignIds = x.campaignIds; req.label = x.title;
+      }
+      if (kind === "campaign") {
+        req.campaignIds = [...list.querySelectorAll("input:checked")].map((i) => Number(i.value));
+        if (!req.campaignIds.length) { note.textContent = "캠페인을 하나 이상 골라 주십시오"; return; }
+        if (req.campaignIds.length === 1) {
+          const c = (scopes.campaigns || []).find((c) => c.campaignId === req.campaignIds[0]);
+          if (c) req.label = c.name;
+        }
+      }
+      done(req);
+    };
+    $("#report-ok").focus();
+  });
+}
+
 async function batchAction(batch, act, btn) {
   const msg = state.tab === "home" ? "#status-msg-home" : "#status-msg";
   if (act === "stop" && !(await ask(`${batch}의 컨테이너를 모두 멈출까요? 상태와 받은 펌웨어는 남습니다.`, "멈추기"))) return;
   if (act === "delete" && !(await ask(`${batch}의 컨테이너와 상태를 지우고, 서버 DB에서도 차량을 지울까요? 되돌릴 수 없습니다.`, "지우기"))) return;
   if (act === "clear" && !(await ask(clearAsk(batch), "서버 기록 지우기"))) return;
   if (act === "fwclear" && !(await ask(fwClearAsk(batch), "펌웨어 파일 지우기"))) return;
+  if (act === "reset" && !(await ask(resetAsk(batch), "상태 지우기"))) return;
   if (btn) btn.disabled = true;
   if (BUSY_TEXT[act]) {
     state.busy[batch] = act;
@@ -965,8 +1031,16 @@ async function batchAction(batch, act, btn) {
       alertMsg(msg, `${batch} ${fwClearText(await api().ClearFirmwareBatch(batch))}`);
       return;
     }
+    if (act === "reset") {
+      alertMsg(msg, `${batch} ${resetText(await api().ResetStateBatch(batch))}`);
+      refresh();
+      return;
+    }
     if (act === "report") {
-      const path = await api().ExportReport(batch);
+      const req = await askReport(batch);
+      if (!req) { alertMsg(msg, ""); return; }
+      alertMsg(msg, "결과 요약 만드는 중…");
+      const path = await api().ExportReportFor(req);
       alertMsg(msg, `결과 저장됨: ${path}`);
       return;
     }
@@ -1193,7 +1267,7 @@ function updateSelection() {
   $("#sel-all").checked = shown.length > 0 && shown.every((id) => state.selected.has(id));
   $("#selection-bar").hidden = n === 0;
   $("#selection-count").textContent = `${n.toLocaleString()}대 선택됨`;
-  ["#sel-stop", "#sel-start", "#sel-server-clear", "#sel-fw-clear", "#sel-log-export", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
+  ["#sel-stop", "#sel-start", "#sel-server-clear", "#sel-fw-clear", "#sel-reset", "#sel-log-export", "#sel-delete"].forEach((s) => { $(s).disabled = n === 0; });
   $("#sel-log").disabled = n !== 1;
   $("#sel-log").title = n === 1 ? "" : "한 대만 골랐을 때 씁니다";
   updatePageSub();
@@ -1222,6 +1296,15 @@ $("#sel-fw-clear").addEventListener("click", async () => {
   alertMsg("#status-msg", `고른 ${ids.length}대 펌웨어 파일 지우는 중…`);
   try {
     alertMsg("#status-msg", fwClearText(await api().ClearFirmwareVehicles(ids)));
+  } catch (e) { alertMsg("#status-msg", errText(e), true); }
+});
+$("#sel-reset").addEventListener("click", async () => {
+  const ids = [...state.selected];
+  if (!ids.length || !(await ask(resetAsk(`고른 ${ids.length}대`), "상태 지우기"))) return;
+  alertMsg("#status-msg", `고른 ${ids.length}대 상태 지우는 중…`);
+  try {
+    alertMsg("#status-msg", resetText(await api().ResetStateVehicles(ids)));
+    refresh();
   } catch (e) { alertMsg("#status-msg", errText(e), true); }
 });
 $("#sel-server-clear").addEventListener("click", async () => {

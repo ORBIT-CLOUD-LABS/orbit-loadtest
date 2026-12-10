@@ -22,7 +22,6 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/keychain"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
-	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/report"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/selfupdate"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
@@ -401,6 +400,25 @@ func (a *App) ClearFirmwareVehicles(ids []string) (fleet.FirmwareClearResult, er
 	return a.manager().ClearFirmware(ctx, ids)
 }
 
+// ResetStateBatch는 묶음 차량의 상태를 처음으로 돌린다: 멈추고 상태 파일·받은 펌웨어를 지운 뒤 다시 켠다.
+// 에이전트는 켤 때 상태 파일이 없으면 시작 버전 IDLE로 새로 만든다.
+func (a *App) ResetStateBatch(batch string) (fleet.StateResetResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	ids, err := a.manager().BatchVehicleIDs(ctx, batch)
+	if err != nil {
+		return fleet.StateResetResult{}, err
+	}
+	return a.manager().ResetState(ctx, ids, nil)
+}
+
+// ResetStateVehicles는 고른 차량의 상태를 처음으로 돌린다.
+func (a *App) ResetStateVehicles(ids []string) (fleet.StateResetResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	return a.manager().ResetState(ctx, ids, nil)
+}
+
 // clearOnServer는 deleteOnServer와 같지만, 토큰이 없으면 아무것도 지우지 못하므로 오류로 알린다.
 func (a *App) clearOnServer(ctx context.Context, ids []string) (string, error) {
 	token, err := keychain.OTAAdmin.Get()
@@ -734,63 +752,4 @@ func (a *App) KillAndRestart(ids []string, afterSec int) error {
 	defer cancel()
 	_, err := a.runner().Run(ctx, faults.KillScript(ids, afterSec))
 	return err
-}
-
-// ---- 결과 요약 ----
-
-// ExportReport는 묶음 결과를 ReportDir에 Markdown·CSV로 저장하고 Markdown
-// 경로를 반환한다.
-func (a *App) ExportReport(batch string) (string, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
-	defer cancel()
-	m := a.manager()
-	spec, err := m.BatchSpec(ctx, batch)
-	if err != nil {
-		return "", err
-	}
-	snap, err := m.Status(ctx)
-	if err != nil {
-		return "", err
-	}
-	var summary fleet.BatchSummary
-	for _, b := range snap.Batches {
-		if b.Name == batch {
-			summary = b
-		}
-	}
-	lines, err := m.BatchFlowLogs(ctx, batch)
-	if err != nil {
-		return "", err
-	}
-	updates := report.Updates(lines)
-	csvText, err := report.CSV(updates)
-	if err != nil {
-		return "", err
-	}
-	var vehicles []fleet.VehicleStatus
-	for _, v := range snap.Vehicles {
-		if v.Batch == batch {
-			vehicles = append(vehicles, v)
-		}
-	}
-	now := time.Now()
-	md := report.Markdown(report.Input{
-		Batch: batch, Spec: spec, Summary: summary, Vehicles: vehicles, Host: snap.Host,
-		Updates: updates, GrafanaURL: a.config().GrafanaURL, Generated: now,
-	})
-
-	dir := a.config().ReportDir
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	// 같은 묶음을 여러 번 요약해도 앞의 파일을 덮어쓰지 않도록 작성 시각을 붙인다
-	name := batch + "-" + now.Format("20060102-150405")
-	mdPath := filepath.Join(dir, name+".md")
-	if err := os.WriteFile(mdPath, []byte(md), 0o644); err != nil {
-		return "", err
-	}
-	if err := os.WriteFile(filepath.Join(dir, name+".csv"), []byte(csvText), 0o644); err != nil {
-		return "", err
-	}
-	return mdPath, nil
 }

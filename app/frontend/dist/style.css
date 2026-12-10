@@ -755,3 +755,15 @@ button#demo-toggle.on { background: var(--violet500); color: var(--onPrimary, #f
 .heat-demo .heat-cells.small i { width: 12px; height: 12px; border-radius: 3px; }
 .heat-demo .heat-head { flex-wrap: nowrap; }
 body.demo #annot-btn, body.demo .pin-wrap, body.demo .refresh, body.demo #refresh-forced { display: none; }
+
+/* 결과 요약 범위 고르기 */
+.report-box { display: flex; flex-direction: column; gap: 8px; width: 480px; }
+.report-box h3 { margin: 0 0 8px; font-size: 18px; }
+.report-box .field-label { margin: 8px 0 0; }
+.report-box select { width: 100%; }
+.report-box .seg { align-self: flex-start; }
+.report-list { max-height: 220px; overflow: auto; border: 1px solid var(--grey200); border-radius: 12px; padding: 6px; }
+.report-list label { flex-direction: row; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; color: var(--grey800); font-size: 14px; }
+.report-list label:hover { background: var(--grey100); }
+.report-list small { color: var(--grey500); margin-left: auto; }
+.report-box p.muted { margin: 4px 0 8px; font-size: 13px; min-height: 18px; }
