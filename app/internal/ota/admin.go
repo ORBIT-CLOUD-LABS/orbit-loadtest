@@ -244,6 +244,12 @@ func (c Client) CampaignStats(ctx context.Context, id int64) (Stats, error) {
 	return out, err
 }
 
+// DeleteCampaign은 캠페인을 상태와 관계없이 지운다. 대상·롤아웃 정책과 업데이트 결과·차량 이벤트
+// 이력도 서버 DB에서 함께 지워진다. 되돌릴 수 없다.
+func (c Client) DeleteCampaign(ctx context.Context, id int64) error {
+	return c.call(ctx, http.MethodDelete, fmt.Sprintf("/api/v1/admin/campaigns/%d", id), nil, nil)
+}
+
 // DeleteArtifact는 캠페인에 쓰이지 않는 펌웨어를 서버와 Origin 저장소에서 함께 지운다.
 // 되돌릴 수 없다. 캠페인이 쓰는 파일이면 서버가 ARTIFACT_IN_USE로 거절한다.
 func (c Client) DeleteArtifact(ctx context.Context, id int64) error {

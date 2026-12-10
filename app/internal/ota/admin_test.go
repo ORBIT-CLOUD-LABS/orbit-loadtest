@@ -100,3 +100,23 @@ func TestDeleteArtifact(t *testing.T) {
 	require.ErrorAs(t, c.DeleteArtifact(context.Background(), 8), &ae)
 	assert.Equal(t, "ARTIFACT_IN_USE", ae.Code)
 }
+
+func TestDeleteCampaign(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/admin/campaigns/3":
+			_, _ = w.Write([]byte(`{"isSuccess":true,"code":"OK","data":null}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/admin/campaigns/4":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"isSuccess":false,"code":"CAMPAIGN_NOT_FOUND","message":"없음"}`))
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+	c := Client{BaseURL: srv.URL, Token: "tok"}
+	require.NoError(t, c.DeleteCampaign(context.Background(), 3))
+	var ae *APIError
+	require.ErrorAs(t, c.DeleteCampaign(context.Background(), 4), &ae)
+	assert.Equal(t, "CAMPAIGN_NOT_FOUND", ae.Code)
+}
