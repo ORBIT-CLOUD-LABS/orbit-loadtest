@@ -336,6 +336,9 @@ func writeSpec(b *strings.Builder, s fleet.Spec) {
 	row("띄우는 속도", fmt.Sprintf("초당 %d대", s.RatePerSecond))
 	row("유지 시간", durationText(s.DurationMinutes))
 	row("컨테이너 상한", fmt.Sprintf("메모리 %dMB, CPU %g", s.MemoryMB, s.CPUs))
+	if s.InstallDelaySeconds > 0 {
+		row("설치 시간", fmt.Sprintf("%d초", s.InstallDelaySeconds))
+	}
 	for i, m := range s.Mix {
 		row(fmt.Sprintf("분포 %d", i+1), fmt.Sprintf("%s / %s / %s / %s, %d%%", m.Model, m.HWVersion, m.Region, m.Factory, m.Percent))
 	}

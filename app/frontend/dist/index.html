@@ -250,6 +250,7 @@
                 <label>띄우는 속도 (초당 대수) <input name="ratePerSecond" type="number" min="1"></label>
                 <label>메모리 상한 (MB) <input name="memoryMb" type="number" min="16"></label>
                 <label>CPU 상한 (코어) <input name="cpus" type="number" min="0.01" step="0.01"></label>
+                <label>설치 시간 (초, 0은 바로) <input name="installDelaySeconds" type="number" min="0" max="3600"></label>
               </div>
             </details>
           </form>
@@ -403,7 +404,7 @@
           </div>
           <div class="card fault-box">
             <div class="card-head"><h3>설치 중 장애</h3></div>
-            <p class="muted small">대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. 에이전트 설치 시간이 짧으면 걸리는 차량이 없을 수 있습니다.</p>
+            <p class="muted small">대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. 차량 띄우기 고급 설정의 설치 시간이 0이면 걸리는 차량이 거의 없습니다.</p>
             <div class="grid"><label>다시 켜기까지 (초, -1은 켜지 않음) <input id="pc-after" type="number" min="-1" value="20"></label></div>
             <div class="row"><button id="pc-cut" class="danger-fill">전원 차단</button><button id="pc-corrupt">파일 손상 후 재부팅</button></div>
           </div>
@@ -618,7 +619,7 @@
 
       <h2>장애 주입</h2>
       <p>대상은 차량 화면에서 고른 차량, 묶음에서 무작위 비율, 묶음에서 특정 상태(예: DOWNLOADING)인 차량 가운데 고릅니다. 자동 풀기 시간을 넣으면 io에서 스스로 풀어 앱을 닫아도 됩니다. <b>시나리오</b>는 대상과 장애를 묶어 둔 것으로 한 번에 겁니다.</p>
-      <p><b>설치 중 장애</b>는 대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. <b>전원 차단</b>은 그 차량을 강제로 끄고 정한 초 뒤 다시 켜서 설치를 이어 가는지 봅니다. <b>파일 손상 후 재부팅</b>은 끈 상태에서 받아 둔 펌웨어 파일 가운데 16바이트를 바꾸고 다시 켜서 HASH_MISMATCH로 막히는지 봅니다. 받는 중인 파일은 다시 켜면 처음부터 다시 받으므로 손상이 결과에 닿지 않아 건너뜁니다.</p>
+      <p><b>설치 중 장애</b>는 대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. 차량을 띄울 때 고급 설정의 <b>설치 시간</b>을 넣어야 설치 중인 차량이 잡힙니다(에이전트 1.4.0부터, 낮은 버전은 무시). <b>전원 차단</b>은 그 차량을 강제로 끄고 정한 초 뒤 다시 켜서 설치를 이어 가는지 봅니다. <b>파일 손상 후 재부팅</b>은 끈 상태에서 받아 둔 펌웨어 파일 가운데 16바이트를 바꾸고 다시 켜서 HASH_MISMATCH로 막히는지 봅니다. 받는 중인 파일은 다시 켜면 처음부터 다시 받으므로 손상이 결과에 닿지 않아 건너뜁니다.</p>
       <p><b>설치 검증 실패</b>는 대기 중인 차량에 '펌웨어를 다 받고 설치하던 중 꺼진' 상태를 만들고 다시 켭니다. 차량은 켜면서 받은 파일을 다시 확인해 <b>서명 불일치</b>·<b>모르는 키</b>는 SIGNATURE_INVALID, <b>해시 불일치</b>는 HASH_MISMATCH로 고른 캠페인에 실패를 보고합니다. 서버는 펌웨어를 등록할 때 서명을 확인하므로 이 방법으로만 일으킬 수 있습니다. 캠페인은 결과가 들어갈 실제 캠페인을 고릅니다. 서명이 거부된 캠페인은 차량이 다시 받지 않으니, 다시 시험하려면 <b>상태 지우기</b>로 돌립니다.</p>
 
       <h2>설정</h2>

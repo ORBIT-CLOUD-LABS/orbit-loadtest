@@ -186,6 +186,7 @@ const HELP = {
   "[name=agentVersion]": "차량 agent 이미지 태그입니다. 비우면 GHCR의 가장 높은 x.y.z를 씁니다. roam 모드는 1.1.0 이상입니다.",
   "[name=initialVersion]": "차량이 처음 등록할 때 알리는 펌웨어 버전입니다. 캠페인의 대상 버전보다 낮아야 업데이트를 받습니다.",
   "[name=checkInInterval]": "서버가 다음 체크인 시각을 주지 않거나 체크인이 실패했을 때만 쓰는 주기(초)입니다.",
+  "[name=installDelaySeconds]": "펌웨어를 다 받은 뒤 설치에 걸리는 시간(초)입니다. 그동안 차량은 INSTALLING이라 장애 주입의 설치 중 장애를 걸 수 있습니다. 에이전트 1.4.0부터 쓰고, 낮은 버전은 무시합니다.",
   "[name=ratePerSecond]": "1초에 새로 띄우는 차량 수입니다. 크게 하면 등록 요청이 한꺼번에 몰립니다.",
   "[name=phases]": "대수를 몇 단계로 나눠 띄울지 정합니다. 한 단계를 다 띄우면 io 부하가 내려갈 때까지 기다렸다가 다음 단계를 띄웁니다. 1이면 나누지 않습니다.",
   "[name=phaseLoadPercent]": "다음 단계를 띄우는 기준입니다. io CPU 부하(1분 평균을 코어 수로 나눈 %)가 이 값 이하이고 이 묶음에 재시작 중인 차량이 없으면 시작합니다. 단계를 띄운 뒤 30초 쉬고 10초마다 봅니다. 5분이 지나도 안 되면 오류에 남기고 넘어갑니다. 0이면 기다리지 않습니다.",
@@ -429,7 +430,7 @@ $("#launch-form").addEventListener("input", updateLaunchHints);
 $("#mix-add").addEventListener("click", () => addMixRow({ model: "", hwVersion: "", region: "", factory: "", percent: 0 }));
 
 // ---- 띄우기 값 ----
-const numFields = ["count", "checkInInterval", "ratePerSecond", "phases", "phaseLoadPercent", "durationMinutes", "memoryMb"];
+const numFields = ["count", "checkInInterval", "ratePerSecond", "phases", "phaseLoadPercent", "durationMinutes", "memoryMb", "installDelaySeconds"];
 
 function readSpec() {
   const f = $("#launch-form");
@@ -485,7 +486,7 @@ $("#launch-form").elements.locationMode.addEventListener("change", updateLocatio
 // 띄우기 기본값이다. agent 버전을 비우면 앱이 GHCR 최신 버전을 쓴다.
 const DEFAULT_SPEC = {
   title: "LoadTest", count: 10, durationMinutes: 30, agentVersion: "",
-  initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, phases: 1, phaseLoadPercent: 70, memoryMb: 64, cpus: 0.2,
+  initialVersion: "1.0.0", checkInInterval: 30, ratePerSecond: 5, phases: 1, phaseLoadPercent: 70, memoryMb: 64, cpus: 0.2, installDelaySeconds: 0,
   locationMode: "fixed", latitude: "", longitude: "", wanderRadiusKm: "", routeSpeedKmh: "", roamSpeedKmh: "",
 };
 

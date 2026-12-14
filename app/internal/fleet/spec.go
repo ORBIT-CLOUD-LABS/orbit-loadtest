@@ -43,6 +43,9 @@ type MixEntry struct {
 const MaxPhases = 20
 
 // Spec은 묶음 하나를 띄우는 부하 값이다.
+// MaxInstallDelaySeconds는 설치 시간 상한이다. 시험 한 번이 끝나지 않을 만큼 길게 잡지 않게 막는다.
+const MaxInstallDelaySeconds = 3600
+
 type Spec struct {
 	Title           string     `json:"title"`
 	Count           int        `json:"count"`
@@ -65,6 +68,9 @@ type Spec struct {
 	DurationMinutes  int     `json:"durationMinutes"`
 	MemoryMB         int     `json:"memoryMb"`
 	CPUs             float64 `json:"cpus"`
+	// InstallDelaySeconds는 에이전트 INSTALL_DELAY_SECONDS(설치에 걸리는 시간)다. 0이면 넘기지 않는다.
+	// 에이전트 1.4.0부터 읽고, 그보다 낮은 버전은 무시한다.
+	InstallDelaySeconds int `json:"installDelaySeconds,omitempty"`
 }
 
 // Validate는 Spec이 에이전트와 Docker에 넘길 수 있는 값인지 확인한다.
@@ -98,6 +104,9 @@ func (s Spec) Validate() error {
 	}
 	if s.MemoryMB < 16 {
 		return fmt.Errorf("메모리 상한은 16MB 이상이어야 한다")
+	}
+	if s.InstallDelaySeconds < 0 || s.InstallDelaySeconds > MaxInstallDelaySeconds {
+		return fmt.Errorf("설치 시간은 0~%d초이어야 한다", MaxInstallDelaySeconds)
 	}
 	if s.CPUs <= 0 {
 		return fmt.Errorf("CPU 상한은 0보다 커야 한다")

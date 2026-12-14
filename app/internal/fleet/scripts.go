@@ -163,7 +163,11 @@ func agentEnv(v Vehicle, s Spec) []string {
 		"CHECKIN_INTERVAL=" + strconv.Itoa(s.CheckInInterval),
 		"DATA_DIR=/data",
 	}
+	if s.InstallDelaySeconds > 0 {
+		env = append(env, "INSTALL_DELAY_SECONDS="+strconv.Itoa(s.InstallDelaySeconds))
+	}
 	mode := s.LocationMode
+	fixed := len(env) + 1 // 고정 순서 값 + LOCATION_MODE
 	if mode == "" {
 		mode = LocationFixed
 	}
@@ -186,7 +190,7 @@ func agentEnv(v Vehicle, s Spec) []string {
 		}
 	}
 	// map 순회 순서와 상관없이 같은 명령이 나오게 위치 값만 정렬한다.
-	sortTail(env, 9)
+	sortTail(env, fixed)
 	return env
 }
 
