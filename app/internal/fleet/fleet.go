@@ -98,7 +98,7 @@ func (m *Manager) Prepare(ctx context.Context, spec Spec) (Prepared, error) {
 func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationID string, onProgress func(Progress)) error {
 	image := m.Images.Agent + ":" + spec.AgentVersion
 	var setup strings.Builder
-	fmt.Fprintf(&setup, "docker pull -q %s >/dev/null\n", remote.Quote(image))
+	setup.WriteString(PullScript(image))
 	for _, n := range p.networks {
 		setup.WriteString(CreateNetworkScript(n))
 	}

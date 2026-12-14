@@ -111,6 +111,18 @@ func OTAHostScript(envFile string) string {
 
 // RunScript는 차량 한 대의 볼륨과 컨테이너를 만드는 명령이다. 결과는
 // "ok <ID>" 또는 "fail <ID> <이유>" 한 줄로 찍는다.
+// pullTries는 이미지 받기를 다시 해 보는 횟수다. io의 DNS가 가끔 ghcr.io 조회에 실패한다
+// (lookup ghcr.io on 127.0.0.53:53: server misbehaving).
+const pullTries = 5
+
+// PullScript는 띄우기 전에 이미지를 한 번 받는다. 실패하면 몇 번 다시 해 보고, 끝내 못 받으면
+// 스크립트를 실패로 끝내 띄우기를 멈춘다. 차량마다 따로 받으면 동시에 수백 번 조회해 일부만
+// 실패하므로, 차량 실행은 받아 둔 이미지만 쓴다(--pull never).
+func PullScript(image string) string {
+	return fmt.Sprintf(`i=0; until docker pull -q %[1]s >/dev/null 2>/tmp/orbit-lt-pull.err; do i=$((i+1)); if [ $i -ge %[2]d ]; then echo "이미지 %[1]s 받기 실패(%[2]d번): $(tail -1 /tmp/orbit-lt-pull.err)" >&2; exit 1; fi; sleep 3; done`+"\n",
+		remote.Quote(image), pullTries)
+}
+
 func RunScript(v Vehicle, o RunOptions) string {
 	q := remote.Quote
 	vol := VolumePrefix + v.ID
@@ -121,7 +133,7 @@ func RunScript(v Vehicle, o RunOptions) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "docker volume create %s %s >/dev/null", strings.Join(labels, " "), q(vol))
 	args := []string{
-		"docker", "run", "-d", "--name", q(v.ID),
+		"docker", "run", "-d", "--pull", "never", "--name", q(v.ID),
 		strings.Join(labels, " "),
 		"--label", q(LabelSpec + "=" + o.SpecJSON),
 		"--label", q(LabelAnnotation + "=" + o.AnnotationID),
