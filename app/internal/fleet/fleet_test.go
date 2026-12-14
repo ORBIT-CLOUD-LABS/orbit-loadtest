@@ -176,6 +176,23 @@ func TestRunScriptRoam(t *testing.T) {
 	shellSyntaxOK(t, s)
 }
 
+func TestRunScriptInstallDelay(t *testing.T) {
+	spec := validSpec()
+	v := Vehicle{ID: "1207-1-LoadTest-0001", Network: "fleet-0", Mix: spec.Mix[0]}
+	opts := RunOptions{Batch: "1207-1-LoadTest", Spec: spec, SpecJSON: `{}`, Image: "ghcr.io/x/agent:1.4.0", EnvFile: "/etc/orbit-loadtest/agent.env"}
+	assert.NotContains(t, RunScript(v, opts), "INSTALL_DELAY_SECONDS", "0이면 넘기지 않는다")
+	opts.Spec.InstallDelaySeconds = 30
+	s := RunScript(v, opts)
+	assert.Contains(t, s, "-e 'INSTALL_DELAY_SECONDS=30'")
+	assert.Equal(t, agentEnv(v, opts.Spec), agentEnv(v, opts.Spec), "같은 값이면 같은 명령")
+	assert.NoError(t, opts.Spec.Validate())
+	opts.Spec.InstallDelaySeconds = -1
+	assert.Error(t, opts.Spec.Validate())
+	opts.Spec.InstallDelaySeconds = MaxInstallDelaySeconds + 1
+	assert.Error(t, opts.Spec.Validate())
+	shellSyntaxOK(t, s)
+}
+
 func TestScriptsAreValidShell(t *testing.T) {
 	for name, s := range map[string]string{
 		"status":  StatusScript("docker:29-cli"),
