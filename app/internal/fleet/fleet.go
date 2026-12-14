@@ -404,20 +404,16 @@ func (m *Manager) BatchErrors(ctx context.Context, batch string, sinceMinutes in
 	if sinceMinutes > 0 {
 		since = fmt.Sprintf("%dm", sinceMinutes)
 	}
-	out, err := m.Runner.Run(ctx, BatchLogScript(batch, `"level":"(warn|error|fatal|panic|dpanic)"`, since, true))
+	out, err := m.Runner.Run(ctx, BatchLogScript(batch, `"level":"(warn|error|fatal|panic|dpanic)"`, since))
 	if err != nil {
 		return nil, err
 	}
-	lines := parseLogLines(out)
-	for i := range lines {
-		lines[i].Line = LocalLogTime(lines[i].Line, time.Local)
-	}
-	return lines, nil
+	return parseLogLines(out), nil
 }
 
 // BatchFlowLogs는 결과 요약에 쓰는 상태 전이·결과 로그를 모은다.
 func (m *Manager) BatchFlowLogs(ctx context.Context, batch string) ([]LogLine, error) {
-	out, err := m.Runner.Run(ctx, BatchLogScript(batch, `"msg":"(state changed|update finished)"`, "", false))
+	out, err := m.Runner.Run(ctx, BatchLogScript(batch, `"msg":"(state changed|update finished)"`, ""))
 	if err != nil {
 		return nil, err
 	}

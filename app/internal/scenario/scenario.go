@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -56,6 +57,27 @@ type Phase struct {
 	Note      string     `json:"note,omitempty"`
 	Start     StartRule  `json:"start"`
 	Reminders []Reminder `json:"reminders,omitempty"`
+	// Pins는 이 단계에서 Grafana에 남길 핀이다. 실행기가 정한 때에 자동으로 찍는다.
+	Pins []PhasePin `json:"pins,omitempty"`
+}
+
+// 핀을 찍는 때다.
+const (
+	// PinAtStart는 캠페인 시작(startAt)에서 AfterMinutes 뒤다.
+	PinAtStart = "start"
+	// PinAtDone은 단계가 끝났을 때(모든 대상 차량이 목표 버전)다.
+	PinAtDone = "done"
+)
+
+// PinCategories는 핀 분류다. 앱 머리줄의 핀 찍기와 같다.
+var PinCategories = []string{"POINT", "SERVER", "CDN", "AWS", "AGENT", "NETWORK"}
+
+// PhasePin은 단계에서 남길 핀 하나다. 핀 글에는 단계·버전이 앞에 붙는다.
+type PhasePin struct {
+	At           string `json:"at"`
+	AfterMinutes int    `json:"afterMinutes,omitempty"`
+	Category     string `json:"category"`
+	Text         string `json:"text"`
 }
 
 // StartRule은 단계를 언제 시작할지다. 첫 단계는 실행하면 바로 시작한다.
@@ -170,6 +192,11 @@ func (s Scenario) Validate() []string {
 			}
 		default:
 			p = append(p, fmt.Sprintf("%d단계 시작 방식 %q를 모릅니다", n, ph.Start.Mode))
+		}
+		for _, pin := range ph.Pins {
+			if (pin.At != PinAtStart && pin.At != PinAtDone) || pin.AfterMinutes < 0 || !slices.Contains(PinCategories, pin.Category) {
+				p = append(p, fmt.Sprintf("%d단계 핀의 때·분류가 맞지 않습니다", n))
+			}
 		}
 		for _, r := range ph.Reminders {
 			if r.AfterMinutes < 0 || strings.TrimSpace(r.Text) == "" {

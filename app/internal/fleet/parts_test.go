@@ -3,7 +3,6 @@ package fleet
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -52,16 +51,9 @@ func TestParseRefreshRule(t *testing.T) {
 	assert.Contains(t, script, `"a@mac":60`)
 }
 
-func TestLocalLogTime(t *testing.T) {
-	kst := time.FixedZone("KST", 9*3600)
-	got := LocalLogTime(`2026-12-09T09:56:28.123456789Z {"level":"info","msg":"x"}`, kst)
-	assert.Equal(t, `12-09 18:56:28.123  {"level":"info","msg":"x"}`, got)
-	assert.Equal(t, "no time here", LocalLogTime("no time here", kst))
-}
-
 func TestExportLogs(t *testing.T) {
 	s := ExportLogsScript([]string{"v1", "v2"}, "30m")
-	assert.Equal(t, 2, strings.Count(s, "docker logs --timestamps --since '30m'"))
+	assert.Equal(t, 2, strings.Count(s, "docker logs --since '30m'"))
 	out := logExportMark + "v1\n2026-12-09T00:00:00Z a\n2026-12-09T00:00:01Z b\n" + logExportMark + "v2\n"
 	order, logs := SplitExportedLogs(out)
 	assert.Equal(t, []string{"v1", "v2"}, order)
@@ -69,7 +61,7 @@ func TestExportLogs(t *testing.T) {
 	assert.Empty(t, logs["v2"])
 }
 
-func TestFollowLogsHasTimestamps(t *testing.T) {
-	assert.Contains(t, LogsFollowScript("v1", 200), "--timestamps")
-	assert.NotContains(t, BatchLogScript("b", "x", "", false), "--timestamps", "결과 요약은 JSON 줄을 그대로 읽는다")
+func TestLogsHaveNoDockerTimestamps(t *testing.T) {
+	assert.NotContains(t, LogsFollowScript("v1", 200), "--timestamps", "시각은 에이전트가 적는다")
+	assert.NotContains(t, BatchLogScript("b", "x", ""), "--timestamps", "결과 요약은 JSON 줄을 그대로 읽는다")
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 // RefreshRuleFile은 io 계정 홈 아래에서 앱별 새로고침 주기 지정을 두는 파일이다.
@@ -73,18 +72,4 @@ func JoinSections(m map[string]string) string {
 		}
 	}
 	return b.String()
-}
-
-// LocalLogTime은 docker logs --timestamps가 앞에 붙인 UTC 시각(RFC3339Nano)을
-// 이 컴퓨터 시간대의 "01-02 15:04:05.000"으로 바꾼다. 시각이 없는 줄은 그대로 둔다.
-func LocalLogTime(line string, loc *time.Location) string {
-	ts, rest, ok := strings.Cut(line, " ")
-	if !ok || len(ts) < 20 || ts[4] != '-' {
-		return line
-	}
-	t, err := time.Parse(time.RFC3339Nano, ts)
-	if err != nil {
-		return line
-	}
-	return t.In(loc).Format("01-02 15:04:05.000") + "  " + rest
 }

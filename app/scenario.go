@@ -55,6 +55,10 @@ func (a *App) startScenarioRunner() {
 		Snapshot: a.freshSnapshot,
 		Now:      time.Now,
 		Emit:     func(ev string, data any) { runtime.EventsEmit(a.ctx, ev, data) },
+		Pin: func(_ context.Context, category, text string, at time.Time) error {
+			_, err := a.AddPin(category, text, at.UnixMilli())
+			return err
+		},
 		Save: func(s scenario.State) error {
 			a.shareScenario(s)
 			return a.store.SaveScenarioRun(s)

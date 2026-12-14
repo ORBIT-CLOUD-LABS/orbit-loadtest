@@ -36,6 +36,8 @@ function ioModelCounts() {
   return out;
 }
 
+const PIN_CATS = ["POINT", "SERVER", "CDN", "AWS", "AGENT", "NETWORK"];
+
 function phaseHTML(p, i) {
   const first = i === 0;
   const mode = p.start?.mode || "after";
@@ -44,6 +46,17 @@ function phaseHTML(p, i) {
       <label class="inline">시작 후 <input type="number" min="0" data-k="phases.${i}.reminders.${j}.afterMinutes" value="${r.afterMinutes ?? 0}"> 분</label>
       <input data-k="phases.${i}.reminders.${j}.text" value="${esc(r.text)}" placeholder="예: 서버 파드 수 확인 후 Edge 캐시 비우기">
       <button type="button" class="mini-btn" data-act="del-rem" data-i="${i}" data-j="${j}" aria-label="알림 지우기">×</button>
+    </div>`).join("");
+  const pins = (p.pins || []).map((pin, j) => `
+    <div class="rem-row pin-row">
+      <select data-k="phases.${i}.pins.${j}.at" aria-label="핀 찍는 때">
+        <option value="start" ${pin.at !== "done" ? "selected" : ""}>시작 후</option>
+        <option value="done" ${pin.at === "done" ? "selected" : ""}>단계 끝날 때</option>
+      </select>
+      ${pin.at === "done" ? "" : `<label class="inline"><input type="number" min="0" data-k="phases.${i}.pins.${j}.afterMinutes" value="${pin.afterMinutes ?? 0}"> 분</label>`}
+      <select data-k="phases.${i}.pins.${j}.category" aria-label="핀 분류">${PIN_CATS.map((c) => `<option ${c === pin.category ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <input data-k="phases.${i}.pins.${j}.text" value="${esc(pin.text)}" placeholder="예: 1단계 캠페인 시작, Edge 캐시 확인">
+      <button type="button" class="mini-btn" data-act="del-pin" data-i="${i}" data-j="${j}" aria-label="핀 지우기">×</button>
     </div>`).join("");
   const startRule = first
     ? `<p class="muted small">실행 후 ${camp.files.length ? curFile().s.startDelayMinutes : 0}분 뒤 캠페인 시작</p>`
@@ -69,6 +82,9 @@ function phaseHTML(p, i) {
       <div class="field-label">손 작업 알림 <span class="muted">· 앱은 알림만 띄웁니다</span></div>
       ${rems}
       <button type="button" class="link" data-act="add-rem" data-i="${i}">+ 알림 추가</button>
+      <div class="field-label">Grafana 핀 <span class="muted">· 정한 때에 자동으로 찍고, 글 앞에 '${i + 1}단계 버전'이 붙습니다</span></div>
+      ${pins}
+      <button type="button" class="link" data-act="add-pin" data-i="${i}">+ 핀 추가</button>
     </div>
   </div>`;
 }
@@ -226,6 +242,7 @@ editEl.addEventListener("input", (e) => {
   if (e.target.type === "number") v = parseInt(v || "0", 10) || 0;
   setPath(curFile().s, k, v);
   markDirty();
+  if (/\.pins\.\d+\.at$/.test(k)) renderEdit();
   if (k === "startDelayMinutes") { const p = editEl.querySelector('.phase[data-i="0"] .row .muted'); if (p) p.textContent = `실행 후 ${v}분 뒤 캠페인 시작`; }
 });
 editEl.addEventListener("keydown", (e) => {
@@ -308,6 +325,13 @@ editEl.addEventListener("click", async (e) => {
       (s.phases[i].reminders ||= []).push({ afterMinutes: 10, text: "" });
       markDirty(); renderEdit();
       break;
+    case "add-pin":
+      (s.phases[i].pins ||= []).push({ at: "start", afterMinutes: 0, category: "POINT", text: "" });
+      markDirty(); renderEdit();
+      break;
+    case "del-pin":
+      s.phases[i].pins.splice(+b.dataset.j, 1); markDirty(); renderEdit();
+      break;
     case "del-rem":
       s.phases[i].reminders.splice(+b.dataset.j, 1); markDirty(); renderEdit();
       break;
@@ -346,7 +370,24 @@ function watchRow(label, now, limit, unit, over) {
     <div class="meter"><i style="width:${pct}%"></i></div></div>`;
 }
 
+// runPinDraft는 실행 화면 핀 칸에 쓰던 값이다. 화면은 갱신마다 다시 그려지므로 따로 들고 있다.
+const runPinDraft = { cat: "POINT", text: "" };
+$("#camp-run").addEventListener("input", (e) => {
+  if (e.target.id === "run-pin-text") runPinDraft.text = e.target.value;
+  if (e.target.id === "run-pin-cat") runPinDraft.cat = e.target.value;
+});
+$("#camp-run").addEventListener("keydown", (e) => {
+  if (e.target.id === "run-pin-text" && e.key === "Enter" && !e.isComposing) $('#camp-run [data-run="pin"]')?.click();
+});
+
 function renderRun() {
+  const typing = document.activeElement?.id === "run-pin-text" ? document.activeElement.selectionStart : null;
+  renderRunBody();
+  const t = $("#run-pin-text");
+  if (typing !== null && t) { t.focus(); t.setSelectionRange(typing, typing); }
+}
+
+function renderRunBody() {
   const el = $("#camp-run");
   const r = camp.run;
   if (!r || (!r.running && !r.finished)) {
@@ -401,6 +442,12 @@ function renderRun() {
         </div>
         ${byModel ? `<div class="field-label" style="margin-top:16px">차종별</div>${byModel}` : ""}
         ${ids ? `<div class="field-label" style="margin-top:16px">캠페인</div><div class="row">${ids}</div>` : ""}
+        ${r.finished ? "" : `<div class="field-label" style="margin-top:16px">이 단계에 핀</div>
+        <div class="rem-row pin-row">
+          <select id="run-pin-cat" aria-label="핀 분류">${PIN_CATS.map((c) => `<option ${c === runPinDraft.cat ? "selected" : ""}>${c}</option>`).join("")}</select>
+          <input id="run-pin-text" value="${esc(runPinDraft.text)}" placeholder="메모 · 앞에 '${p.index + 1}단계 ${esc(p.version)}' 붙음">
+          <button type="button" data-run="pin" data-phase="${p.index}">핀 찍기</button>
+        </div>`}
       </div>
       <div class="card">
         <div class="card-head"><h3>실행 기록</h3></div>
@@ -427,6 +474,18 @@ $("#camp-run").addEventListener("click", async (e) => {
   if (!b) return;
   const act = b.dataset.run;
   try {
+    if (act === "pin") {
+      const ph = camp.run.phases[+b.dataset.phase];
+      const at = Date.now();
+      const text = `${ph.index + 1}단계 ${ph.version}${$("#run-pin-text").value.trim() ? " · " + $("#run-pin-text").value.trim() : ""}`;
+      b.disabled = true;
+      await api().AddPin($("#run-pin-cat").value, text, at);
+      toast(`핀 남김 · ${text}`, 3000);
+      runPinDraft.text = "";
+      b.disabled = false;
+      $("#run-pin-text").value = "";
+      return;
+    }
     if (act === "pause") await api().PauseScenario();
     if (act === "resume") await api().ResumeScenario();
     if (act === "stop") {

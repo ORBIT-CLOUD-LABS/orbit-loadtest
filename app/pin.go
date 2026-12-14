@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
 // 핀은 문제가 보인 한 시점을 Grafana에 남긴다. 구간(loadtest)과 태그를 나눈 것은
@@ -18,7 +19,7 @@ import (
 const pinTag = "loadtest-pin"
 
 // PinCategories는 핀 분류다. 태그는 pin:<소문자>, 글은 [<대문자>] 메모다.
-var PinCategories = []string{"POINT", "SERVER", "CDN", "AWS", "AGENT", "NETWORK"}
+var PinCategories = scenario.PinCategories
 
 // pinRecentLimit는 핀 창 아래에 보이는 최근 핀 수다.
 const pinRecentLimit = 5

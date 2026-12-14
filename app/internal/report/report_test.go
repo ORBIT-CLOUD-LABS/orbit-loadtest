@@ -11,6 +11,21 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 )
 
+func TestUpdatesReadsNewAgentLogs(t *testing.T) {
+	lines := []fleet.LogLine{
+		{Vehicle: "v1", Line: `{"level":"info","ts":"2026-12-14T15:36:28.380+0900","msg":"state changed","step":"download","from":"IDLE","to":"DOWNLOADING","campaignId":7,"vehicleId":"v1"}`},
+		{Vehicle: "v1", Line: `{"level":"info","ts":"2026-12-14T15:36:40.380+0900","msg":"state changed","step":"install","from":"DOWNLOADING","to":"INSTALLING","campaignId":7}`},
+		{Vehicle: "v1", Line: `{"level":"info","ts":"2026-12-14T15:36:41.880+0900","msg":"update finished","step":"verify","campaignId":7,"result":"FAILED","failureReason":"HASH_MISMATCH","edgeId":"edge-seoul"}`},
+	}
+	ups := Updates(lines)
+	require.Len(t, ups, 1)
+	assert.Equal(t, int64(7), ups[0].CampaignID)
+	assert.Equal(t, "HASH_MISMATCH", ups[0].FailureReason)
+	assert.Equal(t, "edge-seoul", ups[0].EdgeID)
+	assert.Equal(t, 13500*time.Millisecond, ups[0].Duration())
+	assert.Equal(t, 1500*time.Millisecond, ups[0].InstallDuration())
+}
+
 func TestUpdatesAndMarkdown(t *testing.T) {
 	lines := []fleet.LogLine{
 		{Vehicle: "v1", Line: `{"level":"info","ts":1000.0,"msg":"state changed","from":"IDLE","to":"DOWNLOADING","campaign_id":7}`},

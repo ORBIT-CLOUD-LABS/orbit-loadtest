@@ -401,6 +401,26 @@
             <div class="grid"><label>다시 켜기까지 (초, -1은 켜지 않음) <input id="kill-after" type="number" min="-1" value="10"></label></div>
             <div class="row"><button id="kill" class="danger-fill">강제 종료</button></div>
           </div>
+          <div class="card fault-box">
+            <div class="card-head"><h3>설치 중 장애</h3></div>
+            <p class="muted small">대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. 에이전트 설치 시간이 짧으면 걸리는 차량이 없을 수 있습니다.</p>
+            <div class="grid"><label>다시 켜기까지 (초, -1은 켜지 않음) <input id="pc-after" type="number" min="-1" value="20"></label></div>
+            <div class="row"><button id="pc-cut" class="danger-fill">전원 차단</button><button id="pc-corrupt">파일 손상 후 재부팅</button></div>
+          </div>
+          <div class="card fault-box">
+            <div class="card-head"><h3>설치 검증 실패</h3><span class="spacer"></span><button id="vf-reload" class="link">캠페인 다시 읽기</button></div>
+            <p class="muted small">대기 중인 차량에 '펌웨어를 다 받고 설치하던 중 꺼진' 상태를 만들고 다시 켭니다. 차량은 켜면서 받은 파일을 다시 확인하고 그 캠페인의 실패로 서버에 보고합니다. 업데이트 중인 차량은 건너뜁니다.</p>
+            <div class="grid">
+              <label>종류 <select id="vf-kind">
+                <option value="signature">서명 불일치</option>
+                <option value="unknown_key">모르는 키</option>
+                <option value="hash">해시 불일치</option>
+              </select></label>
+              <label>캠페인 <select id="vf-campaign"></select></label>
+              <label>키 버전 <input id="vf-key" value="v1"></label>
+            </div>
+            <div class="row"><button id="vf-apply" class="primary">걸기</button></div>
+          </div>
         </div>
         <div class="col-side">
           <div class="card fault-box scenario">
@@ -464,12 +484,13 @@
           </div>
           <div class="card" id="annot-card">
             <div class="card-head"><h3>Grafana 구간</h3><span id="annot-count" class="badge" hidden></span><span class="spacer"></span><button type="button" id="annot-load" class="weak">불러오기</button></div>
-            <p class="muted small">이 앱이 남긴 구간(loadtest)과 핀(loadtest-pin)을 최근 순으로 불러옵니다. 고른 구간은 Grafana에서 지워지고 되돌릴 수 없습니다.</p>
+            <p class="muted small">이 앱이 남긴 구간(loadtest)과 핀(loadtest-pin)을 최근 순으로 불러옵니다. 마감한 구간 하나를 고르면 <b>구간 리포트</b>로 그 구간의 서버·업데이트·DB·파드·Edge 지표와 로그 요약을 저장합니다. 지운 구간은 되돌릴 수 없습니다.</p>
             <div class="annot-list" id="annot-list" hidden>
               <table><thead><tr><th class="check"><input type="checkbox" id="annot-all" aria-label="모두 고르기"></th><th>이름</th><th>구간</th><th>길이</th></tr></thead><tbody></tbody></table>
             </div>
             <div class="row annot-foot" id="annot-foot" hidden>
               <span id="annot-sel" class="annot-sel">0개 선택됨</span><span class="spacer"></span>
+              <button type="button" id="annot-report" disabled title="구간 하나를 고르면 그 구간의 지표·로그 요약을 결과 저장 폴더에 Markdown으로 저장합니다">구간 리포트</button>
               <button type="button" id="annot-delete" class="danger" disabled>고른 구간 지우기</button>
             </div>
             <p id="annot-msg" class="msg"></p>
@@ -529,23 +550,21 @@
     <section id="tab-help" class="tab help card">
       <h2>처음 한 번</h2>
       <ol>
-        <li>Mac 키를 io에 등록합니다: <code>ssh-copy-id orbit@io.orbit-labs.space</code>, 확인은 <code>ssh -o BatchMode=yes orbit@io.orbit-labs.space true</code></li>
-        <li><b>설정</b>에서 io SSH 호스트가 <code>orbit@io.orbit-labs.space</code>인지 보고 <b>io 연결 확인</b>을 누릅니다. <code>Docker 버전, env-ok</code>가 나오면 됩니다.</li>
-        <li><b>기본 차량 분포</b>에 캠페인을 만들 차종·HW·지역·공장을 넣고 저장합니다.</li>
-        <li>(선택) Grafana 서비스 계정 토큰을 키체인에 저장하면 위쪽 <b>구간 시작</b> 버튼으로 시험 구간을 Grafana에 남길 수 있습니다.</li>
-        <li>캠페인 시나리오를 실행하려면 OTA 관리자 토큰을 키체인에 저장합니다.</li>
+        <li><b>설정 → 연결</b>에서 <b>Mac 공개 키 io에 등록</b>을 누릅니다. 키가 없으면 만들고, SSH로 안 되면 io 비밀번호를 한 번 묻습니다. Windows는 <b>OpenSSH 클라이언트</b> 줄에서 ssh가 있는지 먼저 봅니다.</li>
+        <li><b>io 연결 확인</b>을 누릅니다. <code>Docker 버전, env-ok</code>가 나오면 됩니다.</li>
+        <li><b>기본 차량 분포</b>에 차종·HW·지역·공장을 넣고 저장합니다.</li>
+        <li>키체인에 토큰을 저장합니다. Grafana 서비스 계정 토큰은 구간·핀에, OTA 관리자 토큰은 시나리오·서버 기록 지우기·서버 펌웨어·캠페인에, GitHub PAT는 Vault 서명과 갱신 주기 지정에 씁니다.</li>
       </ol>
 
       <h2>시험 한 번</h2>
       <ol>
-        <li><b>차량 → 차량 띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 씁니다. 나머지는 고급 설정의 기본값입니다. 마지막에 띄운 값이 다음에 그대로 채워집니다.</li>
-        <li><b>홈</b>: 모든 차량이 실행 중이고 재시작이 0인지 봅니다.</li>
-        <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>을 누릅니다. 띄우기는 구간을 만들지 않습니다.</li>
-        <li>시험 중 문제가 보이면 위쪽 <b>핀 찍기</b>로 분류(POINT·SERVER·CDN·AWS·AGENT·NETWORK)와 메모를 골라 그 시점을 남깁니다. 시각은 핀 창을 연 때입니다.</li>
-        <li>펌웨어가 필요하면 <b>시나리오 → 펌웨어</b>에서 만듭니다. <b>Vault로 서명</b>을 켜 두면 서명과 키 버전도 나오고, <b>CSV 내보내기</b>로 등록할 값을 한 파일로 받습니다. 그 값으로 캠페인 대시보드에서 펌웨어를 등록합니다.</li>
-        <li>단계별 일괄 배포는 <b>시나리오 → 만들기</b>에서 시나리오(.scenario)를 만들고 <b>실행</b>에서 돌립니다. 한 번만 배포할 캠페인은 캠페인 대시보드에서 등록합니다.</li>
-        <li>필요하면 <b>차량</b>에서 차량을 고르고 <b>장애 주입</b>을 겁니다.</li>
-        <li>끝나면 홈의 묶음 카드에서 <b>결과 요약</b> → <b>지우기</b>. 지우기는 50대씩 나눠 하며 진행이 위에 보입니다.</li>
+        <li><b>차량 → 차량 띄우기</b>: 제목과 대수만 정하고 <b>띄우기</b>. agent 버전을 비우면 GHCR 최신 버전을 씁니다. 마지막에 띄운 값이 다음에 그대로 채워집니다.</li>
+        <li><b>홈</b>: 히트맵과 묶음 카드로 모든 차량이 실행 중이고 재시작이 0인지 봅니다.</li>
+        <li>Grafana에 남길 구간이 시작되면 위쪽 <b>구간 시작</b>, 끝나면 <b>구간 마감</b>. 문제가 보이면 <b>핀 찍기</b>로 분류(POINT·SERVER·CDN·AWS·AGENT·NETWORK)와 메모를 남깁니다. 시각은 핀 창을 연 때입니다.</li>
+        <li>펌웨어는 <b>시나리오 → 펌웨어</b>에서 만들고(Vault 서명), <b>서버에 등록</b>으로 OTA 서버에 올립니다.</li>
+        <li>단계별 배포는 <b>시나리오 → 만들기</b>에서 시나리오(.scenario)를 만들고 <b>실행</b>에서 돌립니다.</li>
+        <li>필요하면 <b>장애 주입</b>을 겁니다.</li>
+        <li>끝나면 묶음 카드의 <b>결과 요약</b>으로 결과를 저장하고, 다시 돌릴 차량은 <b>상태 지우기</b>, 다 쓴 묶음은 <b>지우기</b>.</li>
       </ol>
 
       <h2>시나리오</h2>
@@ -554,45 +573,64 @@
         <tr><th>앞 단계 완료 뒤</th><td>앞 단계의 모든 차량이 목표 버전이 되고 시작 조건을 다 채우면 시작합니다. "확인 뒤 시작"을 켜면 버튼을 눌러야 시작합니다.</td></tr>
         <tr><th>진행 중에 겹쳐 시작</th><td>앞 단계가 정한 진행률(예: 50%)에 닿으면 시작합니다. 아직 앞 버전을 받지 못한 차량은 바로 새 버전을 받습니다(서버가 가장 높은 목표 버전을 줌).</td></tr>
       </table>
-      <p><b>손 작업 알림</b>은 단계 시작 후 N분에 화면 위 알림과 소리로 알려 줍니다. 앱이 그 작업을 직접 하지는 않습니다. <b>자동 일시 중지</b> 조건에 걸리면 지금 단계 캠페인을 모두 일시 중지(PAUSED)합니다.</p>
+      <p><b>손 작업 알림</b>은 단계 시작 후 N분에 화면 위 알림과 소리로 알려 줍니다. <b>Grafana 핀</b>은 단계마다 "시작 후 N분" 또는 "단계 끝날 때"에 분류와 내용을 정해 두면 그때 자동으로 찍습니다. 실행 화면의 <b>이 단계에 핀</b>에서는 지금 시각에 바로 찍습니다. 핀 글 앞에는 <code>1단계 1.1.0</code>처럼 단계와 버전이 붙습니다. <b>자동 일시 중지</b> 조건에 걸리면 지금 단계 캠페인을 모두 일시 중지(PAUSED)합니다.</p>
+      <p>시나리오는 한 번에 한 앱만 돌립니다. 다른 앱이 돌리는 중이면 실행 화면이 읽기 전용으로 보이고 시작이 막힙니다(2분 넘게 갱신이 없으면 꺼진 것으로 봄).</p>
+
+      <h2>펌웨어·서버 정리</h2>
+      <table>
+        <tr><th>만든 파일 지우기</th><td>이 컴퓨터의 .bin과 firmware.csv 줄만 지웁니다.</td></tr>
+        <tr><th>서버 펌웨어</th><td>불러와 고른 펌웨어를 서버 기록과 Origin 저장소 파일까지 지웁니다. 캠페인이 쓰는 펌웨어는 거절되므로 그 캠페인을 먼저 지웁니다. 캠페인을 불러오면 줄마다 쓰는 캠페인 수가 붙습니다.</td></tr>
+        <tr><th>서버 캠페인</th><td>불러와 고른 캠페인을 상태와 관계없이 지웁니다. 업데이트 결과·차량 이벤트 이력도 서버에서 함께 지워집니다.</td></tr>
+      </table>
 
       <h2>차량 위치</h2>
-      <p>고급 설정의 위도·경도를 비우면 차량을 번호 순서대로 서울·대전·부산(CDN Edge가 있는 곳) 근처 몇 km 안에 나눠 둡니다. 캠페인 대시보드 지도에 보이고, 차량마다 가까운 Edge를 고릅니다. 위도·경도를 넣으면 모든 차량이 그 자리에서 시작합니다.</p>
+      <p>위도·경도를 비우면 차량을 서울·대전·부산(CDN Edge가 있는 곳) 근처에 나눠 둡니다. 넣으면 모든 차량이 그 자리에서 시작합니다.</p>
       <table>
         <tr><th>fixed</th><td>한 자리에 머뭅니다.</td></tr>
         <tr><th>wander</th><td>출발 지점 둘레 반경(km) 안을 돌아다닙니다.</td></tr>
-        <tr><th>route</th><td>서울·대전·부산을 잇는 경로를 속도(km/h)로 오갑니다. 위도·경도는 쓰지 않습니다.</td></tr>
-        <tr><th>roam</th><td>남한 육지 안 무작위 지점(차량 ID로 정해짐)에서 출발해 방향을 조금씩 틀며 속도(km/h)로 돌아다닙니다. 위도·경도는 쓰지 않습니다. agent 1.1.0 이상.</td></tr>
+        <tr><th>route</th><td>서울·대전·부산을 잇는 경로를 속도(km/h)로 오갑니다.</td></tr>
+        <tr><th>roam</th><td>남한 육지 안 무작위 지점에서 출발해 속도(km/h)로 돌아다닙니다. agent 1.1.0 이상.</td></tr>
       </table>
 
       <h2>단계로 나눠 띄우기</h2>
-      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올립니다. 한 단계를 초당 N대로 다 띄운 뒤 30초 쉬고, io CPU 부하(1분 평균 ÷ 코어 수)가 <b>다음 단계 시작</b> 값 이하이고 그 묶음에 재시작 중인 차량이 없을 때까지 10초마다 보며 기다립니다. 5분이 지나도 조건을 못 채우면 오류에 남기고 다음 단계로 갑니다. <b>띄우기 중단</b>은 남은 차량을 띄우지 않고, 이미 뜬 차량은 그대로 둡니다. 앱을 끄면 띄우기도 그 자리에서 멈춥니다.</p>
+      <p>대수가 많으면 <b>단계</b>를 2 이상으로 올립니다. 한 단계를 초당 N대로 띄운 뒤 30초 쉬고, io CPU 부하가 <b>다음 단계 시작</b> 값 이하이고 재시작 중인 차량이 없을 때까지 10초마다 보며 기다립니다(최대 5분). <b>띄우기 중단</b>은 남은 차량만 띄우지 않습니다. 앱을 끄면 띄우기도 멈춥니다.</p>
 
       <h2>차량 ID</h2>
       <p><code>mmdd-차수-제목-번호</code>, 예 <code>1207-1-LoadTest-0001</code>. 차수는 그날 몇 번째 묶음인지이고 앱이 올립니다. 한 번 띄운 묶음(<code>1207-1-LoadTest</code>)이 시험 단위입니다.</p>
 
-      <h2>묶음 버튼</h2>
+      <h2>묶음·차량 선택 버튼</h2>
       <table>
-        <tr><th>멈추기</th><td>컨테이너만 멈춥니다. 차량 상태와 받은 펌웨어는 남습니다. 그 묶음을 아직 띄우는 중이면 띄우기도 멈춥니다(지우기도 같음).</td></tr>
-        <tr><th>켜기</th><td>멈춘 차량을 다시 켭니다. 이어서 동작합니다.</td></tr>
-        <tr><th>지우기</th><td>io의 컨테이너와 상태 볼륨을 지우고, OTA 관리자 토큰이 있으면 그 차량들을 서버 DB에서도 지웁니다(업데이트 결과·이벤트 함께, 캠페인 집계가 바뀜). 토큰이 없으면 서버 차량은 남습니다.</td></tr>
-        <tr><th>결과 요약</th><td>Markdown·CSV를 결과 저장 폴더에 <code>&lt;묶음&gt;-&lt;작성 시각&gt;</code> 이름으로 새로 저장합니다.</td></tr>
+        <tr><th>멈추기 / 켜기</th><td>컨테이너만 멈추고 다시 켭니다. 상태와 받은 펌웨어는 남습니다.</td></tr>
+        <tr><th>상태 지우기</th><td>차량을 멈추고 상태 파일과 받은 펌웨어를 지운 뒤 켜져 있던 차량만 다시 켭니다. 시작 버전·대기 상태로 돌아가 같은 차량으로 다시 시험할 수 있습니다. 서버 기록은 그대로입니다.</td></tr>
+        <tr><th>펌웨어 파일 지우기</th><td>컨테이너·상태는 두고 받은 펌웨어 파일만 지웁니다. 업데이트 중인 차량은 건너뜁니다.</td></tr>
+        <tr><th>서버 기록 지우기</th><td>컨테이너는 두고 OTA 서버 DB의 차량 기록만 지웁니다. 켜진 차량은 다음 체크인에 다시 등록됩니다.</td></tr>
+        <tr><th>지우기</th><td>io의 컨테이너와 상태 볼륨을 50대씩 지우고, OTA 관리자 토큰이 있으면 서버 DB에서도 지웁니다.</td></tr>
+        <tr><th>결과 요약</th><td>묶음(하나 또는 모든 묶음)과 범위(모든 캠페인·시나리오 실행·캠페인)를 골라 차량 로그로 Markdown·CSV를 결과 저장 폴더에 새로 저장합니다. 컨테이너를 지우면 로그도 사라지므로 지우기 전에 뽑습니다.</td></tr>
+        <tr><th>로그 뽑기</th><td>고른 차량의 로그 전체를 결과 저장 폴더 <code>logs-&lt;시각&gt;/&lt;차량&gt;.log</code>로 저장합니다.</td></tr>
       </table>
 
+      <h2>현황·시연 모드</h2>
+      <p>갱신 주기마다 지금 화면에 필요한 정보만 읽고, 다른 화면 정보는 마지막으로 읽은 것을 보여 줍니다. 차량 화면과 시연 모드의 <b>버전 집계</b>는 지금 버전별 대수, 업데이트 성공, 받는 중, 차종별 대수입니다. 위쪽 <b>시연 모드</b>는 히트맵과 버전 집계만 3·5·10초마다 갱신하고, 다른 화면으로 가면 끝납니다.</p>
+
       <h2>로그</h2>
-      <p>차량 ID를 넣고 <b>따라 보기</b>로 실시간 로그를 봅니다. <b>묶음 경고·오류</b>는 묶음 전체의 경고·오류만 모읍니다.
+      <p>차량 ID를 넣고 <b>따라 보기</b>로 실시간 로그를 봅니다. 로그 화면을 떠나면 멈추고, 돌아오면 다시 이어 봅니다. <b>파일로 저장</b>은 그 차량 로그 전체를 저장합니다. <b>묶음 경고·오류</b>는 묶음 전체의 경고·오류만 모읍니다.
       주요 로그: <code>vehicle registered</code>(등록), <code>state changed</code>(상태 전환), <code>update finished</code>(업데이트 결과), <code>update result reported</code>(보고).</p>
 
       <h2>장애 주입</h2>
       <p>대상은 차량 화면에서 고른 차량, 묶음에서 무작위 비율, 묶음에서 특정 상태(예: DOWNLOADING)인 차량 가운데 고릅니다. 자동 풀기 시간을 넣으면 io에서 스스로 풀어 앱을 닫아도 됩니다. <b>시나리오</b>는 대상과 장애를 묶어 둔 것으로 한 번에 겁니다.</p>
+      <p><b>설치 중 장애</b>는 대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. <b>전원 차단</b>은 그 차량을 강제로 끄고 정한 초 뒤 다시 켜서 설치를 이어 가는지 봅니다. <b>파일 손상 후 재부팅</b>은 끈 상태에서 받아 둔 펌웨어 파일 가운데 16바이트를 바꾸고 다시 켜서 HASH_MISMATCH로 막히는지 봅니다. 받는 중인 파일은 다시 켜면 처음부터 다시 받으므로 손상이 결과에 닿지 않아 건너뜁니다.</p>
+      <p><b>설치 검증 실패</b>는 대기 중인 차량에 '펌웨어를 다 받고 설치하던 중 꺼진' 상태를 만들고 다시 켭니다. 차량은 켜면서 받은 파일을 다시 확인해 <b>서명 불일치</b>·<b>모르는 키</b>는 SIGNATURE_INVALID, <b>해시 불일치</b>는 HASH_MISMATCH로 고른 캠페인에 실패를 보고합니다. 서버는 펌웨어를 등록할 때 서명을 확인하므로 이 방법으로만 일으킬 수 있습니다. 캠페인은 결과가 들어갈 실제 캠페인을 고릅니다. 서명이 거부된 캠페인은 차량이 다시 받지 않으니, 다시 시험하려면 <b>상태 지우기</b>로 돌립니다.</p>
+
+      <h2>설정</h2>
+      <p><b>접속한 앱</b>에 io를 쓰는 팀원 앱과 버전이 보입니다. GitHub 계정 hyn128로 로그인한 앱만 다른 앱의 갱신 주기를 정할 수 있고, 정해진 앱은 위쪽에 <code>hyn128 지정</code>이 붙고 주기 고르기가 잠깁니다. <b>Grafana 구간</b>에서 지난 구간을 불러와 골라 지웁니다. 마감한 구간 하나를 고르고 <b>구간 리포트</b>를 누르면 그 구간의 서버 요청·업데이트 결과·카나리 판정·DB 커넥션·파드·Edge 응답 지표와 Edge·서버 로그 요약을 결과 저장 폴더에 <code>range-&lt;구간 이름&gt;-&lt;시각&gt;.md</code>로 씁니다. 읽지 못한 지표는 그 자리에 적힙니다.</p>
 
       <h2>앱 업데이트</h2>
-      <p>새 버전이 감지되면 사이드바 아래에 알림 카드가 뜹니다. <b>업데이트 및 재시작</b>을 누르면 새 버전을 받아 앱을 바꾸고 다시 엽니다. 띄운 차량은 io에서 계속 돕니다. 버전 글자를 누르면 바로 다시 확인합니다.</p>
+      <p>새 버전이 감지되면 사이드바 아래에 알림 카드가 뜹니다. <b>업데이트 및 재시작</b>을 누르면 새 버전으로 바꾸고 다시 엽니다. 띄운 차량은 io에서 계속 돕니다. 버전 글자를 누르면 바로 다시 확인합니다.</p>
 
       <h2>주의</h2>
       <ul>
         <li>OTA 관리자 토큰이 없으면 지워도 서버 DB에 차량이 남습니다.</li>
-        <li>agent는 받은 펌웨어를 지우지 않습니다. 디스크는 대략 차량 수 × 펌웨어 크기 × 2를 잡습니다.</li>
+        <li>서버 캠페인을 지우면 업데이트 결과 이력이 서버에서 사라집니다. 결과 요약은 차량 로그로 만들어 영향이 없습니다.</li>
         <li>io 디스크는 홈의 디스크 칸으로 봅니다. 큰 펌웨어로 수백 대를 돌리기 전에 확인합니다.</li>
       </ul>
     </section>
