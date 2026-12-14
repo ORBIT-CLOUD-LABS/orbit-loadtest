@@ -33,10 +33,10 @@ func TestParseStateReset(t *testing.T) {
 }
 
 func TestBatchLogScriptAllBatches(t *testing.T) {
-	if s := BatchLogScript("", "x", "", false); !strings.Contains(s, "label=orbit.loadtest=1") {
+	if s := BatchLogScript("", "x", ""); !strings.Contains(s, "label=orbit.loadtest=1") {
 		t.Fatalf("all batches filter missing: %s", s)
 	}
-	if s := BatchLogScript("b1", "x", "", false); !strings.Contains(s, "label=orbit.loadtest.batch=b1") {
+	if s := BatchLogScript("b1", "x", ""); !strings.Contains(s, "label=orbit.loadtest.batch=b1") {
 		t.Fatalf("batch filter missing: %s", s)
 	}
 }

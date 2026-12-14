@@ -666,7 +666,7 @@ func (a *App) FollowLogs(id string) {
 	a.mu.Unlock()
 	go func() {
 		err := a.manager().FollowLogs(ctx, id, func(line string) {
-			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: fleet.LocalLogTime(line, time.Local)})
+			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: line})
 		})
 		if err != nil {
 			runtime.EventsEmit(a.ctx, eventLog, fleet.LogLine{Vehicle: id, Line: "[로그 끊김] " + err.Error()})
@@ -718,6 +718,28 @@ func (a *App) InjectNetem(ids []string, n faults.Netem, durationSec int) (FaultR
 		return FaultResult{}, err
 	}
 	return a.runFault(script + faults.Later(durationSec, faults.ClearNetemScript(ids, a.config().NetshootImage)))
+}
+
+// InjectVerifyFault는 고른 차량에 설치 검증 실패(서명 불일치·모르는 키·해시 불일치)를
+// 일으킨다. 대기 중인 차량만 바꾸고, 켜져 있던 차량은 다시 켜 바로 검증하게 한다.
+func (a *App) InjectVerifyFault(ids []string, f fleet.VerifyFault) (fleet.VerifyFaultResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	return a.manager().InjectVerifyFault(ctx, ids, f)
+}
+
+// PowerCut은 고른 차량 가운데 그 순간 설치 중인 차량을 강제로 끄고 afterSec초 뒤 다시 켠다.
+func (a *App) PowerCut(ids []string, afterSec int) (fleet.PowerCutResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	return a.manager().PowerCut(ctx, ids, afterSec)
+}
+
+// CorruptFirmware는 고른 차량 가운데 설치 중인 차량을 끄고 받은 펌웨어 파일을 손상시킨 뒤 다시 켠다.
+func (a *App) CorruptFirmware(ids []string) (fleet.CorruptResult, error) {
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	return a.manager().CorruptFirmware(ctx, ids)
 }
 
 // ClearNetem은 지연·손실을 지운다.

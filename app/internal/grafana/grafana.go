@@ -76,9 +76,6 @@ func (c Client) Delete(ctx context.Context, id int64) error {
 }
 
 func (c Client) do(ctx context.Context, method, path string, body, out any) error {
-	if c.BaseURL == "" || c.Token == "" {
-		return fmt.Errorf("Grafana 주소나 토큰이 없다")
-	}
 	// 읽기·지우기는 본문 없이 보낸다.
 	var payload io.Reader
 	if body != nil {
@@ -88,22 +85,30 @@ func (c Client) do(ctx context.Context, method, path string, body, out any) erro
 		}
 		payload = bytes.NewReader(data)
 	}
+	return c.send(ctx, method, path, "application/json", payload, 64*1024, 10*time.Second, out)
+}
+
+// send는 본문 형식과 응답 크기 한도를 정해 보낸다. 지표·로그 조회는 응답이 커서 한도를 늘린다.
+func (c Client) send(ctx context.Context, method, path, contentType string, payload io.Reader, limit int64, timeout time.Duration, out any) error {
+	if c.BaseURL == "" || c.Token == "" {
+		return fmt.Errorf("Grafana 주소나 토큰이 없다")
+	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(c.BaseURL, "/")+path, payload)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	hc := c.HTTP
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
+		hc = &http.Client{Timeout: timeout}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("grafana %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("grafana %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(data)))
 	}

@@ -405,15 +405,15 @@ func partLines(part, dockerCLI string) []string {
 	return nil
 }
 
-// LogsFollowScript는 차량 한 대의 로그를 따라 읽는다. 줄마다 docker가 받은 시각을 붙인다.
+// LogsFollowScript는 차량 한 대의 로그를 따라 읽는다. 시각은 에이전트가 로그에 적는다.
 func LogsFollowScript(id string, tail int) string {
-	return fmt.Sprintf("docker logs -f --timestamps --tail %d %s 2>&1\n", tail, remote.Quote(id))
+	return fmt.Sprintf("docker logs -f --tail %d %s 2>&1\n", tail, remote.Quote(id))
 }
 
 // logExportMark는 로그 뽑기 출력에서 차량이 바뀌는 줄의 머리다. 로그 본문에 나올 수 없게 제어 문자로 시작한다.
 const logExportMark = "\x1eORBIT-LOG "
 
-// ExportLogsScript는 차량들의 로그 전체를 시각과 함께 찍는다. 차량마다
+// ExportLogsScript는 차량들의 로그 전체를 찍는다. 차량마다
 // logExportMark+ID 한 줄 뒤에 그 차량 로그가 온다. since가 비어 있으면 처음부터다.
 func ExportLogsScript(ids []string, since string) string {
 	sinceArg := ""
@@ -422,7 +422,7 @@ func ExportLogsScript(ids []string, since string) string {
 	}
 	var b strings.Builder
 	for _, id := range ids {
-		fmt.Fprintf(&b, "printf '%%s%%s\\n' %s %s; docker logs --timestamps %s%s 2>&1\n",
+		fmt.Fprintf(&b, "printf '%%s%%s\\n' %s %s; docker logs %s%s 2>&1\n",
 			remote.Quote(logExportMark), remote.Quote(id), sinceArg, remote.Quote(id))
 	}
 	return b.String()
@@ -450,13 +450,10 @@ func SplitExportedLogs(out string) (order []string, logs map[string][]string) {
 
 // BatchLogScript는 묶음 차량들의 로그에서 pattern에 맞는 줄을 "<ID>\t<줄>"로
 // 모은다. since가 비어 있으면 전체를, batch가 비면 모든 묶음을 읽는다.
-func BatchLogScript(batch, pattern, since string, timestamps bool) string {
+func BatchLogScript(batch, pattern, since string) string {
 	sinceArg := ""
 	if since != "" {
 		sinceArg = "--since " + remote.Quote(since) + " "
-	}
-	if timestamps {
-		sinceArg += "--timestamps "
 	}
 	filter := batchFilter(batch)
 	if batch == "" { // 묶음을 안 고르면 앱이 띄운 차량 전부다

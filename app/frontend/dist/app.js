@@ -134,7 +134,7 @@ function showTab(name) {
   $("#page-title").textContent = t.title;
   $("#campaign-seg").hidden = name !== "campaign";
   $("#head-launch").hidden = name !== "vehicles";
-  if (name === "faults") updateFaultTarget();
+  if (name === "faults") { updateFaultTarget(); if (!(vfCamps && vfCamps.length)) loadVerifyCampaigns(); }
   updatePageSub();
   hideHeatTip();
   $("main").scrollTop = 0;
@@ -1748,6 +1748,40 @@ $("#net-off").addEventListener("click", () => { const sec = num("#net-duration")
 $("#net-on").addEventListener("click", () => fault("다시 붙이기", (ids) => api().Reconnect(ids)));
 $("#kill").addEventListener("click", () => { const s = num("#kill-after"); fault(`강제 종료${s >= 0 ? `, ${s}초 뒤 다시 켜기` : ""}`, (ids) => api().KillAndRestart(ids, s)); });
 
+// 설치 중 장애: 상태는 io에서 누르는 순간 다시 확인하므로 현황이 늦어도 된다.
+$("#pc-cut").addEventListener("click", () => {
+  const sec = num("#pc-after");
+  fault(`설치 중 전원 차단${sec >= 0 ? `, ${sec}초 뒤 다시 켜기` : ""}`, async (ids) => {
+    const r = await api().PowerCut(ids, sec);
+    faultLog(`  ${r.checked}대 중 설치 중이던 ${r.cut.length}대 끔${r.cut.length ? ": " + r.cut.slice(0, 10).join(", ") + (r.cut.length > 10 ? " …" : "") : ""}`, r.cut.length === 0);
+  });
+});
+$("#pc-corrupt").addEventListener("click", () => fault("펌웨어 파일 손상 후 재부팅", async (ids) => {
+  const r = await api().CorruptFirmware(ids);
+  faultLog(`  손상 ${r.corrupted}, 설치 중 아님 ${r.skipped}, 파일 없음 ${r.missing}, 다시 켬 ${r.restarted}`, r.corrupted === 0);
+}));
+
+// 설치 검증 실패: 결과를 서버 캠페인에 보고하므로 실제 캠페인을 고른다.
+var vfCamps = [];
+async function loadVerifyCampaigns() {
+  const sel = $("#vf-campaign");
+  try { vfCamps = (await api().ServerCampaigns()) || []; } catch (e) { vfCamps = []; faultLog(`캠페인 읽기: ${errText(e)}`, true); }
+  sel.innerHTML = vfCamps.length ? vfCamps.map((c) => `<option value="${c.campaignId}">#${c.campaignId} ${esc(c.name || "")} · ${esc(c.model || "")} ${esc(c.targetVersion || "")} · ${esc(c.status || "")}</option>`).join("")
+    : `<option value="">캠페인 없음</option>`;
+}
+$("#vf-reload").addEventListener("click", loadVerifyCampaigns);
+$("#vf-kind").addEventListener("change", () => { $("#vf-key").disabled = $("#vf-kind").value === "unknown_key"; });
+$("#vf-apply").addEventListener("click", () => {
+  const c = vfCamps.find((x) => String(x.campaignId) === $("#vf-campaign").value);
+  if (!c) return faultLog("설치 검증 실패: 캠페인을 골라 주십시오", true);
+  const kindText = $("#vf-kind").selectedOptions[0].textContent;
+  const f = { kind: $("#vf-kind").value, campaignId: c.campaignId, targetVersion: c.targetVersion, keyId: $("#vf-key").value.trim() };
+  fault(`설치 검증 실패(${kindText}, 캠페인 #${c.campaignId})`, async (ids) => {
+    const r = await api().InjectVerifyFault(ids, f);
+    faultLog(`  바꿈 ${r.applied}, 업데이트 중이라 건너뜀 ${r.busy}, 볼륨 없음 ${r.missing}, 다시 켬 ${r.restarted}`, r.applied === 0);
+  });
+});
+
 // 시나리오: 대상과 장애를 한 번에 정한다. 고르면 아래 칸에도 값이 채워져 손으로 바꿔 쓸 수 있다.
 const SCENARIOS = [
   { name: "불안정한 모바일망", desc: "무작위 30%에 지연 300±150ms, 손실 3%를 5분 동안 겁니다.",
@@ -2561,6 +2595,8 @@ function renderAnnots() {
   }).join("");
   $("#annot-sel").textContent = `${annotSelected.size}개 선택됨`;
   $("#annot-delete").disabled = !annotSelected.size;
+  const one = annotSelected.size === 1 ? list.find((a) => annotSelected.has(a.id)) : null;
+  $("#annot-report").disabled = !one || isPin(one) || annotRange(one).open;
   $("#annot-all").checked = list.length > 0 && annotSelected.size === list.length;
 }
 async function loadAnnots(quiet = false) {
@@ -2584,6 +2620,14 @@ $("#annot-all").addEventListener("change", (e) => {
   annotSelected.clear();
   if (e.target.checked) state.annots.forEach((a) => annotSelected.add(a.id));
   renderAnnots();
+});
+$("#annot-report").addEventListener("click", async () => {
+  const [id] = [...annotSelected];
+  if (!id) return;
+  alertMsg("#annot-msg", "구간 리포트 만드는 중… (지표·로그 조회)");
+  try {
+    alertMsg("#annot-msg", `리포트 저장됨: ${await api().RangeReport(id)}`);
+  } catch (e) { alertMsg("#annot-msg", errText(e), true); }
 });
 $("#annot-delete").addEventListener("click", async () => {
   const picked = state.annots.filter((a) => annotSelected.has(a.id));

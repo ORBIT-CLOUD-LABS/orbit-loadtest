@@ -64,9 +64,6 @@ func (a *App) ExportVehicleLogs(ids []string, sinceMinutes int) (LogExportResult
 				res.Missing++
 				continue
 			}
-			for j, l := range lines {
-				lines[j] = fleet.LocalLogTime(l, time.Local)
-			}
 			body := strings.Join(lines, "\n")
 			if body != "" {
 				body += "\n"

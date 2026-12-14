@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,7 +29,9 @@ type Deps struct {
 	Snapshot func(ctx context.Context) (fleet.Snapshot, error)
 	Now      func() time.Time
 	Emit     func(event string, data any)
-	Save     func(State) error
+	// Pin은 Grafana에 핀을 남긴다. nil이면 단계 핀을 건너뛴다.
+	Pin  func(ctx context.Context, category, text string, at time.Time) error
+	Save func(State) error
 }
 
 // 실행기가 보내는 이벤트 이름이다.
@@ -83,6 +86,7 @@ type PhaseState struct {
 	Succeeded      int64         `json:"succeeded"`
 	Failed         int64         `json:"failed"`
 	RemindersSent  []bool        `json:"remindersSent,omitempty"`
+	PinsSent       []bool        `json:"pinsSent,omitempty"`
 	LastProgress   int           `json:"lastProgress"`
 	LastProgressAt time.Time     `json:"lastProgressAt,omitzero"`
 }
@@ -202,7 +206,7 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
 	for i, ph := range s.Phases {
-		r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders))})
+		r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders)), PinsSent: make([]bool, len(ph.Pins))})
 	}
 	r.logf("시나리오 시작 · %s", s.Title)
 	err := r.startPhase(ctx, 0)
@@ -342,6 +346,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	}
 	r.fetchStats(ctx)
 	r.remind(now)
+	r.pinPhases(ctx, now)
 	r.watch(snap, vs, now, cur)
 	if !r.st.Paused {
 		r.autoPause(ctx, now, cur)
@@ -376,6 +381,51 @@ func (r *Runner) fetchStats(ctx context.Context) {
 		}
 		p.Succeeded, p.Failed = ok, bad
 	}
+}
+
+// pinPhases는 때가 된 단계 핀을 Grafana에 남긴다. 핀 시각은 정한 때(시작+N분, 완료 시각)이고,
+// 실패해도 다시 찍지 않고 기록에 남긴다(같은 핀이 여러 번 생기지 않게).
+func (r *Runner) pinPhases(ctx context.Context, now time.Time) {
+	if r.deps.Pin == nil {
+		return
+	}
+	for i := range r.st.Phases {
+		p := &r.st.Phases[i]
+		if p.StartAt.IsZero() {
+			continue
+		}
+		for j, pin := range r.st.Scenario.Phases[i].Pins {
+			if j >= len(p.PinsSent) || p.PinsSent[j] {
+				continue
+			}
+			at := p.StartAt.Add(time.Duration(pin.AfterMinutes) * time.Minute)
+			if pin.At == PinAtDone {
+				if p.DoneAt.IsZero() {
+					continue
+				}
+				at = p.DoneAt
+			}
+			if now.Before(at) {
+				continue
+			}
+			p.PinsSent[j] = true
+			text := PhasePinText(i, p.Version, pin.Text)
+			if err := r.deps.Pin(ctx, pin.Category, text, at); err != nil {
+				r.logf("%d단계 핀 실패 · %s", i+1, err)
+				continue
+			}
+			r.logf("%d단계 핀 · [%s] %s", i+1, pin.Category, text)
+		}
+	}
+}
+
+// PhasePinText는 핀 글이다. Grafana에서 어느 단계의 핀인지 알 수 있게 단계·버전을 붙인다.
+func PhasePinText(i int, version, text string) string {
+	head := fmt.Sprintf("%d단계 %s", i+1, version)
+	if t := strings.TrimSpace(text); t != "" {
+		return head + " · " + t
+	}
+	return head
 }
 
 func (r *Runner) remind(now time.Time) {

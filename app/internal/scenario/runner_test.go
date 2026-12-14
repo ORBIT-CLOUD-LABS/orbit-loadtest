@@ -236,3 +236,50 @@ func TestNewModelsIsEmptyList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(b), `"models":[]`)
 }
+
+func TestRunnerPhasePins(t *testing.T) {
+	e := newEnv(t)
+	type pinCall struct {
+		cat, text string
+		at        time.Time
+	}
+	var pins []pinCall
+	e.runner.deps.Pin = func(_ context.Context, cat, text string, at time.Time) error {
+		pins = append(pins, pinCall{cat, text, at})
+		return nil
+	}
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	s.StartDelayMinutes = 3
+	s.Phases[0].Pins = []PhasePin{
+		{At: PinAtStart, Category: "POINT", Text: "1단계 캠페인 시작"},
+		{At: PinAtStart, AfterMinutes: 5, Category: "CDN", Text: "Edge 캐시 확인"},
+		{At: PinAtDone, Category: "SERVER"},
+	}
+	require.Empty(t, s.Validate())
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", s))
+	start := e.now.Add(3 * time.Minute)
+
+	e.runner.Tick(ctx)
+	assert.Empty(t, pins, "캠페인 시작 전에는 찍지 않는다")
+
+	e.now = start
+	e.runner.Tick(ctx)
+	require.Len(t, pins, 1)
+	assert.Equal(t, pinCall{"POINT", "1단계 1.1.0 · 1단계 캠페인 시작", start}, pins[0])
+
+	e.now = start.Add(6 * time.Minute)
+	e.runner.Tick(ctx)
+	require.Len(t, pins, 2)
+	assert.Equal(t, start.Add(5*time.Minute), pins[1].at, "핀 시각은 정한 때다")
+
+	e.upgrade(10, "1.1.0")
+	e.runner.Tick(ctx)
+	e.runner.Tick(ctx)
+	require.Len(t, pins, 3, "한 번만 찍는다")
+	assert.Equal(t, pinCall{"SERVER", "1단계 1.1.0", e.now}, pins[2])
+
+	s.Phases[0].Pins[0].Category = "X"
+	assert.Contains(t, s.Validate(), "1단계 핀의 때·분류가 맞지 않습니다")
+}

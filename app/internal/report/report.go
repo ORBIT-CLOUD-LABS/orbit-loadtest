@@ -50,14 +50,59 @@ func (u Update) InstallDuration() time.Duration {
 	return u.Finished.Sub(u.Installing)
 }
 
+// logEntry는 에이전트 로그 한 줄에서 쓰는 값이다. 에이전트는 #74부터 필드 이름을 camelCase로,
+// #77부터 시간(ts)을 ISO8601 문자열로 바꿨다. 옛 이미지(snake_case, epoch 초)로 띄운 묶음도
+// 요약할 수 있게 둘 다 읽는다.
 type logEntry struct {
-	TS            float64 `json:"ts"`
-	Msg           string  `json:"msg"`
-	To            string  `json:"to"`
-	CampaignID    int64   `json:"campaign_id"`
-	Result        string  `json:"result"`
-	FailureReason string  `json:"failure_reason"`
-	EdgeID        string  `json:"edge_id"`
+	TS            time.Time
+	Msg           string
+	To            string
+	CampaignID    int64
+	Result        string
+	FailureReason string
+	EdgeID        string
+}
+
+// agentTimeLayouts는 에이전트 ts 문자열 형식이다(zap ISO8601TimeEncoder).
+var agentTimeLayouts = []string{"2006-01-02T15:04:05.000Z0700", time.RFC3339Nano}
+
+func parseLogEntry(line string) (logEntry, bool) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal([]byte(line), &raw) != nil {
+		return logEntry{}, false
+	}
+	str := func(keys ...string) string {
+		for _, k := range keys {
+			var v string
+			if json.Unmarshal(raw[k], &v) == nil && v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	var e logEntry
+	e.Msg = str("msg")
+	e.To = str("to")
+	e.Result = str("result")
+	e.FailureReason = str("failureReason", "failure_reason")
+	e.EdgeID = str("edgeId", "edge_id")
+	for _, k := range []string{"campaignId", "campaign_id"} {
+		if json.Unmarshal(raw[k], &e.CampaignID) == nil && e.CampaignID != 0 {
+			break
+		}
+	}
+	var sec float64
+	if json.Unmarshal(raw["ts"], &sec) == nil {
+		e.TS = time.UnixMilli(int64(math.Round(sec * 1000)))
+	} else if ts := str("ts"); ts != "" {
+		for _, layout := range agentTimeLayouts {
+			if t, err := time.Parse(layout, ts); err == nil {
+				e.TS = t
+				break
+			}
+		}
+	}
+	return e, true
 }
 
 // Updates는 에이전트의 "state changed"(DOWNLOADING으로)와 "update finished"
@@ -71,11 +116,11 @@ func Updates(lines []fleet.LogLine) []Update {
 	installing := map[key]time.Time{}
 	var out []Update
 	for _, l := range lines {
-		var e logEntry
-		if json.Unmarshal([]byte(l.Line), &e) != nil {
+		e, ok := parseLogEntry(l.Line)
+		if !ok {
 			continue
 		}
-		ts := time.UnixMilli(int64(math.Round(e.TS * 1000)))
+		ts := e.TS
 		k := key{l.Vehicle, e.CampaignID}
 		switch e.Msg {
 		case "state changed":
