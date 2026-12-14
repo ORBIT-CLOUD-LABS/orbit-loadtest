@@ -339,7 +339,7 @@ func TestManagerPrepareAndLaunch(t *testing.T) {
 		switch {
 		case strings.Contains(script, sectionContainers):
 			return statusOutput
-		case strings.Contains(script, "docker run -d --name"):
+		case strings.Contains(script, "docker run -d --pull never --name"):
 			var out []string
 			for _, l := range strings.Split(script, "\n") {
 				if i := strings.Index(l, "--name '"); i >= 0 {
@@ -379,8 +379,9 @@ func TestManagerPrepareAndLaunch(t *testing.T) {
 	// 준비(pull), 2대, 1대, 타이머
 	require.Len(t, r.scripts, 5)
 	assert.Contains(t, r.scripts[1], "docker pull -q 'ghcr.io/x/agent:1.0.0'")
-	assert.Equal(t, 2, strings.Count(r.scripts[2], "docker run -d --name"))
-	assert.Equal(t, 1, strings.Count(r.scripts[3], "docker run -d --name"))
+	assert.Contains(t, r.scripts[2], "docker run -d --pull never", "차량은 받아 둔 이미지만 쓴다")
+	assert.Equal(t, 2, strings.Count(r.scripts[2], "docker run -d --pull never --name"))
+	assert.Equal(t, 1, strings.Count(r.scripts[3], "docker run -d --pull never --name"))
 	assert.Contains(t, r.scripts[4], "sleep 600")
 }
 
@@ -440,7 +441,7 @@ func TestLaunchPhasesWaitForLoad(t *testing.T) {
 				loads = loads[1:]
 			}
 			return out
-		case strings.Contains(script, "docker run -d --name"):
+		case strings.Contains(script, "docker run -d --pull never --name"):
 			return "ok x"
 		}
 		return ""
@@ -464,8 +465,8 @@ func TestLaunchPhasesWaitForLoad(t *testing.T) {
 		switch {
 		case s == PhaseCheckScript("b"):
 			kinds = append(kinds, "load")
-		case strings.Contains(s, "docker run -d --name"):
-			kinds = append(kinds, fmt.Sprintf("run%d", strings.Count(s, "docker run -d --name")))
+		case strings.Contains(s, "docker run -d --pull never --name"):
+			kinds = append(kinds, fmt.Sprintf("run%d", strings.Count(s, "docker run -d --pull never --name")))
 		}
 	}
 	assert.Equal(t, []string{"run2", "load", "load", "load", "run2"}, kinds, "1단계 → 부하 80% 이하이고 재시작 0일 때까지 → 2단계")
@@ -514,7 +515,7 @@ func TestLaunchPhaseMaxWait(t *testing.T) {
 		switch {
 		case script == PhaseCheckScript("b"):
 			return "1 12 2"
-		case strings.Contains(script, "docker run -d --name"):
+		case strings.Contains(script, "docker run -d --pull never --name"):
 			return "ok x"
 		}
 		return ""
@@ -545,7 +546,7 @@ func TestLaunchPinsOTAHost(t *testing.T) {
 		switch {
 		case strings.Contains(script, "OTA_SERVER_URL"):
 			return "ota.orbit-labs.space 10.10.20.100\ncdn.orbit-labs.space 10.10.20.100\n"
-		case strings.Contains(script, "docker run -d --name"):
+		case strings.Contains(script, "docker run -d --pull never --name"):
 			return "ok x"
 		}
 		return ""
@@ -560,7 +561,7 @@ func TestLaunchPinsOTAHost(t *testing.T) {
 	assert.Equal(t, "ota.orbit-labs.space:10.10.20.100, cdn.orbit-labs.space:10.10.20.100", last.PinnedHost)
 	run := ""
 	for _, s := range r.scripts {
-		if strings.Contains(s, "docker run -d --name") {
+		if strings.Contains(s, "docker run -d --pull never --name") {
 			run = s
 		}
 	}
@@ -579,7 +580,7 @@ func TestOTAHostScriptPrintsBothNames(t *testing.T) {
 
 func TestLaunchWithoutOTAHost(t *testing.T) {
 	r := &fakeRunner{outputs: func(script string) string {
-		if strings.Contains(script, "docker run -d --name") {
+		if strings.Contains(script, "docker run -d --pull never --name") {
 			return "ok x"
 		}
 		return ""
