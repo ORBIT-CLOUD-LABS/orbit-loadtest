@@ -108,6 +108,15 @@ func (f Fleet) Total() int {
 	return n
 }
 
+// ModelNames는 묶음의 차종 이름이다.
+func (f Fleet) ModelNames() []string {
+	names := make([]string, 0, len(f.Models))
+	for _, m := range f.Models {
+		names = append(names, m.Model)
+	}
+	return names
+}
+
 // Scenario는 시나리오 항목이다. 쓰는 차량 묶음을 항목 ID로 가리킨다.
 type Scenario struct {
 	Type  string `json:"type"`

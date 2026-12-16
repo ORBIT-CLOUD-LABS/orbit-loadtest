@@ -21,7 +21,7 @@ type FaultRecord struct {
 	// Injected는 장애를 넣은 시각, Detected는 감지 신호(VIP 주인·파드 수)가 처음 바뀐 시각이다.
 	Injected time.Time `json:"injected"`
 	Detected time.Time `json:"detected,omitzero"`
-	// RecoveryStarted는 복구 짝을 부른 시각, Recovered는 감지 신호가 넣기 전으로 돌아온 시각이다.
+	// RecoveryStarted는 복구 짝을 부른 시각, Recovered는 감지 신호가 원래대로 돌아온 시각이다(faultrun.Snapshot.Restored).
 	RecoveryStarted time.Time `json:"recoveryStarted,omitzero"`
 	Recovered       time.Time `json:"recovered,omitzero"`
 	// RecoverAt은 복구 짝을 부를 예정 시각(넣은 시각 + 길이)이다. 표에는 적지 않고 복구 시간 판정에만 쓴다.

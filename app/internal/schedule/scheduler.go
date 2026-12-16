@@ -388,7 +388,7 @@ func (s *Scheduler) nextStanding(ctx context.Context, st State) (round, bool) {
 	// 묶음을 켜기 전에는 기다리면 풀리는 검사를 빼고 본다. 모두 보는 검사는 묶음을 켠 뒤 step이 한다.
 	pf := plans[0]
 	c := s.checker()
-	c.State = beforeSwitch{c.State}
+	c.State = &beforeSwitch{State: c.State, layoutCount: c.LayoutTargetCount}
 	res := c.Check(ctx, pf.sub, st.History)
 	if !res.OK() {
 		s.reject(ctx, pf.path, res.Message())
@@ -429,21 +429,38 @@ func (s *Scheduler) checker() plan.Checker {
 }
 
 // beforeSwitch는 묶음을 켜기 전 검사에 쓰는 plan.State다. 기다리면 풀리는 검사(waitable)는 통과로 본다.
-type beforeSwitch struct{ plan.State }
-
-func (beforeSwitch) Unsettled(context.Context) (string, error)       { return "", nil }
-func (beforeSwitch) OpenCampaigns(context.Context) ([]string, error) { return nil, nil }
-
-// ServerTargetCount는 조회 API가 아예 없으면(settle.ErrNoServerCount) 기다려도 풀리지 않으므로 그 오류를 돌려
-// 묶음을 켜기 전에 계획을 rejected로 옮기게 한다. 묶음을 켠 뒤 검사에서 waitable로 보고 끝없이 기다리지 않게 한다.
-func (b beforeSwitch) ServerTargetCount(ctx context.Context, t plan.Target) (int, error) {
-	if _, err := b.State.ServerTargetCount(ctx, t); errors.Is(err, settle.ErrNoServerCount) {
-		return 0, err
-	}
-	return 0, nil
+// 카나리 대상 차량 수는 io에 켜진 수 대신 묶음 구성으로 센 수(layoutCount)와 서버 수를 대조한다. 검사 한 번에 하나씩 쓴다.
+type beforeSwitch struct {
+	plan.State
+	layoutCount func(fleet string, t plan.Target) (int, error)
+	// serverUnread는 서버 수를 잠깐 읽지 못해 대조를 묶음을 켠 뒤 검사에 맡긴 것이다.
+	serverUnread bool
 }
-func (beforeSwitch) IOTargetCount(context.Context, string, plan.Target) (int, error) {
-	return 0, nil
+
+func (*beforeSwitch) Unsettled(context.Context) (string, error)       { return "", nil }
+func (*beforeSwitch) OpenCampaigns(context.Context) ([]string, error) { return nil, nil }
+
+// ServerTargetCount는 서버 수를 그대로 돌려준다. 서버 수는 묶음을 켜는 것과 상관없어 묶음을 켜기 전에 대조한다.
+// 서버 수가 묶음 구성과 다르면 묶음을 켜도 io 수와 같아지지 않고, 조회 API가 없거나(settle.ErrNoServerCount,
+// orbit-server v2.8.0 전) 서버가 거절하면(settle.ErrServerCountRefused) 기다려도 풀리지 않는다. 묶음을 켠 뒤
+// 검사는 이를 waitable로 보고 끝없이 기다리므로, 켜기 전에 걸러 계획을 rejected로 옮기게 한다. 그 밖의 조회
+// 오류(연결 실패 등)는 잠깐일 수 있어 통과로 보고 묶음을 켠 뒤 검사에 맡긴다.
+func (b *beforeSwitch) ServerTargetCount(ctx context.Context, t plan.Target) (int, error) {
+	n, err := b.State.ServerTargetCount(ctx, t)
+	if err != nil && !errors.Is(err, settle.ErrNoServerCount) && !errors.Is(err, settle.ErrServerCountRefused) {
+		b.serverUnread = true
+		return 0, nil
+	}
+	return n, err
+}
+
+// IOTargetCount는 묶음을 모두 켰을 때 io에 켜질 대상 차량 수(묶음 구성)다. plan.Checker는 서버 수를 읽은 뒤에
+// 부른다. 서버 수를 읽지 못해 통과로 본 경우는 그 0에 맞춘다.
+func (b *beforeSwitch) IOTargetCount(_ context.Context, fleet string, t plan.Target) (int, error) {
+	if b.serverUnread {
+		return 0, nil
+	}
+	return b.layoutCount(fleet, t)
 }
 
 // planProblems는 검사에 걸린 계획을 처리한다. 기다리면 풀리는 이유로만 걸렸으면 그대로 두고 알린다.

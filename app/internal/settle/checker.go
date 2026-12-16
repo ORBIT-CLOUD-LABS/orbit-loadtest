@@ -27,14 +27,18 @@ type Fleet interface {
 	Status(ctx context.Context) (fleet.Snapshot, error)
 }
 
-// Campaigns는 OTA 서버 캠페인 목록이다. ota.Client가 채운다.
+// Campaigns는 OTA 서버 캠페인 목록과 대상 차량 수 조회다. ota.Client가 채운다.
 type Campaigns interface {
 	Campaigns(ctx context.Context, status string) ([]ota.Campaign, error)
+	TargetVehicleCount(ctx context.Context, t ota.Target) (int64, error)
 }
 
-// ErrNoServerCount는 서버의 대상 차량 수 조회 API가 아직 없을 때다(orbit-server#277).
-// 그때까지 카나리 단계 배포 계획은 검사에서 걸린다.
-var ErrNoServerCount = errors.New("서버의 대상 차량 수 조회 API가 아직 없습니다(orbit-server#277)")
+// ErrNoServerCount는 서버에 대상 차량 수 조회 API가 없을 때(orbit-server v2.8.0 전, orbit-server#277),
+// ErrServerCountRefused는 서버가 조회를 거절했을 때다(토큰 만료·권한 부족 등). 둘 다 기다려도 풀리지 않는다.
+var (
+	ErrNoServerCount      = ota.ErrNoTargetCountAPI
+	ErrServerCountRefused = ota.ErrTargetCountRefused
+)
 
 // Checker는 잔잔함과 계획 검사가 읽는 바깥 상태다. plan.State와 recovery.Cluster를 채운다.
 type Checker struct {
@@ -191,7 +195,22 @@ func (c Checker) IOTargetCount(ctx context.Context, fleetID string, t plan.Targe
 	return n, nil
 }
 
-// ServerTargetCount는 서버에 등록된 대상 차량 수다. 조회 API가 생기기 전까지는 ErrNoServerCount다.
-func (c Checker) ServerTargetCount(context.Context, plan.Target) (int, error) {
-	return 0, ErrNoServerCount
+// ServerTargetCount는 서버에 등록된 대상 차량 수다. 시나리오가 차종마다 캠페인을 하나씩 등록하므로 차종마다
+// 조회해 더한다. 같은 차종이 두 번 적혀도 한 번만 센다(io 쪽도 차량마다 한 번 센다). t.Models가 비면 안 된다
+// (plan.Checker가 묶음의 차종으로 채운다). 조회 API가 없는 서버면 ErrNoServerCount, 그 밖에 4xx로 거절하면
+// ErrServerCountRefused다.
+func (c Checker) ServerTargetCount(ctx context.Context, t plan.Target) (int, error) {
+	if len(t.Models) == 0 {
+		return 0, errors.New("대상 차종이 없습니다")
+	}
+	models := slices.Compact(slices.Sorted(slices.Values(t.Models)))
+	total := 0
+	for _, m := range models {
+		n, err := c.OTA.TargetVehicleCount(ctx, ota.Target{Model: m, HWVersions: t.HWVersions, Regions: t.Regions, Factories: t.Factories})
+		if err != nil {
+			return 0, fmt.Errorf("%s 대상 차량 수: %w", m, err)
+		}
+		total += int(n)
+	}
+	return total, nil
 }

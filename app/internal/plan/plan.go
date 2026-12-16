@@ -48,6 +48,15 @@ type Target struct {
 	CurrentVersionMax string   `json:"currentVersionMax,omitempty"`
 }
 
+// ModelsIn은 묶음 f에서 대상이 되는 차종이다. 차종 조건이 비면 묶음의 모든 차종이다. 시나리오는 이 차종마다
+// 캠페인을 등록하고, 카나리 검사는 이 차종마다 서버 대상 차량 수를 묻는다.
+func (t Target) ModelsIn(f catalog.Fleet) []string {
+	if len(t.Models) > 0 {
+		return t.Models
+	}
+	return f.ModelNames()
+}
+
 // FaultChoice는 고른 장애와 그 값이다.
 type FaultChoice struct {
 	// Item은 목록의 장애 항목 ID다(장애 종류).

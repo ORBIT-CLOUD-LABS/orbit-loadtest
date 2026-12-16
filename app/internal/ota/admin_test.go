@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -119,4 +121,54 @@ func TestDeleteCampaign(t *testing.T) {
 	var ae *APIError
 	require.ErrorAs(t, c.DeleteCampaign(context.Background(), 4), &ae)
 	assert.Equal(t, "CAMPAIGN_NOT_FOUND", ae.Code)
+}
+
+func TestTargetVehicleCount(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/admin/campaigns/target-vehicle-count", r.URL.Path)
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"isSuccess":true,"code":"OK","data":{"vehicleCount":530}}`))
+	}))
+	defer srv.Close()
+	c := Client{BaseURL: srv.URL, Token: "tok"}
+
+	n, err := c.TargetVehicleCount(context.Background(), Target{Model: "PORTER", HWVersions: []string{"HW1", "HW2"},
+		Regions: []string{"Seoul,KR"}, CurrentVersionMin: "1.0.0"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(530), n)
+	assert.Equal(t, url.Values{"model": {"PORTER"}, "hwVersions": {"HW1", "HW2"}, "regions": {"Seoul,KR"}}, got,
+		"목록은 값마다 반복해 보내고 쉼표가 든 값은 그대로, 서버가 보지 않는 버전 조건은 보내지 않는다")
+
+	_, err = c.TargetVehicleCount(context.Background(), Target{Model: " "})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoTargetCountAPI)
+}
+
+func TestTargetVehicleCountClassifiesFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		code   string
+		want   error // nil이면 기다리면 풀릴 수 있는 실패
+	}{
+		"경로 없음 404":               {http.StatusNotFound, "RESOURCE_NOT_FOUND", ErrNoTargetCountAPI},
+		"v2.8.0 전 캠페인 상세로 읽은 400": {http.StatusBadRequest, "INVALID_INPUT", ErrNoTargetCountAPI},
+		"권한 없음 403":               {http.StatusForbidden, "FORBIDDEN", ErrTargetCountRefused},
+		"요청 과다 429":               {http.StatusTooManyRequests, "TOO_MANY_REQUESTS", nil},
+		"서버 오류 500":               {http.StatusInternalServerError, "INTERNAL_ERROR", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprintf(w, `{"isSuccess":false,"code":%q,"message":"x"}`, tc.code)
+			}))
+			defer srv.Close()
+			_, err := Client{BaseURL: srv.URL, Token: "tok"}.TargetVehicleCount(context.Background(), Target{Model: "PORTER"})
+			var ae *APIError
+			require.ErrorAs(t, err, &ae, "서버 응답을 남긴다")
+			for _, sentinel := range []error{ErrNoTargetCountAPI, ErrTargetCountRefused} {
+				assert.Equal(t, sentinel == tc.want, errors.Is(err, sentinel), sentinel.Error())
+			}
+		})
+	}
 }

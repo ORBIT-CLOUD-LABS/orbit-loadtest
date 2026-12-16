@@ -31,6 +31,42 @@ func TestSnapshotChangedAndRestored(t *testing.T) {
 	assert.False(t, missing.Restored(base), "읽히지 않는 신호는 돌아오지 않은 것으로 본다")
 }
 
+func TestVIPRestoredNeedsOneOwnerAndEveryNode(t *testing.T) {
+	both := []string{"host=fw-1", "host=fw-2"}
+	base := Snapshot{VIP: map[string]string{"fw": "host=fw-1"}, VIPNodes: map[string][]string{"fw": both}}
+	snap := func(owner string, nodes ...string) Snapshot {
+		return Snapshot{VIP: map[string]string{"fw": owner}, VIPNodes: map[string][]string{"fw": nodes}}
+	}
+
+	// nopreempt: fw-1이 돌아왔지만 VIP는 fw-2에 남는다
+	moved := snap("host=fw-2", both...)
+	assert.True(t, moved.Changed(base), "감지는 지금처럼 주인 변화로 본다")
+	assert.True(t, moved.Restored(base))
+	assert.Equal(t, "VIP fw 주인 host=fw-1 → host=fw-2(nopreempt)", moved.vipMoved(base))
+
+	// preempt(rp): 주인이 돌아왔다
+	back := snap("host=fw-1", both...)
+	assert.True(t, back.Restored(base))
+	assert.Empty(t, back.vipMoved(base))
+
+	down := snap("host=fw-2", "host=fw-2")
+	assert.False(t, down.Restored(base), "한 노드가 돌아오지 않았다")
+	// nopreempt로 주인이 fw-2에 남은 뒤 fw-1을 끄면 주인은 그대로고 노드만 사라진다
+	afterMove := snap("host=fw-2", both...)
+	assert.True(t, snap("host=fw-2", "host=fw-2").Changed(afterMove), "주인 아닌 노드가 꺼진 것도 감지한다")
+	assert.Equal(t, "VIP fw 노드 host=fw-1 읽히지 않음", down.diff(base))
+
+	none := snap("없음", both...)
+	assert.False(t, none.Restored(base))
+	assert.Equal(t, "VIP fw 주인 host=fw-1 → 없음", none.diff(base))
+	assert.False(t, snap("host=fw-1 + host=fw-2", both...).Restored(base), "주인이 둘이다")
+
+	// 노드 목록 없이 남긴 예전 기록은 주인이 같아야 한다
+	legacy := Snapshot{VIP: base.VIP}
+	assert.False(t, moved.Restored(legacy))
+	assert.True(t, back.Restored(legacy))
+}
+
 func TestPodQuery(t *testing.T) {
 	q := func(name string) string {
 		tg, ok := catalog.FindTarget(name)
@@ -67,7 +103,11 @@ func TestPromSignalsRead(t *testing.T) {
 	}
 	s, err := PromSignals{Prom: p}.Read(context.Background(), f)
 	require.NoError(t, err)
-	assert.Equal(t, Snapshot{VIP: map[string]string{"ota": "instance=ota-main-1"}, Pods: map[string]float64{"orbit-server": 3}}, s)
+	assert.Equal(t, Snapshot{
+		VIP:      map[string]string{"ota": "instance=ota-main-1"},
+		VIPNodes: map[string][]string{"ota": {"instance=ota-main-1", "instance=ota-main-2"}},
+		Pods:     map[string]float64{"orbit-server": 3},
+	}, s)
 
 	none, err := PromSignals{Prom: fakeProm{}}.Read(context.Background(), f)
 	require.NoError(t, err)
