@@ -36,13 +36,8 @@ func (s Snapshot) Changed(base Snapshot) bool {
 		if !ok {
 			continue
 		}
-		if now != was {
+		if now != was || len(s.missingNodes(base, pair)) > 0 {
 			return true
-		}
-		for _, n := range base.VIPNodes[pair] {
-			if !slices.Contains(s.VIPNodes[pair], n) {
-				return true
-			}
 		}
 	}
 	for d, was := range base.Pods {
@@ -63,20 +58,14 @@ func (s Snapshot) diff(base Snapshot) string {
 	var out []string
 	for _, pair := range slices.Sorted(maps.Keys(base.VIP)) {
 		now, was := s.VIP[pair], base.VIP[pair]
-		nodes := base.VIPNodes[pair]
-		ok := singleOwner(now)
-		if len(nodes) == 0 || !singleOwner(was) {
-			// 노드 목록이 없는 기록(#145 전에 남긴 기록)은 노드가 살았는지 몰라, 넣기 전에도 주인이 하나가 아니었으면
-			// 그 상태가 원래대로라 예전처럼 주인이 같아야 한다.
-			ok = now == was
-		}
-		if !ok {
+		// 노드 목록이 없는 기록(#145 전에 남긴 기록)은 노드가 살았는지 몰라, 넣기 전에도 주인이 하나가 아니었으면
+		// 그 상태가 원래대로라 예전처럼 주인이 같아야 한다.
+		sameOwnerOnly := len(base.VIPNodes[pair]) == 0 || !singleOwner(was)
+		if now != was && (sameOwnerOnly || !singleOwner(now)) {
 			out = append(out, fmt.Sprintf("VIP %s 주인 %s → %s", pair, was, orNone(now)))
 		}
-		for _, n := range nodes {
-			if !slices.Contains(s.VIPNodes[pair], n) {
-				out = append(out, fmt.Sprintf("VIP %s 노드 %s 읽히지 않음", pair, n))
-			}
+		for _, n := range s.missingNodes(base, pair) {
+			out = append(out, fmt.Sprintf("VIP %s 노드 %s 읽히지 않음", pair, n))
 		}
 	}
 	for _, d := range slices.Sorted(maps.Keys(base.Pods)) {
@@ -98,6 +87,17 @@ func (s Snapshot) vipMoved(base Snapshot) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// missingNodes는 넣기 전에 읽힌 pair 쌍의 노드 가운데 지금 읽히지 않는 노드다.
+func (s Snapshot) missingNodes(base Snapshot, pair string) []string {
+	var out []string
+	for _, n := range base.VIPNodes[pair] {
+		if !slices.Contains(s.VIPNodes[pair], n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // singleOwner는 주인이 하나 읽혔는지다(읽히지 않음·없음·둘 이상이 아님).

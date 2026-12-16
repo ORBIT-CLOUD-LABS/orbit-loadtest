@@ -142,7 +142,7 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 			r.Note = joinNote(r.Note, "넣기 실패로 바로 되돌림: "+err.Error())
 		}
 	})
-	m.pin(rec, f, "장애 넣음", now)
+	m.pin(rec, f, "장애 넣음", "", now)
 	m.goDrive(id)
 	if err != nil {
 		return rec, fmt.Errorf("%s 넣기: %w", f.Label(), err)
@@ -239,7 +239,7 @@ func (m *Manager) drive(id int64) {
 		}
 		now := m.now()
 		rec = m.update(id, func(r *Record) { r.State, r.RecoveryStarted = StateRecovering, now })
-		m.pin(rec, f, "복구 시작", now)
+		m.pin(rec, f, "복구 시작", "", now)
 	}
 	if rec.State == StateRecovering {
 		rctx, cancel := context.WithTimeout(ctx, faults.RecoveryTimeout)
@@ -292,7 +292,7 @@ func (m *Manager) markDetected(id int64, f faults.InfraFault, s, base Snapshot, 
 		}
 	})
 	if first {
-		m.pin(rec, f, "장애 감지됨", at)
+		m.pin(rec, f, "장애 감지됨", "", at)
 	}
 	return true
 }
@@ -304,7 +304,7 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	// 핀을 먼저 남긴다. 기록이 끝나면 기다리던 쪽(Wait)이 바로 다음으로 넘어가기 때문이다.
 	// moved는 VIP 주인이 넣기 전과 달라진 채 돌아온 쌍이다(nopreempt). 핀과 기록지 비고에 남긴다.
 	finish := func(at time.Time, moved string) {
-		m.pinNote(rec, f, "복구 끝", moved, at)
+		m.pin(rec, f, "복구 끝", moved, at)
 		m.update(id, func(r *Record) {
 			r.State, r.Recovered = StateDone, at
 			if moved != "" {
@@ -320,10 +320,7 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	if settle <= 0 {
 		settle = DefaultSettle
 	}
-	hold := m.Hold
-	if hold <= 0 {
-		hold = DefaultHold
-	}
+	hold := m.hold()
 	deadline := m.now().Add(settle)
 	last := ""
 	// moved·since는 원래대로지만 VIP 주인이 넣기 전과 다른 상태와 그 상태를 처음 본 시각이다. preempt 쌍은
@@ -359,7 +356,11 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 			return // 서버가 끝나는 중이다. 다시 뜨면 다시 기다린다.
 		}
 		// 기다리는 시간이 끝날 때 주인이 자리 잡기를 기다리는 중이면 hold만큼 더 기다린다.
-		if !at.Before(deadline) && (since.IsZero() || !at.Before(deadline.Add(hold))) {
+		limit := deadline
+		if !since.IsZero() {
+			limit = deadline.Add(hold)
+		}
+		if !at.Before(limit) {
 			m.fail(id, fmt.Sprintf("%s 뒤 %s 안에 원래대로 돌아오지 않음: %s", f.Recovery.Name, settle, last))
 			return
 		}
@@ -375,7 +376,7 @@ func (m *Manager) fail(id int64, msg string) {
 	rec, _ := m.get(id)
 	slog.Warn("인프라 장애 복구 실패", "id", id, "fault", rec.Label, "err", msg)
 	if f, err := faults.FindInfraFault(rec.Part, rec.Target); err == nil {
-		m.pin(rec, f, "복구 실패", now)
+		m.pin(rec, f, "복구 실패", "", now)
 	}
 	m.update(id, func(r *Record) { r.State, r.Error = StateFailed, msg })
 }
@@ -522,13 +523,8 @@ func (m *Manager) read(ctx context.Context, f faults.InfraFault) (Snapshot, erro
 	return m.Signals.Read(rctx, f)
 }
 
-// pin은 단계 핀을 at 시각에 남긴다. 기록지 시각과 핀 시각이 같다. 실패해도 장애 흐름은 이어 간다.
-func (m *Manager) pin(rec Record, f faults.InfraFault, step string, at time.Time) {
-	m.pinNote(rec, f, step, "", at)
-}
-
-// pinNote는 pin에 덧붙일 말(note)을 함께 적는다. note가 비면 pin과 같다.
-func (m *Manager) pinNote(rec Record, f faults.InfraFault, step, note string, at time.Time) {
+// pin은 단계 핀을 at 시각에 남긴다. note가 있으면 덧붙인다. 기록지 시각과 핀 시각이 같다. 실패해도 장애 흐름은 이어 간다.
+func (m *Manager) pin(rec Record, f faults.InfraFault, step, note string, at time.Time) {
 	if m.Pin == nil {
 		return
 	}
@@ -551,6 +547,13 @@ func (m *Manager) poll() time.Duration {
 		return m.Poll
 	}
 	return DefaultPoll
+}
+
+func (m *Manager) hold() time.Duration {
+	if m.Hold > 0 {
+		return m.Hold
+	}
+	return DefaultHold
 }
 
 // sleepUntil은 at이 될 때까지 기다린다. ctx가 끝나면 거짓이다. 시계를 주기마다 다시 읽어 Now를 바꾼 시험에서도 맞는다.
