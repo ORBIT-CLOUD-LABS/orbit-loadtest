@@ -25,11 +25,17 @@ type fakeOTA struct {
 	stats    map[int64]ota.Stats
 	noFW     string
 	failName string
+	// versions가 있으면 차종마다 이 버전의 펌웨어가 있다. 없으면 1.1.0~1.3.0이다.
+	versions []string
 }
 
 func (f *fakeOTA) Artifacts(_ context.Context, model string) ([]ota.Artifact, error) {
 	var out []ota.Artifact
-	for i, v := range []string{"1.1.0", "1.2.0", "1.3.0"} {
+	versions := f.versions
+	if versions == nil {
+		versions = []string{"1.1.0", "1.2.0", "1.3.0"}
+	}
+	for i, v := range versions {
 		if model+" "+v == f.noFW {
 			continue
 		}

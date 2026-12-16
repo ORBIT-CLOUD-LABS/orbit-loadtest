@@ -62,13 +62,29 @@ type State struct {
 	Scenario  Scenario     `json:"scenario"`
 	StartedAt time.Time    `json:"startedAt"`
 	Phases    []PhaseState `json:"phases"`
-	Next      *NextInfo    `json:"next,omitempty"`
-	Pause     *PauseInfo   `json:"pause,omitempty"`
-	Watch     Watch        `json:"watch"`
-	Log       []LogEntry   `json:"log"`
-	Error     string       `json:"error,omitempty"`
+	// Steady는 일정 부하 진행이다. 단계별 배포면 비어 있다.
+	Steady *SteadyState `json:"steady,omitempty"`
+	Next   *NextInfo    `json:"next,omitempty"`
+	Pause  *PauseInfo   `json:"pause,omitempty"`
+	Watch  Watch        `json:"watch"`
+	Log    []LogEntry   `json:"log"`
+	Error  string       `json:"error,omitempty"`
 	// samples는 지금 단계의 (시각, 완료 대수) 기록이다. 1분당 대수를 센다.
 	Samples []Sample `json:"samples,omitempty"`
+}
+
+// CampaignRefs는 이 실행이 등록한 캠페인 전부다.
+func (s State) CampaignRefs() []CampaignRef {
+	var out []CampaignRef
+	for _, p := range s.Phases {
+		out = append(out, p.Campaigns...)
+	}
+	if s.Steady != nil {
+		for _, c := range s.Steady.Campaigns {
+			out = append(out, c.CampaignRef)
+		}
+	}
+	return out
 }
 
 // PhaseState는 단계 하나의 진행이다.
@@ -195,6 +211,9 @@ func (r *Runner) copyState() State {
 	s := r.st
 	s.Phases = slices.Clone(s.Phases)
 	s.Log = slices.Clone(s.Log)
+	if s.Steady != nil {
+		s.Steady = s.Steady.clone()
+	}
 	return s
 }
 
@@ -215,7 +234,7 @@ func (r *Runner) publish() {
 	}
 }
 
-// Start는 시나리오를 실행한다. 1단계 캠페인을 바로 등록한다.
+// Start는 시나리오를 실행한다. 1단계(일정 부하면 첫 묶음) 캠페인을 바로 등록한다.
 func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	if p := s.Validate(); len(p) > 0 {
 		return fmt.Errorf("시나리오 확인 필요: %s", p[0])
@@ -230,11 +249,16 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
-	for i, ph := range s.Phases {
-		r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders)), PinsSent: make([]bool, len(ph.Pins))})
-	}
 	r.logf("시나리오 시작 · %s", s.Title)
-	err := r.startPhase(ctx, 0)
+	var err error
+	if s.Kind == KindSteady {
+		err = r.startSteady(ctx, now)
+	} else {
+		for i, ph := range s.Phases {
+			r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders)), PinsSent: make([]bool, len(ph.Pins))})
+		}
+		err = r.startPhase(ctx, 0)
+	}
 	if err != nil {
 		r.st.Running = false
 		r.st.Error = err.Error()
@@ -374,6 +398,10 @@ func (r *Runner) Tick(ctx context.Context) {
 	}
 	r.st.Error = ""
 	now := r.deps.Now()
+	if r.st.Steady != nil {
+		r.tickSteady(ctx, snap, now)
+		return
+	}
 	s := r.st.Scenario
 	vs := vehiclesOf(s, snap)
 	on := online(vs)
@@ -407,7 +435,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	r.pinPhases(ctx, now)
 	r.watch(snap, vs, now, cur)
 	if !r.st.Paused {
-		r.autoPause(ctx, now, cur)
+		r.autoPause(ctx, now, cur >= 0)
 	}
 	r.planNext(ctx, updating)
 
@@ -564,8 +592,9 @@ func (r *Runner) watch(snap fleet.Snapshot, vs []fleet.VehicleStatus, now time.T
 	r.st.Watch = w
 }
 
-func (r *Runner) autoPause(ctx context.Context, now time.Time, cur int) {
-	if cur < 0 {
+// autoPause는 기준을 넘으면 캠페인을 일시 중지한다. active는 진행 중인 캠페인이 있는지다.
+func (r *Runner) autoPause(ctx context.Context, now time.Time, active bool) {
+	if !active {
 		return
 	}
 	a, w := r.st.Scenario.AutoPause, r.st.Watch
@@ -594,20 +623,25 @@ func (r *Runner) autoPause(ctx context.Context, now time.Time, cur int) {
 
 // setRunning은 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인을 모두 status로 바꾼다.
 // 제한 시간으로 끝낸 단계의 캠페인은 남은 차량에 계속 배포되므로 일시 중지·중단에 함께 묶는다.
+// 일정 부하는 시작한 캠페인 전부를 바꾼다.
 func (r *Runner) setRunning(ctx context.Context, status string) error {
 	client, err := r.deps.OTA()
 	if err != nil {
 		return err
 	}
-	var errs []error
+	var refs []CampaignRef
 	for _, p := range r.st.Phases {
-		if p.Status != PhaseRunning && !p.TimedOut {
-			continue
+		if p.Status == PhaseRunning || p.TimedOut {
+			refs = append(refs, p.Campaigns...)
 		}
-		for _, c := range p.Campaigns {
-			if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
-			}
+	}
+	if r.st.Steady != nil {
+		refs = r.st.CampaignRefs()
+	}
+	var errs []error
+	for _, c := range refs {
+		if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
 		}
 	}
 	return errors.Join(errs...)
