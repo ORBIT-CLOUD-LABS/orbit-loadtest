@@ -19,6 +19,7 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 - 앱이 만든 Docker 객체에는 `orbit.loadtest=1` 라벨이 붙고, 앱은 이 라벨이 붙은 것만 다룬다.
 - io 준비는 [../docs/io-setup.md](../docs/io-setup.md).
 - io 실행 서버용 흐름(펌웨어 만들기·서명·등록, 서버 펌웨어·캠페인 삭제, 서버 차량 기록 지우기, 시나리오 실행기 연결)은 `internal/runserver`에 앱과 따로 있다. Wails·키체인을 쓰지 않고 자격증명을 `runserver.Config`로 받는다. 앱의 같은 흐름(`app.go`, `firmware_register.go`, `firmware_delete.go`, `campaign_delete.go`, `scenario.go`)을 고치면 이쪽도 함께 본다.
+- io 분석 계정(Claude Code)의 조회 래퍼 `orbit-query`는 `cmd/orbit-query`(허용 목록·조회는 `internal/query`)다. 출력은 `internal/redact` 필터로 비밀값을 가리고 사설 IP를 VM 이름으로 바꾼다. 실행 서버(#102)는 Claude에게 넘기는 회차 보고서를 저장할 때 같은 필터(`redact.Default().String`)를 거쳐야 한다(실행 서버의 보고서 저장 지점이 생길 때 연결한다). 설치는 [../docs/io-setup.md](../docs/io-setup.md#조회-래퍼-orbit-query-분석-계정).
 
 ## 차량 ID
 
