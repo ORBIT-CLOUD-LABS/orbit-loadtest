@@ -181,7 +181,7 @@ func deleteCampaignError(err error) string {
 }
 
 // writeCampaignStats는 지운 캠페인의 지우기 직전 서버 집계를 dir/campaigns-deleted-<시각>.csv에 쓴다.
-// 앱이 쓰는 파일과 열이 같다(앱은 같은 초에 다시 쓰면 덮어쓴다). 지운 것이 없으면 쓰지 않고 빈 경로를 돌려준다.
+// 앱이 쓰는 파일과 이름·열이 같다. 지운 것이 없으면 쓰지 않고 빈 경로를 돌려준다.
 func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (string, error) {
 	rows := [][]string{{"campaign_id", "name", "status_before", "target_vehicles", "succeeded", "failed", "in_progress", "downloading", "installing", "failure_reasons", "deleted_at"}}
 	for _, d := range ds {

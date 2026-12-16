@@ -16,8 +16,10 @@ Phase1 작업은 orbit `docs/phase1.md` 를 먼저 읽는다.
 | 수집 구조·공통 값 확인 (항상) | [docs/requirements.md](docs/requirements.md) |
 | 수집 대상·대시보드 패널 추가·변경 | [docs/monitoring-targets.md](docs/monitoring-targets.md) |
 | 알림 규칙·통지 설정 추가·변경 | [docs/monitoring-targets.md](docs/monitoring-targets.md) §알림 규칙, [alertmanager/README.md](alertmanager/README.md) |
+| io 알림 경로 감시(`watchdog/`) 수정 | [watchdog/README.md](watchdog/README.md) |
 | k6 시나리오·fixture 작성 | [docs/requirements.md](docs/requirements.md) §k6 부하 실험, orbit `docs/api.md` |
 | 관리 앱(`app/`) 수정 | [app/README.md](app/README.md), [docs/io-setup.md](docs/io-setup.md) |
+| 인프라 장애 스크립트(`infra-fault/`) 수정 | [infra-fault/README.md](infra-fault/README.md), [docs/io-setup.md](docs/io-setup.md) §인프라 장애 키 |
 | 장애 시험 집계 스크립트(`ha/`) 수정 | [ha/README.md](ha/README.md) |
 | Issue·Branch·커밋·PR·리뷰 | Org 공통 [CONTRIBUTING.md](https://github.com/ORBIT-CLOUD-LABS/.github/blob/main/CONTRIBUTING.md) |
 
@@ -28,7 +30,9 @@ Phase1 작업은 orbit `docs/phase1.md` 를 먼저 읽는다.
 | 모니터링 VM 의 Prometheus·Loki·Grafana·Alertmanager 설정, 수집 대상, 보존 기간, 대시보드, 알림 규칙 | 클러스터 안 수집기(Alloy, kube-state-metrics) 배포 선언: orbit-gitops |
 | k6 부하 실험 시나리오·fixture·실행 스크립트 (`k6/`) | VM·호스트의 node_exporter 설치: orbit-infrastructure |
 | 부하 시험 관리 Mac 앱 (`app/`, Go + Wails)과 io 준비 문서 (`docs/io-setup.md`) | 차량 에이전트 코드·이미지: orbit-vehicle-agent |
+| io 에서 도는 알림 경로 감시 (`watchdog/`, Python + systemd timer) | metric VM 방화벽(ufw) 규칙: orbit-infrastructure |
 | 장애 시험 합격 기준 집계 스크립트 (`ha/`) | 서버 메트릭 노출(`/actuator/prometheus`): orbit-server |
+| astra에 설치하는 인프라 장애 스크립트 (`infra-fault/`) | astra·VM의 `orbit-fault` 계정·키·sudoers 배포: orbit-infrastructure |
 | | 실험 결과 문서(run ID 별 조건·원시 결과·판정): orbit |
 
 ## 수집 구조 (Phase1)
@@ -61,4 +65,5 @@ promtool check config <prometheus.yml>   # Prometheus 설정
 promtool check rules <rules.yml>          # 알림 규칙
 amtool check-config <alertmanager.yml>    # Alertmanager 설정
 loki -verify-config -config.file=<config> # Loki 설정
+bash infra-fault/test.sh && shellcheck infra-fault/*.sh  # 인프라 장애 스크립트
 ```
