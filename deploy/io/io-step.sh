@@ -23,6 +23,9 @@ NETEM_CONF=$R/etc/modules-load.d/netem.conf
 OS_RELEASE=$R/etc/os-release
 APT_KEYRING=$R/etc/apt/keyrings/docker.asc
 APT_LIST=$R/etc/apt/sources.list.d/docker.list
+# 실행 서버 자격증명을 새로 쓰면 남기는 표시. systemd는 LoadCredential 파일을 서비스가 뜰 때만 복사하므로
+# install이 이 표시를 보고 다시 시작한다.
+CREDS_CHANGED=$ETC/.credentials-changed
 
 # 기본 주소는 관리 앱·실행 서버 기본값과 같다(app/internal/store, internal/vaultsign).
 OTA_URL=https://ota.orbit-labs.space
@@ -192,6 +195,7 @@ cmd_write_secret() {
     ota-admin-token | grafana-token | vault-secret-id | cdn-edge-token | discord-webhook-url)
       filled "$ETC/$name" && { say "  $name: 이미 있어 그대로 둠"; return 0; }
       printf '%s' "$value" | write_new 0600 root:root "$ETC/$name"
+      touch "$CREDS_CHANGED"
       say "  $name 씀 (root 0600)"
       ;;
     watchdog-webhook)
@@ -364,8 +368,11 @@ cmd_install() {
   fi
   systemctl is-enabled --quiet orbit-runserver || act "orbit-runserver 켜기 (부팅 때 시작)" systemctl enable orbit-runserver
   systemctl is-active --quiet orbit-runserver || restart=1
+  # 새로 쓴 자격증명은 다시 시작해야 서비스가 읽는다
+  [ ! -e "$CREDS_CHANGED" ] || restart=1
   if [ "$restart" = 1 ]; then
     act "orbit-runserver 다시 시작" systemctl restart orbit-runserver
+    [ "$DRY" = 1 ] || rm -f "$CREDS_CHANGED"
   else
     say "  바뀐 것 없음, 다시 시작하지 않음"
   fi

@@ -62,6 +62,7 @@ while [ $# -gt 0 ]; do
   case $1 in
     -n) [ -z "${FAKE_SUDO_PW:-}" ] || exit 1; shift ;;
     -S) IFS= read -r line; [ -z "${FAKE_SUDO_PW:-}" ] || [ "$line" = "$FAKE_SUDO_PW" ] || pw_ok=0; shift ;;
+    -k) shift ;;
     -p | -u) shift 2 ;;
     *) break ;;
   esac
@@ -251,6 +252,18 @@ expect_called "systemctl restart orbit-runserver"
 expect_not_called "systemctl daemon-reload"
 [ "$("$ROOT/usr/local/bin/orbit-runserver")" = def5678 ] || fail "실행 파일이 바뀌지 않음"
 
+CASE="선택 자격증명을 새로 쓰면 다시 시작"
+run "
+cdn-edge-SECRET
+
+" --ask-optional
+expect_rc 0
+expect_file $E/cdn-edge-token "cdn-edge-SECRET"
+expect_called "systemctl restart orbit-runserver"
+[ ! -e "$ROOT$E/.credentials-changed" ] || fail "다시 시작한 뒤 표시가 남음"
+run ""
+expect_not_called "systemctl restart"
+
 CASE="status는 요약만"
 before=$(snapshot)
 run "" status
@@ -370,6 +383,7 @@ run "" status --astra astra
 expect_rc 0
 expect_out "[ok] ota-main: delete pods -n ota → yes"
 expect_out "[ok] cdn-sub: get secrets -n cdn → no"
+expect_out "[ok] cdn-main: patch deployments/scale -n kube-system → yes"
 
 CASE="허용하지 않는 문자"
 run "" --fault-host 'x;rm'

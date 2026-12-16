@@ -76,7 +76,8 @@ root() {
   if [ "$nopasswd" = 1 ]; then
     ssh "$host" "sudo -n bash $remote_dir/$STEP $flags $*"
   else
-    { printf '%s\n' "$sudo_pw"; cat; } | ssh "$host" "sudo -S -p '' bash $remote_dir/$STEP $flags $*"
+    # -k: 남은 sudo 인증을 쓰지 않고 늘 비밀번호 줄을 읽게 해, 그 줄이 단계의 입력(비밀값)에 섞이지 않게 한다
+    { printf '%s\n' "$sudo_pw"; cat; } | ssh "$host" "sudo -k -S -p '' bash $remote_dir/$STEP $flags $*"
   fi
 }
 
@@ -166,8 +167,10 @@ astra_kube() {
   local c app check verb ns want got
   for c in ota-main ota-sub cdn-main cdn-sub; do
     case $c in ota-*) app=ota ;; *) app=cdn ;; esac
-    # 동작 namespace 기대: orbit-fault.sh가 쓰는 파드 삭제·Deployment scale만 되고 나머지는 거부
-    for check in "delete:pods:$app:yes" "patch:deployments/scale:$app:yes" "delete:pods:kube-system:yes" \
+    # 동작 namespace 기대: orbit-fault.sh가 쓰는 파드 조회·삭제, Deployment 조회·scale만 되고 나머지는 거부.
+    # traefik은 kube-system에 있어 그곳에서도 같은 동작이 되어야 한다.
+    for check in "get:pods:$app:yes" "delete:pods:$app:yes" "get:deployments:$app:yes" "patch:deployments/scale:$app:yes" \
+      "get:pods:kube-system:yes" "delete:pods:kube-system:yes" "get:deployments:kube-system:yes" "patch:deployments/scale:kube-system:yes" \
       "get:secrets:$app:no" "delete:deployments:$app:no" "create:pods:$app:no"; do
       IFS=: read -r verb got ns want <<EOF2
 $check
