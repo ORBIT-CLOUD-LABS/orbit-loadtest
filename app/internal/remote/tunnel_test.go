@@ -68,7 +68,7 @@ func TestForwardOpensLocalPortAndCloses(t *testing.T) {
 	useFakeSSH(t, "listen")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	tun, err := SSH{Host: "orbit@io"}.Forward(ctx, "127.0.0.1:8740")
+	tun, err := SSH{Host: "orbit@io"}.Forward(ctx, "/run/orbit-runserver/api.sock")
 	require.NoError(t, err)
 	assert.True(t, tun.Alive())
 	c, err := net.Dial("tcp", tun.LocalAddr)
@@ -97,6 +97,9 @@ func TestForwardNeedsHost(t *testing.T) {
 func TestForwardArgsSkipSharedConnection(t *testing.T) {
 	args := forwardArgs("orbit@io", "127.0.0.1:5000", "127.0.0.1:8740")
 	assert.Equal(t, []string{"-L", "127.0.0.1:5000:127.0.0.1:8740", "orbit@io"}, args[len(args)-3:])
+	args = forwardArgs("orbit@io", "127.0.0.1:5000", "/run/orbit-runserver/api.sock")
+	assert.Equal(t, []string{"-L", "127.0.0.1:5000:/run/orbit-runserver/api.sock", "orbit@io"}, args[len(args)-3:],
+		"유닉스 소켓은 ssh -L <로컬 포트>:<소켓 경로>로 전달한다")
 	assert.Contains(t, args, "ControlPath=none", "공유 연결에 전달을 걸지 않는다")
 	assert.Contains(t, args, "BatchMode=yes")
 }

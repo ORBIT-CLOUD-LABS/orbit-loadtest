@@ -32,10 +32,10 @@ type Tunnel struct {
 	closer sync.Once
 }
 
-// Forward는 Host에 ssh로 붙어 remoteAddr(Host 쪽에서 본 주소, 예: 127.0.0.1:8740)를 이 컴퓨터의 빈 로컬
-// 포트로 전달한다. 접속은 Run과 같은 키·옵션을 쓰고, 연결 나눠 쓰기는 쓰지 않는다(전달이 공유 연결에 걸리면
+// Forward는 Host에 ssh로 붙어 remote(Host 쪽에서 본 주소 127.0.0.1:8740이나 유닉스 소켓 경로
+// /run/orbit-runserver/api.sock)를 이 컴퓨터의 빈 로컬 포트로 전달한다. 소켓은 Host에 들어간 계정의 권한으로 붙는다. 접속은 Run과 같은 키·옵션을 쓰고, 연결 나눠 쓰기는 쓰지 않는다(전달이 공유 연결에 걸리면
 // 공유 연결이 끝날 때 함께 끊긴다). 로컬 포트가 열릴 때까지 기다린다.
-func (s SSH) Forward(ctx context.Context, remoteAddr string) (*Tunnel, error) {
+func (s SSH) Forward(ctx context.Context, remote string) (*Tunnel, error) {
 	if s.Host == "" {
 		return nil, errors.New("ssh host is empty")
 	}
@@ -45,7 +45,7 @@ func (s SSH) Forward(ctx context.Context, remoteAddr string) (*Tunnel, error) {
 	}
 	t := &Tunnel{LocalAddr: local, host: s.Host, done: make(chan struct{})}
 	// 터널은 요청 하나보다 오래 살아 ctx에 묶지 않는다. Close로 끝낸다.
-	t.cmd = proc.Command("ssh", forwardArgs(s.Host, local, remoteAddr)...)
+	t.cmd = proc.Command("ssh", forwardArgs(s.Host, local, remote)...)
 	t.cmd.Stderr = &t.stderr
 	if err := t.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("ssh %s 터널: %w", s.Host, err)
@@ -61,7 +61,7 @@ func (s SSH) Forward(ctx context.Context, remoteAddr string) (*Tunnel, error) {
 	return t, nil
 }
 
-func forwardArgs(host, local, remoteAddr string) []string {
+func forwardArgs(host, local, remote string) []string {
 	return slices.Concat(
 		[]string{"-N",
 			// 로컬 포트를 못 열면 터널 없이 붙어 있지 않고 끝낸다.
@@ -71,7 +71,7 @@ func forwardArgs(host, local, remoteAddr string) []string {
 			"-o", "ControlMaster=no", "-o", "ControlPath=none",
 		},
 		baseOpts,
-		[]string{"-L", local + ":" + remoteAddr, host},
+		[]string{"-L", local + ":" + remote, host},
 	)
 }
 

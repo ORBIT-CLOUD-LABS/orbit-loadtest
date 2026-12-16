@@ -1,5 +1,5 @@
 // Package runclient는 io 실행 서버 API(internal/runapi)를 부르는 클라이언트다. 관리 앱이 SSH 터널로
-// 연 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입을 요청한다.
+// 실행 서버 소켓(RemoteSocket)을 전달한 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입을 요청한다.
 // 요청·응답은 runapi·runqueue 타입을 그대로 쓴다.
 package runclient
 
@@ -20,8 +20,9 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
-// RemoteAddr는 io에서 본 실행 서버 주소다(orbit-runserver -listen 기본값).
-const RemoteAddr = "127.0.0.1:8740"
+// RemoteSocket은 io에서 본 실행 서버 API 소켓이다(orbit-runserver -socket 기본값). docker 그룹 계정만
+// 붙는다. 앱은 SSH 터널로 이 소켓을 로컬 포트에 전달해 붙는다.
+const RemoteSocket = "/run/orbit-runserver/api.sock"
 
 // ErrVersion은 실행 서버의 API 판(runapi.APIVersion)이 앱과 다를 때다.
 var ErrVersion = errors.New("실행 서버 API 판이 앱과 다릅니다")
