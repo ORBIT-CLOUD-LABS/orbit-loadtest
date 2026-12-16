@@ -128,11 +128,12 @@ func TestMeasureFaultRecovery(t *testing.T) {
 	src := &promSource{}
 	faults := []FaultRecord{
 		{Name: "서버 파드 종료", Injected: r.From.Add(time.Minute), Recovered: r.From.Add(4 * time.Minute)},
-		{Name: "Edge 지연", Injected: r.From.Add(10 * time.Minute), Recovered: r.From.Add(12 * time.Minute)},
+		// 장애 길이(5분)는 빠지고 복구 시작~복구 끝(2분)만 잰다
+		{Name: "VM 강제 종료", Injected: r.From.Add(5 * time.Minute), RecoveryStarted: r.From.Add(10 * time.Minute), Recovered: r.From.Add(12 * time.Minute)},
 	}
 	v := Measure(context.Background(), src, r, faults)[MetricRecovery]
 	require.Equal(t, 180.0, v.V)
-	assert.Contains(t, v.Note, "서버 파드 종료")
+	assert.Contains(t, v.Note, "서버 파드 종료 복구 시작~복구 끝")
 	for _, q := range src.queries {
 		assert.NotContains(t, q, "ALERTS", "장애 기록지가 있으면 알림으로 재지 않는다")
 	}

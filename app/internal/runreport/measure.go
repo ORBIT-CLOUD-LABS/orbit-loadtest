@@ -13,15 +13,6 @@ import (
 // 범위를 본다. health probe·/actuator는 빠진다.
 const vehicleAPI = `job="orbit-server",uri=~"/api/v1/vehicles/[{]vehicleId[}]/.*"`
 
-// FaultRecord는 장애 기록지 한 줄(주입·감지·복구)이다. 시각이 비면(zero) 그 단계가 없었다.
-// 장애 기록지는 #98이 채운다. 없으면 복구 시간을 알림으로 잰다.
-type FaultRecord struct {
-	Name      string    `json:"name"`
-	Injected  time.Time `json:"injected"`
-	Detected  time.Time `json:"detected,omitzero"`
-	Recovered time.Time `json:"recovered,omitzero"`
-}
-
 // Measure는 구간의 복구 시간·오류율·응답 시간 p95·p99를 잰다. 유실 건수는 Loss가 잰다.
 // 조회 하나가 실패해도 그 항목만 재지 못함으로 두고 나머지를 잰다.
 func Measure(ctx context.Context, src rangereport.Source, r rangereport.Range, faults []FaultRecord) Measurements {
@@ -38,16 +29,16 @@ func Measure(ctx context.Context, src rangereport.Source, r rangereport.Range, f
 	return m
 }
 
-// faultRecovery는 장애 기록지에서 주입부터 복구까지 가장 오래 걸린 장애의 시간이다.
-// 복구하지 못한 장애는 구간 끝까지 잰 Open 값이다.
+// faultRecovery는 장애 기록지에서 복구 시작부터 원래대로 돌아오기까지 가장 오래 걸린 장애의 시간이다
+// (FaultRecord.RecoverSeconds, 정해 둔 장애 길이는 빠진다). 복구하지 못한 장애는 구간 끝까지 잰 Open 값이다.
 func faultRecovery(faults []FaultRecord, end time.Time) Value {
 	var worst Value
 	for i, f := range faults {
-		v := Value{Note: f.Name + " 주입~복구 (장애 기록지)"}
-		if f.Recovered.IsZero() {
-			v.V, v.Open = end.Sub(f.Injected).Seconds(), true
+		v := Value{Note: f.Name + " 복구 시작~복구 끝 (장애 기록지)"}
+		if s, ok := f.RecoverSeconds(); ok {
+			v.V = s
 		} else {
-			v.V = f.Recovered.Sub(f.Injected).Seconds()
+			v.V, v.Open = end.Sub(f.recoveryFrom()).Seconds(), true
 		}
 		if i == 0 || worse(v, worst) {
 			worst = v
@@ -64,7 +55,7 @@ func worse(a, b Value) bool {
 // alertRecovery는 구간 안에서 울린 알림 중 감지(울리기 시작)부터 해제까지 가장 오래 걸린 시간이다.
 // 구간 전부터 울리던 알림은 이 회차가 만든 것이 아니라 뺀다. 울린 알림이 없으면 0이다.
 // rangereport.Alerts는 구간 안에서 꺼졌다 다시 울린 알림을 한 줄(첫 감지~마지막 울림)로 묶으므로
-// 그런 알림은 실제 복구 시간보다 길게 잡힌다. 장애 기록지(#98)가 들어오면 그쪽 값을 쓴다.
+// 그런 알림은 실제 복구 시간보다 길게 잡힌다. 구간에 장애 기록지가 있으면 그쪽 값을 쓴다.
 func alertRecovery(ctx context.Context, src rangereport.Source, r rangereport.Range) Value {
 	alerts, err := rangereport.Alerts(ctx, src, r)
 	if err != nil {

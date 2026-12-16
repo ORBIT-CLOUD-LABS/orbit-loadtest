@@ -19,7 +19,7 @@ type Report struct {
 	Conditions Conditions        `json:"conditions"`
 	Verdict    Verdict           `json:"verdict"`
 	Loss       []CampaignLoss    `json:"loss,omitempty"`
-	// Faults는 장애 기록지다. 장애 기록지(#98)가 없으면 비어 있다.
+	// Faults는 장애 기록지(구간 안에 넣은 인프라 장애)다. 없으면 비어 있다.
 	Faults []FaultRecord `json:"faults,omitempty"`
 	// Location은 보고서를 남긴 폴더(io 경로)다.
 	Location string `json:"location"`
@@ -77,16 +77,10 @@ func (r Report) Markdown() string {
 
 	b.WriteString("\n## 장애 기록지\n\n")
 	if len(r.Faults) == 0 {
-		b.WriteString("장애 기록지 없음. 주입·감지·복구 기록은 #98이 채운다. 그 전까지 복구 시간은 구간에 울린 알림의 감지~해제로 잰다.\n")
+		b.WriteString("이 구간에 실행 서버가 넣은 인프라 장애 없음. 복구 시간은 구간에 울린 알림의 감지~해제로 잰다.\n")
 	} else {
-		b.WriteString("| 장애 | 주입 | 감지 | 복구 | 주입~복구 |\n| --- | --- | --- | --- | --- |\n")
-		for _, f := range r.Faults {
-			took := "복구 안 됨"
-			if !f.Recovered.IsZero() {
-				took = MetricRecovery.Format(f.Recovered.Sub(f.Injected).Seconds())
-			}
-			row(f.Name, timeOrDash(tf, f.Injected), timeOrDash(tf, f.Detected), timeOrDash(tf, f.Recovered), took)
-		}
+		b.WriteString(FaultSheetMarkdown(r.Faults, r.Generated.Location()))
+		b.WriteString("\n감지는 VIP 주인(`orbit_vip_owner`)·파드 수가 처음 바뀐 시각, 복구 끝은 둘 다 넣기 전으로 돌아온 시각이다. 복구까지는 복구 시작~복구 끝이다(정해 둔 장애 길이는 빠진다).\n")
 	}
 
 	b.WriteString("\n## 유실 대조 (캠페인 통계 API)\n\n")
@@ -177,13 +171,6 @@ func noteText(v Value) string {
 		return v.Err
 	}
 	return v.Note
-}
-
-func timeOrDash(tf func(time.Time) string, t time.Time) string {
-	if t.IsZero() {
-		return "-"
-	}
-	return tf(t)
 }
 
 func orDash(s string) string { return orText(s, "-") }
