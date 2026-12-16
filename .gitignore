@@ -10,3 +10,5 @@ __pycache__/
 # 관리 앱 빌드 결과와 Wails가 만드는 바인딩
 app/build/bin/
 app/frontend/wailsjs/
+# io 실행 서버 빌드 결과 (docs/io-setup.md 실행 서버)
+app/orbit-runserver
