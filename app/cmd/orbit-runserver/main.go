@@ -1,0 +1,175 @@
+// Command orbit-runserver는 io에 상주하는 부하 시험 실행 서버다. 시나리오 작업을 큐로 받아 하나씩
+// 끝까지 돌리고(핀·자동 일시 중지·다음 단계 포함), 끝나면 보고서를 남긴다. 상태는 -data 폴더에 남겨
+// 다시 떠도 돌던 작업을 이어 간다. API는 로컬 주소에만 열고, 바깥에서는 SSH 터널로 붙는다.
+// 설치·갱신 절차는 docs/io-setup.md "실행 서버"다.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
+)
+
+// version은 빌드할 때 -ldflags "-X main.version=..."로 넣는다.
+var version = "dev"
+
+// shutdownTimeout은 끝낼 때 처리 중인 API 요청을 기다리는 시간이다.
+const shutdownTimeout = 10 * time.Second
+
+type options struct {
+	listen           string
+	dataDir          string
+	otaURL           string
+	otaTokenFile     string
+	grafanaURL       string
+	grafanaTokenFile string
+	envFile          string
+	pinnedAddress    string
+	images           fleet.Images
+	showVersion      bool
+}
+
+func parseFlags(args []string) (options, error) {
+	def := store.DefaultConfig()
+	var o options
+	fs := flag.NewFlagSet("orbit-runserver", flag.ContinueOnError)
+	fs.StringVar(&o.listen, "listen", "127.0.0.1:8740", "API 주소. 로컬 주소(127.0.0.1, ::1, localhost)만 받는다")
+	fs.StringVar(&o.dataDir, "data", "/var/lib/orbit-runserver", "작업·실행 상태·보고서를 남기는 폴더")
+	fs.StringVar(&o.otaURL, "ota-url", def.OTAURL, "OTA 서버 주소")
+	fs.StringVar(&o.otaTokenFile, "ota-token-file", "", "OTA 관리자 토큰 파일 (필수)")
+	fs.StringVar(&o.grafanaURL, "grafana-url", def.GrafanaURL, "Grafana 주소")
+	fs.StringVar(&o.grafanaTokenFile, "grafana-token-file", "", "Grafana 서비스 계정 토큰 파일. 비면 핀을 남기지 않는다")
+	fs.StringVar(&o.envFile, "env-file", def.EnvFile, "차량 컨테이너 env 파일")
+	fs.StringVar(&o.pinnedAddress, "pinned-address", "", "OTA 서버·CDN 이름에 고정할 주소(앱의 접속 주소 고정). 비면 io에서 푼 주소")
+	fs.StringVar(&o.images.Agent, "agent-image", def.AgentImage, "태그 없는 차량 에이전트 이미지")
+	fs.StringVar(&o.images.DockerCLI, "docker-cli-image", def.DockerCLIImage, "볼륨 읽기·타이머에 쓰는 docker CLI 이미지")
+	fs.StringVar(&o.images.Netshoot, "netshoot-image", def.NetshootImage, "장애 주입(tc)에 쓰는 이미지")
+	fs.BoolVar(&o.showVersion, "version", false, "버전을 찍고 끝낸다")
+	if err := fs.Parse(args); err != nil || o.showVersion {
+		return o, err
+	}
+	if err := checkLoopback(o.listen); err != nil {
+		return o, err
+	}
+	if o.otaTokenFile == "" {
+		return o, errors.New("-ota-token-file이 필요합니다")
+	}
+	return o, nil
+}
+
+// checkLoopback은 API를 로컬 주소에만 여는지 본다. API에 인증이 없어 바깥 주소로 열면 안 된다.
+func checkLoopback(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("-listen %q: %w", addr, err)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("-listen %q: 로컬 주소(127.0.0.1, ::1, localhost)에만 열 수 있습니다. 바깥에서는 SSH 터널로 붙습니다", addr)
+}
+
+// readSecret은 비밀값 파일의 첫 내용을 읽는다. path가 비면 빈 문자열이다.
+func readSecret(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("실행 서버 종료", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	o, err := parseFlags(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if o.showVersion {
+		fmt.Println(version)
+		return nil
+	}
+	otaToken, err := readSecret(o.otaTokenFile)
+	if err != nil {
+		return fmt.Errorf("OTA 토큰 읽기: %w", err)
+	}
+	if otaToken == "" {
+		return errors.New("OTA 토큰 파일이 비어 있습니다")
+	}
+	grafanaToken, err := readSecret(o.grafanaTokenFile)
+	if err != nil {
+		return fmt.Errorf("Grafana 토큰 읽기: %w", err)
+	}
+	cfg := runserver.Config{OTAURL: o.otaURL, OTAAdminToken: otaToken, GrafanaURL: o.grafanaURL, GrafanaToken: grafanaToken}
+
+	// io 안에서 돌므로 SSH 없이 docker를 바로 부른다.
+	runner := remote.Local{}
+	m := &fleet.Manager{Runner: runner, Images: o.images, EnvFile: o.envFile, PinnedAddress: o.pinnedAddress}
+	executor := &runserver.ScenarioExecutor{Deps: runserver.NewScenarioDeps(cfg, m.Status), Fleet: m, GrafanaURL: o.grafanaURL}
+	q, err := runqueue.Open(o.dataDir, executor)
+	if err != nil {
+		return fmt.Errorf("작업 폴더 열기: %w", err)
+	}
+	api := &runapi.Server{
+		Queue: q, Control: executor, Fleet: m,
+		Faults: faults.Injector{Runner: runner, Netshoot: o.images.Netshoot}, Version: version,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	ln, err := net.Listen("tcp", o.listen)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: api.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	queued := make(chan struct{})
+	go func() { q.Run(ctx); close(queued) }()
+	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "")
+
+	select {
+	case <-ctx.Done():
+	case err := <-served:
+		stop()
+		<-queued
+		return err
+	}
+	slog.Info("끝내는 중 · 돌던 작업은 다시 뜨면 이어 감")
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	err = srv.Shutdown(sctx)
+	<-queued
+	return err
+}
