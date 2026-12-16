@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "fleets": [
+    {
+      "id": "fleet-five-models",
+      "title": "FiveModels",
+      "region": "KR",
+      "models": [
+        {"model": "SONATA", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]},
+        {"model": "AVANTE", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]},
+        {"model": "GRANDEUR", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]},
+        {"model": "TUCSON", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]},
+        {"model": "CASPER", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]}
+      ],
+      "launch": {"agentVersion": "1.4.0", "checkInInterval": 60, "ratePerSecond": 20, "phases": 4, "phaseLoadPercent": 70, "memoryMb": 64, "cpus": 0.1}
+    },
+    {
+      "id": "fleet-porter",
+      "title": "Porter",
+      "region": "KR",
+      "models": [
+        {"model": "PORTER", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]}
+      ],
+      "launch": {"agentVersion": "1.4.0", "checkInInterval": 60, "ratePerSecond": 20, "phases": 4, "phaseLoadPercent": 70, "memoryMb": 64, "cpus": 0.1}
+    }
+  ]
+}
