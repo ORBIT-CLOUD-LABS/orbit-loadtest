@@ -174,7 +174,14 @@ sudo systemctl restart orbit-runserver
 
 ### 갱신
 
-설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다.
+설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. unit이 `LoadCredential`로 읽는 파일이 없으면 systemd가 서비스를 띄우지 않으므로, 자동 회차(#104) 전에 설치한 io는 unit을 바꾸기 전에 빈 파일이라도 만들어 둔다.
+
+```bash
+# 자동 회차(#104) 전에 설치한 io에서 unit을 바꿀 때만
+for f in vault-secret-id cdn-edge-token; do
+  sudo test -e /etc/orbit-loadtest/$f || sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/$f
+done
+```
 
 ```bash
 sudo install -m 0755 /tmp/orbit-runserver /usr/local/bin/orbit-runserver
