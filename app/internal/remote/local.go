@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/proc"
 )
@@ -14,9 +15,14 @@ import (
 // SSH 없이 docker 등을 부를 때 쓴다. 스크립트는 SSH와 같게 표준 입력으로 넘긴다.
 type Local struct{}
 
+// localWaitDelay는 ctx가 끝나 sh를 죽인 뒤 출력 파이프가 닫히기를 기다리는 시간이다.
+const localWaitDelay = 5 * time.Second
+
 func (Local) command(ctx context.Context, script string) *exec.Cmd {
 	cmd := proc.CommandContext(ctx, "sh", "-s")
 	cmd.Stdin = strings.NewReader(script)
+	// ctx가 끝나 sh를 죽여도 sh가 띄운 docker 등이 출력 파이프를 쥐고 있으면 Wait가 끝나지 않는다.
+	cmd.WaitDelay = localWaitDelay
 	return cmd
 }
 

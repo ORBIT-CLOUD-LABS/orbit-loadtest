@@ -264,12 +264,36 @@ func (s *Server) injectFault(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
+	snap, err := s.Fleet.Status(ctx)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Errorf("io 차량 현황 읽기 실패: %w", err))
+		return
+	}
+	if err := checkVehicles(snap, req.IDs); err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
 	ok, failed, err := s.Faults.Run(ctx, script)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, FaultResult{OK: ok, Failed: failed})
+}
+
+// checkVehicles는 ids가 모두 io 차량 현황에 있는 차량인지 본다. 앱이 만든(orbit.loadtest=1) 차량이
+// 아닌 컨테이너의 네트워크에 장애를 걸지 않게 한다.
+func checkVehicles(snap fleet.Snapshot, ids []string) error {
+	known := make(map[string]bool, len(snap.Vehicles))
+	for _, v := range snap.Vehicles {
+		known[v.ID] = true
+	}
+	for _, id := range ids {
+		if !known[id] {
+			return fmt.Errorf("io 차량 현황에 없는 차량입니다: %q", id)
+		}
+	}
+	return nil
 }
 
 func jobID(w http.ResponseWriter, r *http.Request) (int64, bool) {

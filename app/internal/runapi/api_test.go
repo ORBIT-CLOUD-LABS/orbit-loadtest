@@ -53,7 +53,7 @@ func (c *fakeControl) StartNext(_ context.Context, force bool) error {
 type fakeFleet struct{}
 
 func (fakeFleet) Status(context.Context) (fleet.Snapshot, error) {
-	return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{{ID: "v1"}}}, nil
+	return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{{ID: "v1"}, {ID: "v2"}}}, nil
 }
 
 // fakeRunner는 받은 스크립트를 남기고, 차량마다 ok로 답한다.
@@ -234,7 +234,7 @@ func TestFleetAndHealth(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	var snap fleet.Snapshot
 	require.NoError(t, json.Unmarshal(b, &snap))
-	assert.Len(t, snap.Vehicles, 1)
+	assert.Len(t, snap.Vehicles, 2)
 }
 
 func TestInjectFault(t *testing.T) {
@@ -256,4 +256,7 @@ func TestInjectFault(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, res.StatusCode)
 	res, _ = f.do(t, "POST", "/v1/faults", FaultRequest{Action: FaultNetem, IDs: []string{"v1"}})
 	assert.Equal(t, http.StatusBadRequest, res.StatusCode, "netem 값이 모두 0이면 거절한다")
+	res, _ = f.do(t, "POST", "/v1/faults", FaultRequest{Action: FaultClearNetem, IDs: []string{"v1", "other-container"}})
+	assert.Equal(t, http.StatusBadRequest, res.StatusCode, "io 차량 현황에 없는 컨테이너는 거절한다")
+	assert.Len(t, f.runner.scripts, 2, "거절한 요청은 io에서 실행하지 않는다")
 }

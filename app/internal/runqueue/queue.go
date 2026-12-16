@@ -55,7 +55,7 @@ func (j Job) Finished() bool {
 type Executor interface {
 	// Execute는 run의 작업을 끝까지 돌린다. run.Resumed면 앞서 돌다 멈춘 작업이라 run.LoadState로 이어 간다.
 	// ctx가 ErrCanceled로 끝나면 작업을 정리(취소)하고 돌아온다. 다른 이유(서버 종료)로 끝나면
-	// 정리하지 않고 상태만 남긴 채 돌아온다. 다음에 서버가 뜨면 이어 간다.
+	// 정리하지 않고 상태만 남긴 채 ctx.Err()를 돌려준다. 다음에 서버가 뜨면 이어 간다.
 	Execute(ctx context.Context, run *Run) error
 }
 
@@ -321,7 +321,8 @@ func (q *Queue) execute(ctx, jctx context.Context, j Job, resumed bool) {
 	defer q.mu.Unlock()
 	q.cancel(nil)
 	q.running, q.cancel = 0, nil
-	if !canceled && ctx.Err() != nil {
+	// 서버 종료로 끊긴 작업(ctx 에러로 돌아옴)만 이어 가게 남긴다. 그 밖의 에러나 성공은 종료 중이어도 끝낸다.
+	if !canceled && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		q.log(j.ID, "서버 종료 · 다시 뜨면 이어 감")
 		return
 	}

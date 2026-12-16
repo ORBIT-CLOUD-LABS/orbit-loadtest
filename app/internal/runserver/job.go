@@ -82,7 +82,11 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	defer e.setCurrent(nil)
 
 	if !run.Resumed {
-		if err := r.Start(ctx, job.File, job.Scenario); err != nil {
+		// 캠페인 등록 도중 취소·종료로 끊기면 등록한 캠페인을 되돌리지 못하고 남으므로 끝까지 마친다.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tickTimeout)
+		err := r.Start(sctx, job.File, job.Scenario)
+		cancel()
+		if err != nil {
 			return err
 		}
 	}
@@ -114,7 +118,8 @@ func (e *ScenarioExecutor) wait(ctx context.Context, r *scenario.Runner) error {
 			}
 			return nil
 		case <-t.C:
-			tctx, cancel := context.WithTimeout(ctx, tickTimeout)
+			// 다음 단계 캠페인 등록 도중 끊기지 않게 취소·종료와 떼어 둔다(Start와 같은 이유).
+			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tickTimeout)
 			r.Tick(tctx)
 			cancel()
 		}
