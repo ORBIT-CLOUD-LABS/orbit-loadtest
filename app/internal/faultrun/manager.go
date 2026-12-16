@@ -298,12 +298,18 @@ func (m *Manager) markDetected(id int64, f faults.InfraFault, s, base Snapshot, 
 func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	rec, _ := m.get(id)
 	// 핀을 먼저 남긴다. 기록이 끝나면 기다리던 쪽(Wait)이 바로 다음으로 넘어가기 때문이다.
-	finish := func(at time.Time) {
-		m.pin(rec, f, "복구 끝", at)
-		m.update(id, func(r *Record) { r.State, r.Recovered = StateDone, at })
+	// moved는 VIP 주인이 넣기 전과 달라진 채 돌아온 쌍이다(nopreempt). 핀과 기록지 비고에 남긴다.
+	finish := func(at time.Time, moved string) {
+		m.pinNote(rec, f, "복구 끝", moved, at)
+		m.update(id, func(r *Record) {
+			r.State, r.Recovered = StateDone, at
+			if moved != "" {
+				r.Note = joinNote(r.Note, moved)
+			}
+		})
 	}
 	if rec.Baseline == nil {
-		finish(m.now())
+		finish(m.now(), "")
 		return
 	}
 	settle := m.Settle
@@ -319,7 +325,7 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 		case err != nil:
 			last = "감지 신호를 읽지 못함: " + err.Error()
 		case s.Restored(*rec.Baseline):
-			finish(at)
+			finish(at, s.vipMoved(*rec.Baseline))
 			return
 		default:
 			last = s.diff(*rec.Baseline)
@@ -493,12 +499,17 @@ func (m *Manager) read(ctx context.Context, f faults.InfraFault) (Snapshot, erro
 
 // pin은 단계 핀을 at 시각에 남긴다. 기록지 시각과 핀 시각이 같다. 실패해도 장애 흐름은 이어 간다.
 func (m *Manager) pin(rec Record, f faults.InfraFault, step string, at time.Time) {
+	m.pinNote(rec, f, step, "", at)
+}
+
+// pinNote는 pin에 덧붙일 말(note)을 함께 적는다. note가 비면 pin과 같다.
+func (m *Manager) pinNote(rec Record, f faults.InfraFault, step, note string, at time.Time) {
 	if m.Pin == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.base), pinTimeout)
 	defer cancel()
-	if err := m.Pin(ctx, faults.PinCategory(f.Target.Pair), rec.pinText(step), at); err != nil {
+	if err := m.Pin(ctx, faults.PinCategory(f.Target.Pair), rec.pinText(step, note), at); err != nil {
 		slog.Warn("인프라 장애 핀 실패", "id", rec.ID, "step", step, "err", err)
 	}
 }
