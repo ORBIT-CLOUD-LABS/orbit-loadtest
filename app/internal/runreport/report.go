@@ -80,7 +80,7 @@ func (r Report) Markdown() string {
 		b.WriteString("이 구간에 실행 서버가 넣은 인프라 장애 없음. 복구 시간은 구간에 울린 알림의 감지~해제로 잰다.\n")
 	} else {
 		b.WriteString(FaultSheetMarkdown(r.Faults, r.Generated.Location()))
-		b.WriteString("\n감지는 VIP 주인(`orbit_vip_owner`)·파드 수가 처음 바뀐 시각, 복구 끝은 둘 다 넣기 전으로 돌아온 시각이다. 복구까지는 복구 시작~복구 끝이다(정해 둔 장애 길이는 빠진다).\n")
+		b.WriteString("\n감지는 VIP 주인(`orbit_vip_owner`)·파드 수가 처음 바뀐 시각, 복구 끝은 VIP 주인이 하나이고 쌍의 노드가 모두 다시 읽히며 파드 수가 넣기 전 수 이상으로 돌아온 시각이다(nopreempt 쌍은 주인이 바뀐 채 끝나고 비고에 남는다). 복구까지는 복구 시작~복구 끝이다(정해 둔 장애 길이는 빠진다).\n")
 	}
 
 	b.WriteString("\n## 유실 대조 (캠페인 통계 API)\n\n")
