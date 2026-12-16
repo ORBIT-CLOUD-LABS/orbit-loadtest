@@ -1,0 +1,37 @@
+# io 부하 시험 실행 서버. 설치·갱신 절차는 docs/io-setup.md "실행 서버".
+[Unit]
+Description=orbit-loadtest run server
+Documentation=https://github.com/ORBIT-CLOUD-LABS/orbit-loadtest/blob/develop/docs/io-setup.md
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+User=orbit-runserver
+Group=orbit-runserver
+# 차량 컨테이너를 다루고 env 파일(root:docker 0640)을 읽는다.
+SupplementaryGroups=docker
+# 토큰은 root만 읽는 파일에 두고, systemd가 이 서비스에만 넘긴다($CREDENTIALS_DIRECTORY).
+LoadCredential=ota-admin-token:/etc/orbit-loadtest/ota-admin-token
+LoadCredential=grafana-token:/etc/orbit-loadtest/grafana-token
+# 기본값을 바꿀 플래그(예: ORBIT_RUNSERVER_ARGS=-pinned-address 10.0.0.1)를 둔다. 없어도 된다.
+EnvironmentFile=-/etc/orbit-loadtest/runserver.env
+ExecStart=/usr/local/bin/orbit-runserver \
+  -data /var/lib/orbit-runserver \
+  -ota-token-file ${CREDENTIALS_DIRECTORY}/ota-admin-token \
+  -grafana-token-file ${CREDENTIALS_DIRECTORY}/grafana-token \
+  $ORBIT_RUNSERVER_ARGS
+# 작업·실행 상태·보고서를 /var/lib/orbit-runserver에 남긴다. 다시 떠도 이어 간다.
+StateDirectory=orbit-runserver
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=5s
+# SIGTERM을 받으면 돌던 작업을 그대로 두고 끝낸다(다시 뜨면 이어 감).
+TimeoutStopSec=30s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

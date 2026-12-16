@@ -128,6 +128,25 @@ func ParseSharedScenario(line string) *SharedScenario {
 	return &SharedScenario{ModTime: mod, Doc: json.RawMessage(doc)}
 }
 
+// SumBatches는 묶음 여러 개를 합친 현황이다. Name·AnnotationID는 비운다.
+func SumBatches(batches []BatchSummary) BatchSummary {
+	sum := BatchSummary{ByStatus: map[string]int{}, ByVersion: map[string]int{}, ByFailure: map[string]int{}}
+	for _, b := range batches {
+		sum.Total += b.Total
+		sum.Target += b.Target
+		sum.Running += b.Running
+		sum.Restarts += b.Restarts
+		sum.Succeeded += b.Succeeded
+		sum.Failed += b.Failed
+		for _, mm := range []struct{ to, from map[string]int }{{sum.ByStatus, b.ByStatus}, {sum.ByVersion, b.ByVersion}, {sum.ByFailure, b.ByFailure}} {
+			for k, v := range mm.from {
+				mm.to[k] += v
+			}
+		}
+	}
+	return sum
+}
+
 // ParseStatus는 StatusScript 출력을 읽는다.
 func ParseStatus(out string) Snapshot {
 	var (
