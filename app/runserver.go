@@ -18,7 +18,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
-// 실행 서버 요청에 쓰는 시간이다. 일시 중지·다음 단계·장애 주입은 서버가 OTA 서버·io를 부르므로
+// 실행 서버 요청에 쓰는 시간이다. 일시 중지·다음 단계는 서버가 OTA 서버·io를 부르므로
 // 서버 쪽 제한(2분)보다 조금 길게 둔다.
 const (
 	runServerReadTimeout    = 30 * time.Second
@@ -193,8 +193,16 @@ func (a *App) SubmitServerScenario(path string, s scenario.Scenario) (runqueue.J
 	if st := a.scenario.State(); st.Running && !st.Finished {
 		return runqueue.Job{}, errors.New("이 앱 안에서 돌고 있는 시나리오가 있습니다. 끝나거나 중지된 뒤 실행 서버에 넣습니다")
 	}
+	// 실행 서버를 쓰지 않는 다른 앱이 앱 안에서 돌리는 시나리오와 겹치지 않게 StartScenario와 같이 막는다.
+	snap, err := a.Status()
+	if err != nil {
+		return runqueue.Job{}, fmt.Errorf("io 현황 읽기 실패: %w", err)
+	}
+	if run, busy := othersRun(snap, scenarioOwner()); busy {
+		return runqueue.Job{}, fmt.Errorf("%s 앱에서 시나리오 '%s'를 실행 중입니다. 끝나거나 중지된 뒤 실행 서버에 넣습니다", run.Owner, run.Title())
+	}
 	var j runqueue.Job
-	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
+	err = a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
 		var err error
 		// 파일 경로는 이 컴퓨터 것이라 이름만 보낸다.
 		job := runserver.ScenarioJob{File: filepath.Base(path), Scenario: s}
@@ -227,10 +235,10 @@ func (a *App) CancelServerJob(id int64) error {
 	})
 }
 
-// serverFault는 지연·손실 장애를 실행 서버에 맡긴다.
+// serverFault는 지연·손실 장애를 실행 서버에 맡긴다. 서버 쪽 제한(runapi.FaultTimeout)보다 조금 길게 기다린다.
 func (a *App) serverFault(req runapi.FaultRequest) (FaultResult, error) {
 	var r runapi.FaultResult
-	err := a.withRunServer(runServerControlTimeout, func(ctx context.Context, cl *runclient.Client) error {
+	err := a.withRunServer(runapi.FaultTimeout+time.Minute, func(ctx context.Context, cl *runclient.Client) error {
 		var err error
 		r, err = cl.Fault(ctx, req)
 		return err
