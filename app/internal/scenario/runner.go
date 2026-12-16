@@ -73,22 +73,24 @@ type State struct {
 
 // PhaseState는 단계 하나의 진행이다.
 type PhaseState struct {
-	Index          int           `json:"index"`
-	Version        string        `json:"version"`
-	Status         string        `json:"status"`
-	RegisteredAt   time.Time     `json:"registeredAt,omitzero"`
-	StartAt        time.Time     `json:"startAt,omitzero"`
-	DoneAt         time.Time     `json:"doneAt,omitzero"`
-	Campaigns      []CampaignRef `json:"campaigns,omitempty"`
-	Total          int           `json:"total"`
-	Done           int           `json:"done"`
-	ByModel        []ModelCount  `json:"byModel"`
-	Succeeded      int64         `json:"succeeded"`
-	Failed         int64         `json:"failed"`
-	RemindersSent  []bool        `json:"remindersSent,omitempty"`
-	PinsSent       []bool        `json:"pinsSent,omitempty"`
-	LastProgress   int           `json:"lastProgress"`
-	LastProgressAt time.Time     `json:"lastProgressAt,omitzero"`
+	Index        int           `json:"index"`
+	Version      string        `json:"version"`
+	Status       string        `json:"status"`
+	RegisteredAt time.Time     `json:"registeredAt,omitzero"`
+	StartAt      time.Time     `json:"startAt,omitzero"`
+	DoneAt       time.Time     `json:"doneAt,omitzero"`
+	Campaigns    []CampaignRef `json:"campaigns,omitempty"`
+	Total        int           `json:"total"`
+	Done         int           `json:"done"`
+	// Off는 대상 가운데 꺼진 차량 수다. Total·Done에는 들지 않는다. 진행 중일 때만 갱신한다.
+	Off            int          `json:"off"`
+	ByModel        []ModelCount `json:"byModel"`
+	Succeeded      int64        `json:"succeeded"`
+	Failed         int64        `json:"failed"`
+	RemindersSent  []bool       `json:"remindersSent,omitempty"`
+	PinsSent       []bool       `json:"pinsSent,omitempty"`
+	LastProgress   int          `json:"lastProgress"`
+	LastProgressAt time.Time    `json:"lastProgressAt,omitzero"`
 }
 
 // CampaignRef는 실행기가 등록한 캠페인이다.
@@ -292,7 +294,19 @@ func vehiclesOf(s Scenario, snap fleet.Snapshot) []fleet.VehicleStatus {
 	return out
 }
 
-// progress는 version 이상인 차량 수를 차종별로 센다.
+// online은 켜져 있는(체크인할 수 있는) 차량이다. 꺼진 차량은 캠페인을 받지 못하고,
+// 다시 켜지면 그때 활성 캠페인을 받으므로 진행률·다음 단계 조건에서 뺀다.
+func online(vs []fleet.VehicleStatus) []fleet.VehicleStatus {
+	var out []fleet.VehicleStatus
+	for _, v := range vs {
+		if v.Container == "running" || v.Container == "restarting" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// progress는 version 이상인 차량 수를 차종별로 센다. vs는 켜진 차량만 넘긴다.
 func progress(s Scenario, vs []fleet.VehicleStatus, version string) (done, total int, by []ModelCount) {
 	idx := map[string]int{}
 	for _, m := range s.Models {
@@ -328,19 +342,25 @@ func (r *Runner) Tick(ctx context.Context) {
 	now := r.deps.Now()
 	s := r.st.Scenario
 	vs := vehiclesOf(s, snap)
+	on := online(vs)
+	off := len(vs) - len(on)
 
 	cur := -1
 	for i := range r.st.Phases {
 		p := &r.st.Phases[i]
-		p.Done, p.Total, p.ByModel = progress(s, vs, p.Version)
+		p.Done, p.Total, p.ByModel = progress(s, on, p.Version)
 		if p.Status == PhaseRunning {
 			cur = i
 			if p.Done > p.LastProgress {
 				p.LastProgress, p.LastProgressAt = p.Done, now
 			}
+			if p.Off != off {
+				r.logf("%d단계 꺼진 차량 %d대 · 진행률에서 뺌", i+1, off)
+			}
+			p.Off = off
 			if p.Total > 0 && p.Done >= p.Total {
 				p.Status, p.DoneAt = PhaseDone, now
-				r.logf("%d단계 완료 · %d대 · %s", i+1, p.Total, dur(now.Sub(p.StartAt)))
+				r.logf("%d단계 완료 · 켜진 차량 %d대 · 꺼진 차량 %d대 · %s", i+1, p.Total, off, dur(now.Sub(p.StartAt)))
 			}
 		}
 	}

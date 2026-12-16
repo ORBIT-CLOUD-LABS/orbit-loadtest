@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +175,33 @@ func TestRunnerPhases(t *testing.T) {
 	st = e.runner.State()
 	assert.True(t, st.Finished)
 	assert.False(t, st.Running)
+}
+
+// 꺼진 차량은 캠페인을 받지 못하므로 진행률에서 빼고, 켜진 차량이 다 받으면 단계가 끝난다.
+func TestRunnerCountsOnlineVehicles(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.snap.Vehicles[8].Container = "exited"
+	e.snap.Vehicles[9].Container = "exited"
+	e.upgrade(8, "1.1.0")
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, 8, st.Phases[0].Total)
+	assert.Equal(t, 2, st.Phases[0].Off)
+	assert.Equal(t, PhaseDone, st.Phases[0].Status)
+	assert.True(t, logHas(st, "1단계 완료 · 켜진 차량 8대 · 꺼진 차량 2대"))
+}
+
+func logHas(st State, text string) bool {
+	for _, l := range st.Log {
+		if strings.Contains(l.Text, text) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestRunnerAutoPauseAndStop(t *testing.T) {
