@@ -42,6 +42,12 @@ type Analyst interface {
 	Analyze(ctx context.Context, runID string, jobID int64) error
 }
 
+// FaultGate는 인프라 장애 자동 복구(faultrun.Manager)의 막힘 상태다.
+type FaultGate interface {
+	// Blocked는 복구에 실패해 다음 장애를 막고 있는 장애가 있으면 그 설명이다. 없으면 빈 문자열이다.
+	Blocked() string
+}
+
 // Scheduler는 일정이다. Run 하나가 회차를 넣고, API는 Enable·Disable·Status로 다룬다.
 type Scheduler struct {
 	Config  Config
@@ -59,9 +65,9 @@ type Scheduler struct {
 	// Advisor가 nil이면 복구를 고를 수 없어 일정을 멈추고 사람을 부른다.
 	Advisor  recovery.Advisor
 	Recovery recovery.Executor
-	// FaultsReady는 실행기에 장애 넣기·자동 복구(runserver.ScenarioExecutor.Faults)가 연결됐는지다.
-	// 거짓이면 장애가 있는 계획은 실행기가 시작하지 않아 작업이 실패하므로, 큐에 넣지 않고 rejected로 옮긴다.
-	FaultsReady bool
+	// Faults는 실행기에 연결된 인프라 장애 자동 복구(runserver.ScenarioExecutor.Faults, faultrun)의 상태다.
+	// nil이면 장애가 있는 계획은 실행기가 시작하지 않아 작업이 실패하므로, 큐에 넣지 않고 rejected로 옮긴다.
+	Faults FaultGate
 	// Report는 복구 흐름이 회차 보고서에 한 줄을 더한다. nil이면 더하지 않는다.
 	Report func(ctx context.Context, runID, line string) error
 	// Pins는 휴지·복구 핀을 남긴다. nil이면 남기지 않는다.
@@ -250,6 +256,13 @@ func (s *Scheduler) step(ctx context.Context) {
 	if s.stopped(ctx) {
 		return
 	}
+	if s.Faults != nil {
+		if why := s.Faults.Blocked(); why != "" {
+			s.block(ctx, "복구에 실패한 인프라 장애가 있어 새 회차를 시작하지 않습니다. 대상을 확인하고 "+
+				"POST /v1/infra-faults/retry 또는 /dismiss로 푼 뒤 이어 갑니다: "+why, true)
+			return
+		}
+	}
 	if busy := slices.ContainsFunc(s.Queue.Jobs(), func(j runqueue.Job) bool { return !j.Finished() }); busy {
 		s.block(ctx, "큐에 다른 작업이 있어 끝나기를 기다립니다", false)
 		return
@@ -382,9 +395,17 @@ func (s *Scheduler) nextStanding(ctx context.Context, st State) (round, bool) {
 		s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, err))
 		return round{}, false
 	}
-	if r.job.Fault != nil && !s.FaultsReady {
-		s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, runserver.ErrNoFaults))
-		return round{}, false
+	if f := r.job.Fault; f != nil {
+		var why error
+		if s.Faults == nil {
+			why = runserver.ErrNoFaults
+		} else if p, ok := catalog.FindPart(f.Part); !ok || p.Kind != catalog.PartInfraFault {
+			why = fmt.Errorf("장애 부품 %s는 인프라 장애가 아니라 일정이 아직 넣지 못합니다", f.Part)
+		}
+		if why != nil {
+			s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, why))
+			return round{}, false
+		}
 	}
 	r.sub = pf.sub
 	return r, true

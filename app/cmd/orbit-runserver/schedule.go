@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleetlayout"
@@ -31,15 +32,20 @@ type scheduleDeps struct {
 	runner remote.Runner
 	queue  *runqueue.Queue
 	notify func(ctx context.Context, msg string) error
-	// faults는 실행기에 장애 넣기·자동 복구가 연결됐는지다. 아니면 장애가 있는 계획은 rejected로 옮긴다.
-	faults bool
+	// infra는 인프라 복구 짝을 부르는 astra 장애 스크립트 접속이다.
+	infra faults.InfraSSH
+	// faults는 인프라 장애 자동 복구다. nil이면(장애 스크립트 키 없음) 장애가 있는 계획은 rejected로 옮긴다.
+	faults *faultrun.Manager
 }
 
 // newScheduler는 서버 안 일정을 만든다. 설정 파일이 없으면 상태 조회만 되고 켤 수 없는 일정이다.
-// 장애 넣기·자동 복구(#98)와 Claude 호출(#108)은 아직 연결하지 않는다. 그때까지 장애가 있는 계획은
-// 실행기가 시작하지 않고, 휴지 동안 잔잔해지지 않은 상시 시험 회차는 복구를 고르지 못해 일정을 멈춘다.
+// Claude 호출(#108)은 아직 연결하지 않는다. 그때까지 휴지 동안 잔잔해지지 않은 상시 시험 회차는
+// 복구를 고르지 못해 상시 시험을 멈춘다.
 func newScheduler(path, dataDir string, d scheduleDeps) (*schedule.Scheduler, error) {
-	s := &schedule.Scheduler{Queue: d.queue, Notify: d.notify, FaultsReady: d.faults}
+	s := &schedule.Scheduler{Queue: d.queue, Notify: d.notify}
+	if d.faults != nil {
+		s.Faults = faultGate{d.faults}
+	}
 	if path != "" {
 		c, err := schedule.LoadConfig(path)
 		if err != nil {
@@ -84,7 +90,7 @@ func wireSchedule(s *schedule.Scheduler, c schedule.Config, d scheduleDeps) erro
 	}
 	s.Recovery = recovery.Actions{
 		Infra: func(ctx context.Context, command string) error {
-			_, err := d.runner.Run(ctx, faults.InfraScript(strings.Fields(command)...))
+			_, err := d.runner.Run(ctx, d.infra.Script(strings.Fields(command)...))
 			return err
 		},
 		DeactivateCampaign: func(ctx context.Context, name string) error { return deactivateByName(ctx, otaClient, name) },

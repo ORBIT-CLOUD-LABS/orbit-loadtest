@@ -14,8 +14,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
 // RemoteAddr는 io에서 본 실행 서버 주소다(orbit-runserver -listen 기본값).
@@ -118,6 +120,41 @@ func (c *Client) Fault(ctx context.Context, req runapi.FaultRequest) (runapi.Fau
 	var r runapi.FaultResult
 	err := c.do(ctx, http.MethodPost, "/v1/faults", req, &r)
 	return r, err
+}
+
+// InfraStatus는 지금 인프라 장애, 다음 장애를 막고 있는 장애, 최근 기록이다.
+func (c *Client) InfraStatus(ctx context.Context) (faultrun.Status, error) {
+	var s faultrun.Status
+	err := c.do(ctx, http.MethodGet, "/v1/infra-faults", nil, &s)
+	return s, err
+}
+
+// InjectInfra는 인프라 장애를 넣는다. 길이 뒤 복구는 실행 서버가 이어 간다.
+func (c *Client) InjectInfra(ctx context.Context, req runapi.InfraFaultRequest) (faultrun.Record, error) {
+	var r faultrun.Record
+	err := c.do(ctx, http.MethodPost, "/v1/infra-faults", req, &r)
+	return r, err
+}
+
+// RetryInfra는 복구에 실패한 인프라 장애의 복구를 다시 부른다.
+func (c *Client) RetryInfra(ctx context.Context) (faultrun.Record, error) {
+	var r faultrun.Record
+	err := c.do(ctx, http.MethodPost, "/v1/infra-faults/retry", nil, &r)
+	return r, err
+}
+
+// DismissInfra는 복구에 실패한 인프라 장애를 확인 처리해 다음 장애를 다시 받게 한다.
+func (c *Client) DismissInfra(ctx context.Context) (faultrun.Record, error) {
+	var r faultrun.Record
+	err := c.do(ctx, http.MethodPost, "/v1/infra-faults/dismiss", nil, &r)
+	return r, err
+}
+
+// InfraSheet는 장애 기록지 전체(넣은 순서)다. 표는 runreport.FaultSheetCSV·FaultSheetMarkdown으로 만든다.
+func (c *Client) InfraSheet(ctx context.Context) ([]runreport.FaultRecord, error) {
+	var recs []runreport.FaultRecord
+	err := c.do(ctx, http.MethodGet, "/v1/infra-faults/sheet", nil, &recs)
+	return recs, err
 }
 
 func jobPath(id int64, suffix string) string {

@@ -19,8 +19,11 @@ LoadCredential=vault-secret-id:/etc/orbit-loadtest/vault-secret-id
 LoadCredential=cdn-edge-token:/etc/orbit-loadtest/cdn-edge-token
 # 회차 판정 요약을 보낼 Discord 웹훅 URL(#106). 보내지 않으려면 빈 파일로 둔다.
 LoadCredential=discord-webhook-url:/etc/orbit-loadtest/discord-webhook-url
+# 인프라 장애 자동 복구(#98): astra 장애 스크립트 전용 개인키. 빈 파일이면 인프라 장애를 받지 않는다.
+LoadCredential=orbit-fault-key:/etc/orbit-loadtest/orbit-fault-key
 # 기본값을 바꿀 플래그를 둔다. 자동 회차를 쓰려면 -vault-role-id <role id>를, 합격 기준을 쓰려면
-# -criteria-file /etc/orbit-loadtest/criteria.json을 ORBIT_RUNSERVER_ARGS에 넣는다.
+# -criteria-file /etc/orbit-loadtest/criteria.json을, 인프라 장애를 쓰려면 -fault-host <astra 주소>를
+# ORBIT_RUNSERVER_ARGS에 넣는다.
 EnvironmentFile=-/etc/orbit-loadtest/runserver.env
 ExecStart=/usr/local/bin/orbit-runserver \
   -data /var/lib/orbit-runserver \
@@ -29,6 +32,7 @@ ExecStart=/usr/local/bin/orbit-runserver \
   -vault-secret-id-file ${CREDENTIALS_DIRECTORY}/vault-secret-id \
   -cdn-edge-token-file ${CREDENTIALS_DIRECTORY}/cdn-edge-token \
   -discord-webhook-file ${CREDENTIALS_DIRECTORY}/discord-webhook-url \
+  -fault-key-file ${CREDENTIALS_DIRECTORY}/orbit-fault-key \
   $ORBIT_RUNSERVER_ARGS
 # 작업·실행 상태·보고서를 /var/lib/orbit-runserver에 남긴다. 다시 떠도 이어 간다.
 StateDirectory=orbit-runserver

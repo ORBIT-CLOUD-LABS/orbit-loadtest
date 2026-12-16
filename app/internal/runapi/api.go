@@ -1,5 +1,6 @@
 // Package runapi는 io 실행 서버의 HTTP API다. 작업 큐(넣기·취소·상태·로그·보고서), 돌고 있는
-// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황, 장애 주입, 서버 안 일정(켜기·끄기·상태)을 JSON으로 연다.
+// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황, 장애 주입, 인프라 장애 자동 복구·기록지,
+// 서버 안 일정(켜기·끄기·상태)을 JSON으로 연다.
 // 인증이 없으므로 io의 로컬 주소에만 열고, 바깥에서는 SSH 터널로 붙는다(cmd/orbit-runserver).
 package runapi
 
@@ -60,6 +61,8 @@ type Server struct {
 	Reports ReportBuilder
 	Fleet   FleetStatus
 	Faults  faults.Injector
+	// Infra가 nil이면 인프라 장애 요청에 503으로 답한다(장애 스크립트 키 없음).
+	Infra InfraFaults
 	// Schedule은 서버 안 일정이다. nil이면 일정 API는 503이다.
 	Schedule Schedule
 	// Version은 실행 서버 버전이다. 앱이 맞는 서버인지 볼 때 쓴다.
@@ -87,6 +90,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/jobs/{id}/verdict", s.jobFile(s.queueFile(runserver.VerdictFile), "text/markdown; charset=utf-8"))
 	mux.HandleFunc("GET /v1/jobs/{id}/verdict.json", s.jobFile(s.queueFile(runserver.VerdictJSONFile), "application/json"))
 	mux.HandleFunc("GET /v1/jobs/{id}/range", s.jobFile(s.queueFile(runserver.RangeFile), "text/markdown; charset=utf-8"))
+	mux.HandleFunc("GET /v1/jobs/{id}/faults.csv", s.jobFile(s.queueFile(runserver.FaultsCSVFile), "text/csv; charset=utf-8"))
+	mux.HandleFunc("GET /v1/jobs/{id}/faults.md", s.jobFile(s.queueFile(runserver.FaultsFile), "text/markdown; charset=utf-8"))
 	mux.HandleFunc("POST /v1/jobs/{id}/report", s.rebuildReport)
 	mux.HandleFunc("POST /v1/jobs/{id}/pause", s.control(func(ctx context.Context, _ *http.Request) error { return s.Control.Pause(ctx) }))
 	mux.HandleFunc("POST /v1/jobs/{id}/resume", s.control(func(ctx context.Context, _ *http.Request) error { return s.Control.Resume(ctx) }))
@@ -95,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /v1/fleet", s.fleetStatus)
 	mux.HandleFunc("POST /v1/faults", s.injectFault)
+	s.infraRoutes(mux)
 	mux.HandleFunc("GET /v1/schedule", s.scheduleStatus)
 	mux.HandleFunc("POST /v1/schedule/on", s.scheduleOn)
 	mux.HandleFunc("POST /v1/schedule/off", s.scheduleOff)

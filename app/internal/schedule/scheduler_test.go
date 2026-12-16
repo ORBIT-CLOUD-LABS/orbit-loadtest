@@ -95,6 +95,10 @@ func (f *fakeFleets) Ensure(_ context.Context, id string, _ func(string, ...any)
 	return f.err
 }
 
+type fakeGate struct{ blocked string }
+
+func (g *fakeGate) Blocked() string { return g.blocked }
+
 type fakeAnalyst struct {
 	runIDs []string
 	err    error
@@ -132,8 +136,8 @@ func newRig(t *testing.T) *rig {
 	require.NoError(t, cat.Save(catPath))
 	r.s = &Scheduler{
 		Config: c, Queue: r.q, Catalog: cat, CatalogPath: catPath, Layout: l, Cluster: r.cluster, Fleets: r.fleets, Analyst: r.analyst,
-		FaultsReady: true,
-		Notify:      func(_ context.Context, msg string) error { r.sent = append(r.sent, msg); return nil },
+		Faults: &fakeGate{},
+		Notify: func(_ context.Context, msg string) error { r.sent = append(r.sent, msg); return nil },
 	}
 	require.NoError(t, r.s.Open(filepath.Join(dir, "state")))
 	return r
@@ -253,9 +257,26 @@ func TestOverLimitBaselineIsTurnedOff(t *testing.T) {
 	assert.Empty(t, r.fleets.ensured, "한도를 넘으면 묶음도 바꾸지 않는다")
 }
 
+func TestBlockedFaultRecoveryStopsNewRounds(t *testing.T) {
+	r := newRig(t)
+	gate := &fakeGate{blocked: "#3 rp-cdn-1 nginx 멈춤 복구 실패"}
+	r.s.Faults = gate
+	require.NoError(t, r.s.Enable(true, false))
+
+	r.step()
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+	assert.Len(t, r.sent, 1, "같은 이유는 한 번만 알린다")
+	assert.Contains(t, r.last(), "복구에 실패한 인프라 장애가 있어 새 회차를 시작하지 않습니다")
+
+	gate.blocked = ""
+	r.step()
+	assert.Len(t, r.q.Jobs(), 1)
+}
+
 func TestFaultPlanIsRejectedWithoutFaults(t *testing.T) {
 	r := newRig(t)
-	r.s.FaultsReady = false
+	r.s.Faults = nil
 	r.writePlan(t, "canary.json", canaryPlan)
 	require.NoError(t, r.s.Enable(false, true))
 

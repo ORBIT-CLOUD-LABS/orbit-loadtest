@@ -16,6 +16,8 @@ import (
 type Injector struct {
 	Runner   remote.Runner
 	Netshoot string
+	// Infra는 인프라 장애 스크립트에 붙는 방법이다. 빈 값이면 ~/.ssh/config의 FaultHost를 쓴다.
+	Infra InfraSSH
 	// Wait는 인프라 장애 길이를 기다린다. 비어 있으면 실제로 기다린다(시험에서 바꾼다).
 	Wait func(ctx context.Context, d time.Duration) error
 }

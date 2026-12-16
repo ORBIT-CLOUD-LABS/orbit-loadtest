@@ -134,7 +134,7 @@ function showTab(name) {
   $("#page-title").textContent = t.title;
   $("#campaign-seg").hidden = name !== "campaign";
   $("#head-launch").hidden = name !== "vehicles";
-  if (name === "faults") { updateFaultTarget(); if (!(vfCamps && vfCamps.length)) loadVerifyCampaigns(); if (!infraOpts.kinds.length) loadInfraOptions(); }
+  if (name === "faults") { updateFaultTarget(); if (!(vfCamps && vfCamps.length)) loadVerifyCampaigns(); if (!infraOpts.kinds.length) loadInfraOptions(); else refreshInfra(); }
   updatePageSub();
   hideHeatTip();
   $("main").scrollTop = 0;
@@ -1784,13 +1784,54 @@ $("#vf-apply").addEventListener("click", () => {
   });
 });
 
-// 인프라 장애: 종류·대상은 앱(catalog)이 준 목록만 고른다. 길이 뒤 복구까지 앱이 기다리고,
-// 진행 줄(넣음·핀·되돌림)은 이벤트로 받아 기록에 남긴다.
+// 인프라 장애: 종류·대상은 앱(catalog)이 준 목록만 고른다. 실행 서버 모드면 실행 서버가 길이 뒤 되돌리고,
+// 화면은 진행(감지·복구 시작·복구 끝)을 주기적으로 읽어 기록에 남기며 복구 실패를 경고한다.
+// 앱 직접 실행이면 길이 뒤 복구까지 앱이 기다리고, 진행 줄(넣음·핀·되돌림)은 이벤트로 받는다.
 var infraOpts = { kinds: [], targets: [] };
 async function loadInfraOptions() {
   try { infraOpts = await api().InfraFaultOptions(); } catch (e) { faultLog(`인프라 장애 목록: ${errText(e)}`, true); return; }
   $("#infra-kind").innerHTML = infraOpts.kinds.map((k) => `<option value="${esc(k.id)}">${esc(k.name)}</option>`).join("");
   renderInfraTargets();
+  refreshInfra();
+}
+
+// 실행 서버의 인프라 장애 진행을 읽는다. 진행 중이면 infraPollMs마다 다시 읽고, 단계가 바뀌면 기록에 남긴다.
+const infraPollMs = 5000;
+var infraSeen = {}, infraTimer = null, infraServer = false, infraActive = false;
+const infraStepText = { injected: "넣음 · 길이 기다림", recovering: "복구 시작", settling: "복구 짝 끝 · 원래대로 돌아오기 기다림" };
+function infraTime(t) { return t ? new Date(t).toLocaleTimeString() : "-"; }
+function infraSecs(from, to) { return from && to ? `${Math.round((new Date(to) - new Date(from)) / 1000)}초` : "-"; }
+function noteInfraChange(r) {
+  const prev = infraSeen[r.id];
+  infraSeen[r.id] = { state: r.state, detected: r.detected };
+  if (!prev) return;
+  if (r.detected && !prev.detected) faultLog(`인프라 ${r.label}: 감지됨 ${infraTime(r.detected)} (넣고 ${infraSecs(r.injected, r.detected)})`);
+  if (r.state === prev.state) return;
+  if (r.state === "done") faultLog(`인프라 ${r.label}: 복구 끝 ${infraTime(r.recovered)} (복구 시작부터 ${infraSecs(r.recoveryStarted, r.recovered)})`);
+  else if (r.state === "failed") { faultLog(`인프라 ${r.label}: 복구 실패 · ${r.error}`, true); toast(`인프라 장애 복구 실패: ${r.label}`, 6000, true); }
+  else if (infraStepText[r.state]) faultLog(`인프라 ${r.label}: ${infraStepText[r.state]}`);
+}
+async function refreshInfra() {
+  clearTimeout(infraTimer);
+  infraTimer = null;
+  let v;
+  try { v = await api().InfraFaultView(); } catch (e) { return faultLog(`인프라 장애 상태: ${errText(e)}`, true); }
+  infraServer = v.server;
+  $("#infra-recover").hidden = v.server;
+  $("#infra-export").hidden = !v.server;
+  if (!v.server) { $("#infra-warn").hidden = true; $("#infra-apply").disabled = false; return; }
+  if (v.error) {
+    // 잠깐 못 붙은 것일 수 있다. 진행 중이던 장애의 복구 실패를 놓치지 않게 다시 읽는다.
+    if (infraActive) infraTimer = setTimeout(refreshInfra, infraPollMs);
+    return faultLog(`인프라 장애 상태: ${v.error}`, true);
+  }
+  (v.recent || []).slice().reverse().forEach(noteInfraChange);
+  const b = v.blocked;
+  $("#infra-warn").hidden = !b;
+  if (b) $("#infra-warn-text").textContent = `${b.label}: ${b.error}`;
+  infraActive = !!v.active;
+  $("#infra-apply").disabled = !!(b || infraActive);
+  if (infraActive) infraTimer = setTimeout(refreshInfra, infraPollMs);
 }
 function infraKind() { return infraOpts.kinds.find((k) => k.id === $("#infra-kind").value); }
 function renderInfraTargets() {
@@ -1815,6 +1856,22 @@ $("#infra-apply").addEventListener("click", async () => {
   faultLog(`인프라 장애 ${label}: 진행 중…`);
   try { await api().InjectInfraFault(k.id, target, sec); } catch (e) { /* 오류 줄은 이벤트로 남는다 */ }
   finally { btn.disabled = false; }
+  if (infraServer) refreshInfra();
+});
+$("#infra-retry").addEventListener("click", async () => {
+  try { faultLog(`인프라: ${await api().RecoverInfraFault("", "")}`); } catch (e) { faultLog(`인프라 다시 복구: ${errText(e)}`, true); }
+  refreshInfra();
+});
+$("#infra-dismiss").addEventListener("click", async () => {
+  if (!(await ask("대상을 손으로 원래대로 돌려놓았나요? 확인하면 실행 서버가 다음 장애를 다시 받습니다.", "막힘 풀기"))) return;
+  try { faultLog(`인프라: ${await api().DismissInfraFault()}`); } catch (e) { faultLog(`인프라 막힘 풀기: ${errText(e)}`, true); }
+  refreshInfra();
+});
+$("#infra-export").addEventListener("click", async () => {
+  try {
+    const p = await api().ExportInfraSheet();
+    if (p) faultLog(`장애 기록지 저장: ${p} (같은 이름의 .md도)`);
+  } catch (e) { faultLog(`장애 기록지: ${errText(e)}`, true); }
 });
 $("#infra-recover").addEventListener("click", async () => {
   const k = infraKind(), target = $("#infra-target").value;
@@ -1824,6 +1881,7 @@ $("#infra-recover").addEventListener("click", async () => {
 });
 $("#infra-status").addEventListener("click", async () => {
   try { faultLog(`인프라 지금 장애: ${(await api().InfraFaultStatus()).replace(/\n/g, " · ")}`); } catch (e) { faultLog(`인프라 지금 장애: ${errText(e)}`, true); }
+  refreshInfra();
 });
 window.runtime.EventsOn("infra-fault:log", (l) => faultLog(l.text, l.err));
 

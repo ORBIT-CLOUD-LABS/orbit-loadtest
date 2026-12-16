@@ -372,14 +372,18 @@
       <div class="cols">
         <div class="col-main">
           <div class="card infra-box">
-            <div class="card-head"><h3>인프라</h3><span class="spacer"></span><button id="infra-status" class="link">지금 장애 확인</button></div>
-            <p class="muted small">io를 거쳐 astra의 장애 스크립트를 부릅니다. 목록에 있는 대상만 고를 수 있고, 한 번에 장애 하나만 넣습니다. 넣으면 Grafana 핀을 남기고 길이가 지나면 되돌립니다.</p>
+            <div class="card-head"><h3>인프라</h3><span class="spacer"></span><button id="infra-export" class="link">기록지 내보내기</button><button id="infra-status" class="link">지금 장애 확인</button></div>
+            <p class="muted small">io를 거쳐 astra의 장애 스크립트를 부릅니다. 목록에 있는 대상만 고를 수 있고, 한 번에 장애 하나만 넣습니다. 실행 서버 모드면 실행 서버가 길이 뒤 되돌리고 넣음·감지·복구 시작·복구 끝 핀과 장애 기록지를 남깁니다(앱을 닫아도 됨). 앱 직접 실행이면 앱이 되돌리고 넣을 때 핀 하나만 남깁니다.</p>
             <div class="grid">
               <label>종류 <select id="infra-kind"></select></label>
               <label>대상 <select id="infra-target"></select></label>
               <label>길이 (초) <input id="infra-duration" type="number" min="1" max="3600" value="60"></label>
             </div>
             <div class="row"><button id="infra-apply" class="danger-fill">넣기</button><button id="infra-recover">되돌리기</button></div>
+            <div id="infra-warn" class="infra-warn" hidden>
+              <p><b>복구 실패로 다음 장애를 막고 있습니다.</b> <span id="infra-warn-text"></span></p>
+              <div class="row"><button id="infra-retry">다시 복구</button><button id="infra-dismiss">손으로 되돌렸음 (막힘 풀기)</button></div>
+            </div>
           </div>
           <div class="card fault-target">
             <div class="card-head"><h3>대상</h3><span class="target-line">→ <b id="fault-target-count">0</b>대 <span id="fault-none" class="badge warn">대상 없음</span></span></div>

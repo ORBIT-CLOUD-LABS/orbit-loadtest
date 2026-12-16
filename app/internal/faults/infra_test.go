@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
 // scriptRunner는 받은 스크립트를 남기고, fail에 든 스크립트는 실패로 답한다.
@@ -179,4 +181,28 @@ func TestInfraStatusAndRecover(t *testing.T) {
 	_, err = inj.RecoverInfra(context.Background(), f)
 	require.NoError(t, err)
 	assert.Equal(t, []string{InfraScript("status"), InfraScript("recovery.vm-nic-up", "ota-sub-2")}, r.scripts)
+}
+
+func TestPinCategory(t *testing.T) {
+	cat := func(name string) string {
+		tg, ok := catalog.FindTarget(name)
+		assert.True(t, ok, name)
+		return PinCategory(tg.Pair)
+	}
+	assert.Equal(t, "NETWORK", cat("fw-1"))
+	assert.Equal(t, "CDN", cat("rp-cdn-1"))
+	assert.Equal(t, "CDN", cat("cdn-sub/edge"))
+	assert.Equal(t, "SERVER", cat("ota-main-2:k3s"))
+	// 핀은 모르는 분류를 거부하므로 모든 대상이 핀 분류 안에 들어야 한다
+	for _, tg := range catalog.Targets() {
+		assert.True(t, slices.Contains(scenario.PinCategories, PinCategory(tg.Pair)), tg.Name)
+	}
+}
+
+func TestInfraSSHWithKey(t *testing.T) {
+	s := InfraSSH{Host: "10.0.0.5", Key: "/run/credentials/orbit-runserver.service/orbit-fault-key", KnownHosts: "/var/lib/orbit-runserver/orbit-fault-known_hosts"}
+	got := s.Script("status")
+	assert.Equal(t, "ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -i '/run/credentials/orbit-runserver.service/orbit-fault-key' -o UserKnownHostsFile='/var/lib/orbit-runserver/orbit-fault-known_hosts' 'orbit-fault@10.0.0.5' 'status'\n", got)
+	shellOK(t, got)
+	assert.Equal(t, "ssh -o BatchMode=yes orbit-fault 'status'\n", InfraSSH{}.Script("status"))
 }

@@ -18,8 +18,8 @@ import (
 // FaultHost는 io의 ~/.ssh/config에 둔 장애 스크립트 접속 이름이다(docs/io-setup.md 인프라 장애 키).
 const FaultHost = "orbit-fault"
 
-// MaxInfraDurationSec는 길이 상한이다. 복구는 부른 쪽이 길이를 재고 부르므로, 길게 두면
-// 그동안 부른 쪽이 꺼졌을 때 장애가 오래 남는다.
+// MaxInfraDurationSec는 길이 상한이다. 복구는 부른 쪽(실행 서버, 앱 직접 실행이면 앱)이 길이를 재고
+// 부르므로, 길게 두면 그동안 부른 쪽이 꺼졌을 때 장애가 오래 남는다.
 const MaxInfraDurationSec = 3600
 
 // RecoveryTimeout은 복구 짝 한 번에 주는 시간이다. 새 파드 준비 기다리기는 스크립트가
@@ -72,6 +72,18 @@ func Options() InfraOptions {
 }
 
 func timed(p catalog.Part) bool { return p.HasParam(catalog.ParamDurationSec) }
+
+// PinCategory는 대상 쌍에 맞는 핀 분류다. fw는 망, CDN 쪽 rp·클러스터는 CDN, 나머지는 서버다.
+func PinCategory(pair string) string {
+	switch pair {
+	case "fw":
+		return "NETWORK"
+	case "rp-cdn", "cdn":
+		return "CDN"
+	default:
+		return "SERVER"
+	}
+}
 
 // splitTarget은 대상 이름을 VM·클러스터와 서비스·워크로드로 나눈다(rp-cdn-2:nginx, ota-main/edge).
 // VM 대상은 sub가 비어 있다.
@@ -159,7 +171,7 @@ func (f InfraFault) Impact() string {
 		lines = append(lines, fmt.Sprintf("%s 쌍의 %s 쪽입니다. 같은 쌍의 %s가 받아야 합니다.", f.Target.Pair, f.Target.Side, strings.Join(other, ", ")))
 	}
 	if f.DurationSec > 0 {
-		lines = append(lines, fmt.Sprintf("%d초 뒤 %s(으)로 되돌립니다. 그동안 앱을 닫으면 복구가 불리지 않습니다.", f.DurationSec, f.Recovery.Name))
+		lines = append(lines, fmt.Sprintf("%d초 뒤 %s(으)로 되돌립니다.", f.DurationSec, f.Recovery.Name))
 	} else {
 		lines = append(lines, "넣은 뒤 바로 "+f.Recovery.Name+"까지 합니다.")
 	}
@@ -181,15 +193,38 @@ func (f InfraFault) otherSide() []string {
 	return out
 }
 
-// InfraScript는 io에서 장애 스크립트에 동작 하나를 보낸다. 받는 쪽이 강제 명령이라
+// InfraSSH는 장애 스크립트에 붙는 방법이다. Key가 비면 io 계정의 ~/.ssh/config에 둔 FaultHost
+// 설정을 쓴다(관리 앱). 실행 서버는 홈 폴더가 없는 시스템 계정이라 주소·키·known_hosts를 직접 준다.
+type InfraSSH struct {
+	// Host는 io에서 닿는 astra 주소다. Key가 있을 때만 쓴다.
+	Host string
+	// Key는 장애 스크립트 전용 개인키 파일이다.
+	Key string
+	// KnownHosts는 astra 호스트 키를 남길 파일이다. 처음 붙을 때 받아 둔다(accept-new).
+	KnownHosts string
+}
+
+// Script는 io에서 장애 스크립트에 동작 하나를 보내는 명령이다. 받는 쪽이 강제 명령이라
 // 셸 없이 SSH_ORIGINAL_COMMAND로 읽는다.
-func InfraScript(args ...string) string {
+func (s InfraSSH) Script(args ...string) string {
 	q := make([]string, len(args))
 	for i, a := range args {
 		q[i] = remote.Quote(a)
 	}
-	return fmt.Sprintf("ssh -o BatchMode=yes %s %s\n", FaultHost, strings.Join(q, " "))
+	dest := FaultHost
+	opts := "-o BatchMode=yes"
+	if s.Key != "" {
+		dest = remote.Quote(FaultHost + "@" + s.Host)
+		opts += " -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -i " + remote.Quote(s.Key)
+		if s.KnownHosts != "" {
+			opts += " -o UserKnownHostsFile=" + remote.Quote(s.KnownHosts)
+		}
+	}
+	return fmt.Sprintf("ssh %s %s %s\n", opts, dest, strings.Join(q, " "))
 }
+
+// InfraScript는 ~/.ssh/config의 FaultHost 설정으로 장애 스크립트를 부르는 명령이다(InfraSSH 빈 값).
+func InfraScript(args ...string) string { return InfraSSH{}.Script(args...) }
 
 // InfraResult는 인프라 장애를 넣고 되돌린 결과다. 출력은 장애 스크립트가 남긴 줄이다.
 type InfraResult struct {
@@ -204,11 +239,11 @@ type InfraResult struct {
 // 끝나도 복구는 따로 시간을 주어 마저 부른다.
 func (f Injector) InjectInfra(ctx context.Context, fault InfraFault, onInjected func(output string)) (InfraResult, error) {
 	res := InfraResult{Fault: fault.Label()}
-	out, err := f.Runner.Run(ctx, InfraScript(fault.Part.ID, fault.Target.Name))
-	res.Output = strings.TrimSpace(out)
+	out, err := f.StartInfra(ctx, fault)
+	res.Output = out
 	if err != nil {
 		injectErr := fmt.Errorf("%s 넣기: %w", fault.Label(), err)
-		if rejected(err) {
+		if IsRejected(err) {
 			return res, injectErr
 		}
 		// 넣다가 실패하면 스크립트는 장애가 반쯤 들어갔을 수 있어 상태를 남긴다. 복구 짝으로 되돌린다.
@@ -243,22 +278,29 @@ func (f Injector) recoverAfter(ctx context.Context, fault InfraFault, res *Infra
 	return nil
 }
 
-// rejected는 장애 스크립트가 넣기 전에 거부했는지다(exit rejectExitCode). 거부면 상태가 남지 않아
+// IsRejected는 장애 스크립트가 넣기 전에 거부했는지다(exit rejectExitCode). 거부면 상태가 남지 않아
 // 되돌릴 것이 없고, 다른 호출의 장애가 남아 있을 수 있어 복구를 부르면 안 된다.
-func rejected(err error) bool {
+func IsRejected(err error) bool {
 	var ee *exec.ExitError
 	return errors.As(err, &ee) && ee.ExitCode() == rejectExitCode
 }
 
-// RecoverInfra는 지금 장애의 복구 짝을 부른다. 넣은 뒤 복구가 불리지 못했을 때 쓴다.
+// StartInfra는 장애를 넣기만 한다. 복구는 부른 쪽이 정한 때 RecoverInfra로 부른다.
+// 실패하면 IsRejected로 거부(상태 없음)인지 본다. 거부가 아니면 반쯤 들어갔을 수 있어 복구를 부른다.
+func (f Injector) StartInfra(ctx context.Context, fault InfraFault) (string, error) {
+	out, err := f.Runner.Run(ctx, f.Infra.Script(fault.Part.ID, fault.Target.Name))
+	return strings.TrimSpace(out), err
+}
+
+// RecoverInfra는 지금 장애의 복구 짝을 부른다. 여러 번 불러도 같은 결과다(장애 스크립트).
 func (f Injector) RecoverInfra(ctx context.Context, fault InfraFault) (string, error) {
-	out, err := f.Runner.Run(ctx, InfraScript(fault.Recovery.ID, fault.Target.Name))
+	out, err := f.Runner.Run(ctx, f.Infra.Script(fault.Recovery.ID, fault.Target.Name))
 	return strings.TrimSpace(out), err
 }
 
 // InfraStatus는 풀리지 않은 장애를 읽는다. 없으면 none이다.
 func (f Injector) InfraStatus(ctx context.Context) (string, error) {
-	out, err := f.Runner.Run(ctx, InfraScript("status"))
+	out, err := f.Runner.Run(ctx, f.Infra.Script("status"))
 	return strings.TrimSpace(out), err
 }
 

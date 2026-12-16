@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/discord"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
@@ -55,6 +56,8 @@ type options struct {
 	criteriaFile     string
 	discordFile      string
 	scheduleFile     string
+	faultHost        string
+	faultKeyFile     string
 	showVersion      bool
 }
 
@@ -81,6 +84,8 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.criteriaFile, "criteria-file", "", "합격 기준 파일(JSON). 비면 모든 항목이 기준 미정이라 판정 보류다")
 	fs.StringVar(&o.discordFile, "discord-webhook-file", "", "회차 판정 요약을 보낼 Discord 웹훅 URL 파일. 비면 보내지 않는다")
 	fs.StringVar(&o.scheduleFile, "schedule-file", "", "일정 설정 파일(JSON: 휴지, 회차 제한 시간, 중지 파일, 잔잔함 규칙, 안전 한도, 기준·상시 시험). 비면 일정을 켤 수 없다")
+	fs.StringVar(&o.faultHost, "fault-host", "", "io에서 닿는 astra 주소(인프라 장애 스크립트). 비면 인프라 장애를 받지 않는다")
+	fs.StringVar(&o.faultKeyFile, "fault-key-file", "", "astra 장애 스크립트 전용 개인키 파일. 비었거나 빈 파일이면 인프라 장애를 받지 않는다")
 	fs.BoolVar(&o.showVersion, "version", false, "버전을 찍고 끝낸다")
 	if err := fs.Parse(args); err != nil || o.showVersion {
 		return o, err
@@ -95,6 +100,22 @@ func parseFlags(args []string) (options, error) {
 		return o, errors.New("-vault-role-id에는 -vault-secret-id-file이 필요합니다")
 	}
 	return o, nil
+}
+
+// infraSSH는 인프라 장애 스크립트 접속이다. 주소나 키가 없으면(빈 키 파일 포함) 거짓이다.
+// 실행 서버 계정은 홈 폴더가 없어 known_hosts를 작업 폴더에 둔다.
+func infraSSH(o options) (faults.InfraSSH, bool, error) {
+	if o.faultHost == "" || o.faultKeyFile == "" {
+		return faults.InfraSSH{}, false, nil
+	}
+	key, err := readSecret(o.faultKeyFile)
+	if err != nil {
+		return faults.InfraSSH{}, false, fmt.Errorf("인프라 장애 키 읽기: %w", err)
+	}
+	if key == "" {
+		return faults.InfraSSH{}, false, nil
+	}
+	return faults.InfraSSH{Host: o.faultHost, Key: o.faultKeyFile, KnownHosts: filepath.Join(o.dataDir, "orbit-fault-known_hosts")}, true, nil
 }
 
 // checkLoopback은 API를 로컬 주소에만 여는지 본다. API에 인증이 없어 바깥 주소로 열면 안 된다.
@@ -195,6 +216,10 @@ func run() error {
 	if webhook != "" {
 		reports.Notify = discord.Webhook{URL: webhook}.Send
 	}
+	infra, infraOK, err := infraSSH(o)
+	if err != nil {
+		return err
+	}
 	rounds := runserver.NewRounds(cfg, filepath.Join(o.dataDir, "rounds"), m)
 	executor := &runserver.ScenarioExecutor{
 		Deps: runserver.NewScenarioDeps(cfg, m.Status), Reports: reports, Rounds: rounds,
@@ -203,22 +228,31 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("작업 폴더 열기: %w", err)
 	}
-	sched, err := newScheduler(o.scheduleFile, o.dataDir, scheduleDeps{
-		cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, faults: executor.Faults != nil,
-	})
+	injector := faults.Injector{Runner: runner, Netshoot: o.images.Netshoot, Infra: infra}
+	api := &runapi.Server{Queue: q, Control: executor, Reports: reports, Fleet: m, Faults: injector, Version: version}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	deps := scheduleDeps{cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, infra: infra}
+	if infraOK {
+		fr := newFaultRun(cfg, injector, q, o.dataDir)
+		// 다시 떴으면 끝나지 않은 장애의 복구 타이머를 이어 간다.
+		if err := fr.Open(ctx); err != nil {
+			return fmt.Errorf("인프라 장애 기록 열기: %w", err)
+		}
+		api.Infra, reports.Faults = fr, fr.Sheet
+		// 일정이 넣은 회차의 장애도 같은 자동 복구로 넣고 되돌린다. 작업이 큐에서 돌기 전에 연결한다.
+		executor.Faults = roundFaults{runs: fr}
+		deps.faults = fr
+	}
+	sched, err := newScheduler(o.scheduleFile, o.dataDir, deps)
 	if err != nil {
 		return fmt.Errorf("일정: %w", err)
 	}
 	if o.scheduleFile != "" {
 		rounds.Settle = sched.Settle
 	}
-	api := &runapi.Server{
-		Queue: q, Control: executor, Reports: reports, Fleet: m,
-		Faults: faults.Injector{Runner: runner, Netshoot: o.images.Netshoot}, Schedule: sched, Version: version,
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	api.Schedule = sched
 	ln, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
@@ -230,7 +264,8 @@ func run() error {
 	go func() { q.Run(ctx); close(queued) }()
 	go sched.Run(ctx)
 	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "",
-		"auto_round", rounds.Ready(), "criteria", o.criteriaFile, "discord", webhook != "", "schedule", o.scheduleFile)
+		"auto_round", rounds.Ready(), "criteria", o.criteriaFile, "discord", webhook != "", "infra_faults", infraOK,
+		"schedule", o.scheduleFile)
 
 	select {
 	case <-ctx.Done():
@@ -245,4 +280,22 @@ func run() error {
 	err = srv.Shutdown(sctx)
 	<-queued
 	return err
+}
+
+// newFaultRun은 인프라 장애 자동 복구다. Grafana 토큰이 있으면 감지 신호(Prometheus)를 읽고 핀을 남긴다.
+// 장애를 넣을 때 돌던 작업을 RUN_ID로 적는다.
+func newFaultRun(cfg runserver.Config, injector faults.Injector, q *runqueue.Queue, dir string) *faultrun.Manager {
+	fr := &faultrun.Manager{
+		Injector: injector, Dir: dir,
+		RunID: func() int64 {
+			if j, ok := q.Running(); ok {
+				return j.ID
+			}
+			return 0
+		},
+	}
+	if g, ok := cfg.Grafana(); ok {
+		fr.Signals, fr.Pin = faultrun.PromSignals{Prom: g}, faultrun.PinFunc(runserver.PinFunc(g))
+	}
+	return fr
 }
