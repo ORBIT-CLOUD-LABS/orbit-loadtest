@@ -190,3 +190,187 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 `clearAfterSec` 풀기 예약은 서비스의 자식 프로세스라, 그 사이에 서비스를 다시 시작하면 사라진다. 다시 시작한 뒤에는 `clear-netem`으로 푼다.
 
 시작 중(캠페인 등록 도중)에 서버가 죽어 실행 상태가 남지 않은 작업은 캠페인을 두 번 등록하지 않도록 이어 가지 않고 실패로 끝낸다. 그때는 OTA 서버에 그 작업의 캠페인이 남았는지 확인한다.
+
+## 조회 래퍼 orbit-query (분석 계정)
+
+io의 분석 계정(Claude Code)은 지표·로그를 `orbit-query`로만 읽는다. 래퍼는 별도 계정 `orbit-query`로 돌고, 읽기 전용 자격증명은 그 계정만 읽는다. 분석 계정이 `curl`·`kubectl`을 직접 불러도 자격증명이 없어 조회되지 않는다. 결과는 토큰·서명·비밀번호를 가리고 사설 IP를 VM 이름(표에 없으면 `10.10.20.x` 같은 대역)으로 바꿔 내보낸다. 코드는 `app/cmd/orbit-query`(명령), `app/internal/query`(허용 목록·조회), `app/internal/redact`(가림 필터).
+
+| 조회 | 경로 |
+| --- | --- |
+| `prom query`·`prom range` | Grafana 데이터 소스 프록시(`uid prometheus`). metric VM 방화벽은 열지 않는다 |
+| `grafana <경로>` | Grafana API GET. 검색·대시보드·annotation, Prometheus·Loki 프록시 읽기 경로만 |
+| `search <인덱스> <쿼리>` | Elasticsearch `_search` GET, 읽기 전용 계정 |
+| `kubectl get`·`logs` | astra SSH(강제 명령 키), 읽기 전용 kubeconfig. secret 조회, `--kubeconfig`·`--as`·`-f` 같은 플래그는 거부 |
+| `journal <유닛>` | astra SSH(강제 명령 키), `journalctl -u` |
+
+자격증명 발급(Grafana Viewer 토큰, Elasticsearch 읽기 계정, astra 강제 명령 키, 읽기 전용 kubeconfig)은 #107에서 한다. 여기에는 값을 적지 않는다.
+
+### 래퍼 계정과 설치
+
+Mac에서 빌드해 올린다.
+
+```bash
+cd app && GOOS=linux GOARCH=amd64 go build -trimpath -o orbit-query ./cmd/orbit-query
+scp orbit-query <io>:/tmp/
+```
+
+io에서:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin orbit-query
+sudo install -m 0755 -o root -g root /tmp/orbit-query /usr/local/bin/orbit-query
+sudo install -d -m 0700 -o orbit-query -g orbit-query /etc/orbit-query
+sudo install -m 0600 -o orbit-query -g orbit-query /dev/null /etc/orbit-query/config.json
+sudo editor /etc/orbit-query/config.json
+```
+
+```json
+{
+  "grafana": { "url": "http://<Grafana 주소>:3000", "token": "<Viewer 서비스 계정 토큰>" },
+  "elasticsearch": { "url": "https://<ES 주소>:9200", "username": "<읽기 계정>", "password": "<비밀번호>", "caCert": "/etc/orbit-query/es-ca.crt" },
+  "astra": { "host": "<astra 주소>", "user": "<강제 명령 키 계정>", "identityFile": "/etc/orbit-query/astra_ed25519", "knownHostsFile": "/etc/orbit-query/known_hosts" }
+}
+```
+
+astra 키·호스트 키·ES CA도 같은 폴더에 `orbit-query` 소유 `0600`으로 둔다. 설정 파일이 그룹·다른 사용자에게 읽히는 권한이면 래퍼가 실행을 거부한다. 설정 경로는 `/etc/orbit-query/config.json`으로 고정이고 인자·환경 변수로 바꿀 수 없다.
+
+분석 계정이 래퍼만 `orbit-query` 계정으로 부를 수 있게 sudoers에 그 명령 하나만 연다.
+
+```bash
+echo '<분석 계정> ALL=(orbit-query) NOPASSWD: /usr/local/bin/orbit-query' | sudo tee /etc/sudoers.d/orbit-query >/dev/null
+sudo chmod 0440 /etc/sudoers.d/orbit-query
+sudo visudo -cf /etc/sudoers.d/orbit-query
+```
+
+분석 계정은 `sudo -u orbit-query /usr/local/bin/orbit-query <조회>`로 부른다. sudo 기본값(`env_reset`)이 환경 변수를 비우므로 `SETENV`를 주지 않는다. Claude Code 권한(`settings.json`)에는 이 명령만 허용한다(#108).
+
+### astra 강제 명령
+
+래퍼는 astra에 `ssh -F none -i <키> ... <계정>@<astra> -- <명령>`으로 붙고, 명령은 `kubectl get|logs <인자>` 또는 `journalctl -u <유닛> --no-pager -o short-iso -n <줄 수> --since @<유닉스 초> [--until @<유닉스 초>]`다. 인자에는 공백·따옴표·셸 특수 문자가 없다(래퍼가 막음). astra의 `authorized_keys`에는 그 키를 강제 명령으로 등록하고(`command="/usr/local/bin/orbit-query-astra",restrict ssh-ed25519 ...`), 강제 명령은 `SSH_ORIGINAL_COMMAND`의 첫 낱말이 `kubectl get`·`kubectl logs`·`journalctl -u`일 때만 읽기 전용 kubeconfig(`KUBECONFIG`)로 실행한다. astra 쪽 등록은 #107에서 한다.
+
+### IP → VM 이름 대응표
+
+대응표는 `app/internal/redact/hosts.json`이고, orbit-infrastructure 인벤토리(`ansible/inventory/hosts.yml`)에서 주소 키(`ansible_host`, `lan_ip`, `wifi_ip`, `outer_ip`, `tailscale_ip`, `zone_ips`)만 읽어 만든다. 인벤토리 주소가 바뀌면 다시 만들어 커밋한다.
+
+```bash
+cd app/internal/redact
+go generate                                    # 저장소 옆에 orbit-infrastructure가 있을 때
+go run gen_hosts.go -inventory <hosts.yml 경로>  # 다른 곳에 있을 때
+```
+
+### 확인
+
+분석 계정으로:
+
+```bash
+sudo -u orbit-query /usr/local/bin/orbit-query prom query up
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl get pods -A
+sudo -u orbit-query /usr/local/bin/orbit-query search 'orbit-k8s-*' 'level:ERROR'
+```
+
+→ 기대: 결과가 나오고, 사설 IP는 `rp-ota-1`처럼 이름으로, 토큰·서명은 `[REDACTED]`로 나온다.
+
+```bash
+cat /etc/orbit-query/config.json                                      # Permission denied
+sudo -u orbit-query /bin/cat /etc/orbit-query/config.json             # sudoers에 없어 거부
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl delete pod x   # 허용하지 않는 조회(종료 코드 2)
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl get secrets -A # 허용하지 않는 조회
+```
+
+→ 기대: 모두 거부된다.
+
+## 인프라 장애 키 (astra)
+
+io가 astra의 장애 스크립트([infra-fault/](../infra-fault/README.md)) 하나만 부를 수 있는 전용 키다. 셸·포트 전달은 주지 않는다.
+개인키는 io에만 두고, astra에는 공개키만 넣는다. 그래서 astra에서 이 키로 io에 접속할 수 없다.
+
+astra 쪽 계정·설치 위치는 orbit-infrastructure 관례(스크립트 `/usr/local/sbin/orbit-*.sh`, 설정 `/etc/orbit-*`, 기록 `/var/log/orbit-*`, 시스템 계정)를 따른다. 아래는 손으로 하는 순서이고, orbit-infrastructure에 role이 생기면 그것으로 바꾼다.
+
+### io: 전용 키
+
+실행 서버(#102)를 돌리는 계정에서 한다. 사람 없이 부르므로 암호는 두지 않는다. 개인키는 복사하거나 저장소·문서에 남기지 않는다.
+
+```bash
+ssh-keygen -t ed25519 -N '' -C orbit-fault@io -f ~/.ssh/orbit-fault
+cat ~/.ssh/orbit-fault.pub     # astra에 넣을 공개키
+cat >>~/.ssh/config <<'EOF'
+Host orbit-fault
+  HostName <io에서 닿는 astra 주소>
+  User orbit-fault
+  IdentityFile ~/.ssh/orbit-fault
+  IdentitiesOnly yes
+  StrictHostKeyChecking accept-new
+EOF
+```
+
+### astra: 계정·스크립트·키 등록
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/orbit-fault --shell /bin/bash orbit-fault
+sudo usermod -aG libvirt orbit-fault                       # fw·rp VM을 virsh로
+sudo install -m 0755 -o root -g root infra-fault/orbit-fault.sh /usr/local/sbin/orbit-fault.sh
+sudo install -d -m 0750 -o root -g orbit-fault /etc/orbit-fault /etc/orbit-fault/kube
+sudo install -d -m 0750 -o orbit-fault -g orbit-fault /var/log/orbit-fault
+sudo install -d -m 0700 -o orbit-fault -g orbit-fault /var/lib/orbit-fault/.ssh
+sudo install -m 0600 -o orbit-fault -g orbit-fault /dev/null /var/lib/orbit-fault/.ssh/authorized_keys
+sudo editor /var/lib/orbit-fault/.ssh/authorized_keys
+```
+
+```text
+restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh io" ssh-ed25519 AAAA... orbit-fault@io
+```
+
+- `restrict`는 포트 전달·에이전트 전달·X11 전달·터미널(pty)·`~/.ssh/rc`를 모두 끈다(OpenSSH `no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty,no-user-rc`와 같음).
+- `command=`가 있어 io가 무엇을 보내든 이 스크립트만 돈다. 보낸 명령은 스크립트가 `SSH_ORIGINAL_COMMAND`로 받아 목록과 대조한다. 끝의 `io`는 기록에 남는 부른 쪽 이름이다.
+- 셸이 `/bin/bash`인 것은 sshd가 강제 명령을 계정 셸로 실행하기 때문이다. `nologin`이면 스크립트도 돌지 않는다.
+- 개인 계정의 인증서 전용 설정(`Match User`)은 이 계정에 걸리지 않으므로 `authorized_keys`가 쓰인다.
+
+스크립트가 VM·클러스터에 닿으려면 아래가 더 필요하다. orbit-infrastructure 쪽 작업이다.
+
+| 필요한 것 | 위치 |
+| --- | --- |
+| astra `orbit-fault`의 키 (VM·물리 호스트 접속용) | `/etc/orbit-fault/id_ed25519` (`orbit-fault`, `0600`) |
+| fw·rp·클러스터 VM과 물리 호스트(sol·mercury·vesper·terra)의 호스트 키. `BatchMode=yes`라 모르는 호스트는 접속이 거부되어 장애·복구가 모두 실패한다 | `/var/lib/orbit-fault/.ssh/known_hosts` (`orbit-fault`, `0600`) |
+| 클러스터 VM이 있는 호스트(sol·mercury·vesper·terra)의 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 | `qemu+ssh://orbit-fault@<호스트>/system` |
+| fw·rp·클러스터 VM의 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop/start <nginx·keepalived·k3s>`만 허용하는 sudoers | `ssh orbit-fault@<VM> sudo -n systemctl ...` |
+| 클러스터마다 파드 삭제·Deployment 개수 변경만 되는 kubeconfig (namespace `ota`·`cdn`·`kube-system`) | `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (`root:orbit-fault`, `0640`) |
+
+### 확인
+
+io에서:
+
+```bash
+ssh orbit-fault list
+ssh orbit-fault infra.service-stop rp-cdn-2:nginx       # → ok infra.service-stop rp-cdn-2:nginx (복구: ...)
+ssh orbit-fault status                                  # → 지금 장애
+ssh orbit-fault recovery.service-start rp-cdn-2:nginx   # → ok
+ssh orbit-fault                                         # → 거부 (셸 없음)
+ssh orbit-fault 'id; bash'                              # → 거부: 허용하지 않는 문자
+ssh -N -L 18080:localhost:80 orbit-fault                # → 포트 전달 거부 (channel open failed)
+```
+
+astra에서:
+
+```bash
+sudo tail /var/log/orbit-fault/fault.log
+journalctl -t orbit-fault --since -10min
+sudo -u orbit-fault ssh -o BatchMode=yes <io 주소> true   # → Permission denied (astra에는 공개키만 있음)
+```
+
+장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 `sudo rm /var/lib/orbit-fault/active`로 지운다.
+
+## 알림 경로 감시
+
+알림은 metric VM에서 나가므로 metric VM이 죽으면 알림도 같이 죽는다. io가 1분마다 metric VM Alertmanager의 Watchdog 알림을 보고, 3분 동안 안 보이면 Discord 장애 채널로 직접 알린다(#111). 복구되면 한 번 더 알린다. 시험 중 일부러 넣은 장애의 알림은 끄지 않으며, 이 감시와 무관하다.
+
+필요한 것: io → `192.168.100.107:9093`(Alertmanager API) 접속, io → `discord.com` 443 접속, 장애 채널 Discord 웹후크(끝에 `/slack` 없음).
+
+```bash
+curl -sS -m 5 'http://192.168.100.107:9093/api/v2/alerts' -G --data-urlencode 'filter=alertname="Watchdog"' | grep -c Watchdog
+```
+
+→ 기대: `1` 이상. 시간 초과면 metric VM 방화벽(9093은 Tailscale 출발지만 허용)에 io 주소를 추가해야 한다. 그 규칙은 orbit-infrastructure에서 관리한다.
+
+설치(스크립트·systemd 타이머·환경 파일 `/etc/orbit-loadtest/alert-watchdog.env`)와 확인 방법은 [`watchdog/README.md`](../watchdog/README.md)를 따른다.
+
+→ 기대: `systemctl list-timers orbit-alert-watchdog.timer`에 다음 실행이 1분 안으로 나오고, `--test-notify`로 보낸 시험 메시지가 장애 채널에 온다.

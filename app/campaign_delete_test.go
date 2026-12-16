@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -169,4 +170,28 @@ func TestWriteCampaignStatsKeepsDeletedOnly(t *testing.T) {
 	path, err = writeCampaignStats(dir, []CampaignDeletion{{CampaignID: 2, Error: "남음"}}, now)
 	require.NoError(t, err)
 	assert.Empty(t, path)
+}
+
+func TestWriteCampaignStatsDoesNotOverwriteSameSecond(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	var paths []string
+	for id := int64(1); id <= 3; id++ {
+		path, err := writeCampaignStats(dir, []CampaignDeletion{{CampaignID: id, Deleted: true, Stats: &ota.Stats{}}}, now)
+		require.NoError(t, err)
+		paths = append(paths, path)
+	}
+	assert.Equal(t, []string{
+		filepath.Join(dir, "campaigns-deleted-20261216-100000.csv"),
+		filepath.Join(dir, "campaigns-deleted-20261216-100000-2.csv"),
+		filepath.Join(dir, "campaigns-deleted-20261216-100000-3.csv"),
+	}, paths)
+	for i, path := range paths {
+		f, err := os.Open(path)
+		require.NoError(t, err)
+		rows, err := csv.NewReader(f).ReadAll()
+		f.Close()
+		require.NoError(t, err)
+		assert.Equal(t, strconv.Itoa(i+1), rows[1][0])
+	}
 }

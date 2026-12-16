@@ -73,6 +73,7 @@ func Build(ctx context.Context, src Source, r Range, pins, launches []Pin, grafa
 		}
 	}
 
+	b.alertSection(r, tf)
 	b.serverSection()
 	b.updateSection()
 	b.dbSection()
@@ -94,8 +95,8 @@ type builder struct {
 	out strings.Builder
 
 	// 판정에 쓰는 값. 읽지 못하면 -1이다.
-	server5xx, hikariTimeout, hikariPending, restarts, edge5xx, updateFailed, updateOK float64
-	readErrors                                                                         int
+	server5xx, hikariTimeout, hikariPending, restarts, edge5xx, updateFailed, updateOK, alerts float64
+	readErrors                                                                                 int
 }
 
 func (b *builder) row(k, v string) { fmt.Fprintf(&b.out, "| %s | %s |\n", k, cell(v)) }
@@ -477,6 +478,7 @@ func (b *builder) verdict() string {
 			lines = append(lines, fmt.Sprintf("- **%s: %s%s**", name, num(v), unit))
 		}
 	}
+	check("울린 알림", b.alerts, "개")
 	check("서버 5xx", b.server5xx, "건")
 	check("DB 커넥션 타임아웃", b.hikariTimeout, "건")
 	check("DB 커넥션 대기 최대", b.hikariPending, "")

@@ -1,0 +1,11 @@
+# io 의 /etc/systemd/system/orbit-alert-watchdog.timer 로 복사해 쓴다 (watchdog/README.md).
+[Unit]
+Description=orbit 알림 경로 감시를 1분마다 실행
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
