@@ -39,7 +39,7 @@ type State interface {
 	OpenCampaigns(ctx context.Context) ([]string, error)
 	// CurrentVersions는 묶음 안 대상 차량의 지금 버전(서로 다른 값)이다.
 	CurrentVersions(ctx context.Context, fleet string, t Target) ([]string, error)
-	// ServerTargetCount는 서버에 등록된 대상 차량 수다(서버 대상 차량 수 조회 API).
+	// ServerTargetCount는 서버에 등록된 대상 차량 수다(서버 대상 차량 수 조회 API). t.Models는 비어 있지 않다.
 	ServerTargetCount(ctx context.Context, t Target) (int, error)
 	// IOTargetCount는 io에 켜진 대상 차량 수다.
 	IOTargetCount(ctx context.Context, fleet string, t Target) (int, error)
@@ -265,26 +265,39 @@ func checkFaultChoice(st catalog.Step, fc FaultChoice) []string {
 // 묶음 차량 상태를 지워(fleet 상태 지우기) 시작 버전으로 되돌린다고 본다(#105). 묶음이 꺼져 있어도
 // 셀 수 있게 io가 아니라 구성으로 센다.
 func (c Checker) countTargets(run *Run, p *problems) {
-	lf, ok := c.Layout.Find(run.Fleet)
-	if !ok {
-		p.add(CheckTargetCount, "차량 묶음 %s의 구성이 없습니다", run.Fleet)
-		return
-	}
-	fleet, _ := c.Catalog.Find(run.Fleet) // resolve에서 Usable이 있는 것을 확인했다
-	groups, err := lf.Groups(*fleet.Fleet)
+	n, err := c.LayoutTargetCount(run.Fleet, run.Plan.Scenario.Target)
 	if err != nil {
 		p.add(CheckTargetCount, "%v", err)
 		return
 	}
-	for _, g := range groups {
-		if run.Plan.Scenario.Target.matches(g) {
-			run.TargetVehicles += g.Count
-		}
-	}
+	run.TargetVehicles = n
 	run.Vehicles = run.TargetVehicles
 	if run.TargetVehicles == 0 {
 		p.add(CheckTargetCount, "차량 묶음 %s에 대상 조건에 맞는 차량이 없습니다", run.Fleet)
 	}
+}
+
+// LayoutTargetCount는 묶음 구성으로 센 묶음 fleetID의 대상 차량 수다. 묶음을 모두 켰을 때 io에 켜질 대상 차량 수다.
+func (c Checker) LayoutTargetCount(fleetID string, t Target) (int, error) {
+	lf, ok := c.Layout.Find(fleetID)
+	if !ok {
+		return 0, fmt.Errorf("차량 묶음 %s의 구성이 없습니다", fleetID)
+	}
+	it, ok := c.Catalog.Find(fleetID)
+	if !ok || it.Fleet == nil {
+		return 0, fmt.Errorf("목록에 없는 차량 묶음 %s", fleetID)
+	}
+	groups, err := lf.Groups(*it.Fleet)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, g := range groups {
+		if t.matches(g) {
+			n += g.Count
+		}
+	}
+	return n, nil
 }
 
 // checkVehicleLimit는 이번 회차에 쓸 대상 차량 수(신규 실행이면 줄인 수)가 상한 안인지 본다.
@@ -371,10 +384,14 @@ func (c Checker) checkCluster(ctx context.Context, p *problems) {
 }
 
 // checkCanary는 서버에 등록된 대상 차량 수와 io에 켜진 대상 차량 수가 같은지 본다.
-// 다르면 단계 비율이 io 차량 기준과 어긋나 단계 진행을 판정할 수 없다.
+// 다르면 단계 비율이 io 차량 기준과 어긋나 단계 진행을 판정할 수 없다. 서버는 차종을 하나씩 세므로 시나리오가
+// 캠페인을 등록할 차종(Target.ModelsIn)으로 채워 묻는다.
 func (c Checker) checkCanary(ctx context.Context, run *Run, p *problems) {
 	t := run.Plan.Scenario.Target
-	server, err := c.State.ServerTargetCount(ctx, t)
+	fleet, _ := c.Catalog.Find(run.Fleet) // resolve에서 Usable이 있는 것을 확인했다
+	serverTarget := t
+	serverTarget.Models = t.ModelsIn(*fleet.Fleet)
+	server, err := c.State.ServerTargetCount(ctx, serverTarget)
 	if err != nil {
 		p.failed(CheckCanaryCount, "서버의 대상 차량 수", err)
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/plan"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/settle"
 )
 
 type fakeQueue struct {
@@ -68,6 +70,9 @@ func (q *fakeQueue) payload(t *testing.T, id int64) runserver.ScenarioJob {
 type fakeCluster struct {
 	unsettled string
 	open      []string
+	// serverDiff·ioDiff는 서버·io 대상 차량 수가 묶음 구성(1000대)보다 많은 대수다. serverErr면 서버 수를 읽지 못한다.
+	serverDiff, ioDiff int
+	serverErr          error
 }
 
 func (c *fakeCluster) Unsettled(context.Context) (string, error)       { return c.unsettled, nil }
@@ -75,9 +80,11 @@ func (c *fakeCluster) OpenCampaigns(context.Context) ([]string, error) { return 
 func (c *fakeCluster) CurrentVersions(context.Context, string, plan.Target) ([]string, error) {
 	return []string{"1.0.0"}, nil
 }
-func (c *fakeCluster) ServerTargetCount(context.Context, plan.Target) (int, error) { return 1000, nil }
+func (c *fakeCluster) ServerTargetCount(context.Context, plan.Target) (int, error) {
+	return 1000 + c.serverDiff, c.serverErr
+}
 func (c *fakeCluster) IOTargetCount(context.Context, string, plan.Target) (int, error) {
-	return 1000, nil
+	return 1000 + c.ioDiff, nil
 }
 
 type fakeFleets struct {
@@ -389,6 +396,60 @@ func TestBadPlansAreMovedToRejected(t *testing.T) {
 	assert.FileExists(t, filepath.Join(r.claude, rejectedDir, "unknown.json"))
 	assert.Contains(t, strings.Join(r.sent, "\n"), "상시 시험 계획 실행 안 함: unknown.json")
 	assert.Empty(t, r.q.Jobs())
+}
+
+func TestCanaryPlanIsRejectedBeforeSwitchWhenServerCountCannotMatch(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(*fakeCluster)
+		want string
+	}{
+		"조회 API 없음":    {func(c *fakeCluster) { c.serverErr = settle.ErrNoServerCount }, settle.ErrNoServerCount.Error()},
+		"서버가 거절":       {func(c *fakeCluster) { c.serverErr = fmt.Errorf("%w: 401", settle.ErrServerCountRefused) }, settle.ErrServerCountRefused.Error()},
+		"서버 수가 묶음과 다름": {func(c *fakeCluster) { c.serverDiff = 3 }, "서버에 등록된 대상 차량 1003대와 io에 켜진 대상 차량 1000대가 다릅니다"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			tc.edit(r.cluster)
+			r.writePlan(t, "canary.json", canaryPlan)
+			require.NoError(t, r.s.Enable(false, true))
+
+			r.step()
+			assert.Empty(t, r.q.Jobs())
+			assert.Empty(t, r.fleets.ensured, "묶음을 켜기 전에 거른다")
+			assert.FileExists(t, filepath.Join(r.claude, rejectedDir, "canary.json"))
+			assert.Contains(t, r.last(), tc.want)
+		})
+	}
+}
+
+func TestCanaryPlanWaitsWhileIOCountDiffersAfterSwitch(t *testing.T) {
+	r := newRig(t)
+	r.cluster.ioDiff = -3
+	r.writePlan(t, "canary.json", canaryPlan)
+	require.NoError(t, r.s.Enable(false, true))
+
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+	assert.Equal(t, []string{"fleet-porter"}, r.fleets.ensured, "묶음을 켠 뒤 io에 켜진 수와 대조한다")
+	assert.FileExists(t, filepath.Join(r.claude, "canary.json"), "켜진 차량이 늘면 풀릴 수 있어 계획을 두고 기다린다")
+	assert.Contains(t, r.last(), "서버에 등록된 대상 차량 1000대와 io에 켜진 대상 차량 997대가 다릅니다")
+
+	r.cluster.ioDiff = 0
+	r.s.Now = func() time.Time { return time.Now().Add(waitRetry) }
+	r.step()
+	assert.Len(t, r.q.Jobs(), 1, "수가 같아지면 실행한다")
+}
+
+func TestCanaryPlanSwitchesWhenServerCountIsTemporarilyUnreadable(t *testing.T) {
+	r := newRig(t)
+	r.cluster.serverErr = errors.New("connection refused")
+	r.writePlan(t, "canary.json", canaryPlan)
+	require.NoError(t, r.s.Enable(false, true))
+
+	r.step()
+	assert.Equal(t, []string{"fleet-porter"}, r.fleets.ensured, "잠깐의 조회 실패로는 거르지 않는다")
+	assert.FileExists(t, filepath.Join(r.claude, "canary.json"))
+	assert.Contains(t, r.last(), "connection refused")
 }
 
 func TestWaitablePlanProblemsKeepPlanAndBlock(t *testing.T) {
