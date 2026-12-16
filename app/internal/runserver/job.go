@@ -48,6 +48,9 @@ type ScenarioExecutor struct {
 	Rounds *Rounds
 	// Faults는 회차에 장애를 넣고 자동으로 되돌린다. nil이면 장애가 있는 작업은 시작하지 않는다.
 	Faults RoundFaults
+	// ScenarioFaults는 시나리오에 적은 장애(#101)를 넣고 되돌리기를 기다린다. nil이면 시나리오 장애가 있는 작업은
+	// 시작하지 않는다. Deps.Fault는 작업마다 이것으로 채운다.
+	ScenarioFaults ScenarioFaults
 
 	mu  sync.Mutex
 	cur *scenario.Runner
@@ -69,7 +72,7 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 		if job.Fault != nil {
 			return ErrTwoFaults
 		}
-		if e.Deps.Fault == nil {
+		if e.ScenarioFaults == nil {
 			return ErrNoFaults
 		}
 	}
@@ -91,6 +94,10 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	}
 
 	d := e.Deps
+	sf := &scenarioFaultRun{faults: e.ScenarioFaults}
+	if e.ScenarioFaults != nil {
+		d.Fault = sf.inject
+	}
 	d.Save = func(s scenario.State) error { return run.SaveState(s) }
 	d.Log = func(l scenario.LogEntry) { run.Log(l.At, l.Text) }
 	r := NewScenarioRunner(d, saved)
@@ -108,13 +115,13 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	}
 	stopFault := e.startFault(ctx, run, job.Fault, r)
 	err = e.wait(ctx, run, r, job.TimeoutMinutes)
-	// 넣고 있던 시나리오 장애의 결과까지 실행 기록에 남긴 뒤 보고서를 쓴다. 되돌리기는 faultrun이 이어 간다.
+	// 넣고 있던 시나리오 장애가 들어가고 되돌려질 때까지 기다린 뒤 보고서·정리로 넘어간다(회차 장애와 같음).
 	r.WaitFaults()
 	if err != nil {
-		return errors.Join(err, stopFault())
+		return errors.Join(err, stopFault(), sf.wait(ctx))
 	}
 	// 되돌리지 못한 장애가 있어도 보고서와 정리는 남기고, 작업은 실패로 끝내 일정이 다음 회차를 넣지 않게 한다.
-	faultErr := stopFault()
+	faultErr := errors.Join(stopFault(), sf.wait(ctx))
 	if round != nil {
 		return errors.Join(faultErr, e.finishRound(ctx, run, round, r))
 	}
