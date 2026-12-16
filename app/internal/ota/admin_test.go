@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -119,4 +120,49 @@ func TestDeleteCampaign(t *testing.T) {
 	var ae *APIError
 	require.ErrorAs(t, c.DeleteCampaign(context.Background(), 4), &ae)
 	assert.Equal(t, "CAMPAIGN_NOT_FOUND", ae.Code)
+}
+
+func TestTargetVehicleCount(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/admin/campaigns/target-vehicle-count", r.URL.Path)
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"isSuccess":true,"code":"OK","data":{"vehicleCount":530}}`))
+	}))
+	defer srv.Close()
+	c := Client{BaseURL: srv.URL, Token: "tok"}
+
+	n, err := c.TargetVehicleCount(context.Background(), Target{Model: "PORTER", HWVersions: []string{"HW1", "HW2"},
+		Regions: []string{"Seoul,KR"}, CurrentVersionMin: "1.0.0"})
+	require.NoError(t, err)
+	assert.Equal(t, int64(530), n)
+	assert.Equal(t, url.Values{"model": {"PORTER"}, "hwVersions": {"HW1", "HW2"}, "regions": {"Seoul,KR"}}, got,
+		"목록은 값마다 반복해 보내고 쉼표가 든 값은 그대로, 서버가 보지 않는 버전 조건은 보내지 않는다")
+
+	_, err = c.TargetVehicleCount(context.Background(), Target{Model: " "})
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoTargetCountAPI)
+}
+
+func TestTargetVehicleCountWithoutAPI(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		noAPI  bool
+	}{
+		"경로 없음 404":               {http.StatusNotFound, `{"isSuccess":false,"code":"RESOURCE_NOT_FOUND","message":"없음"}`, true},
+		"v2.8.0 전 캠페인 상세로 읽은 400": {http.StatusBadRequest, `{"isSuccess":false,"code":"INVALID_INPUT","message":"잘못"}`, true},
+		"권한 없음 403":               {http.StatusForbidden, `{"isSuccess":false,"code":"FORBIDDEN","message":"안 됨"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			_, err := Client{BaseURL: srv.URL, Token: "tok"}.TargetVehicleCount(context.Background(), Target{Model: "PORTER"})
+			require.Error(t, err)
+			assert.Equal(t, tc.noAPI, errors.Is(err, ErrNoTargetCountAPI))
+		})
+	}
 }
