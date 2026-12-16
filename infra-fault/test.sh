@@ -29,14 +29,14 @@ done
 reset() {
   rm -rf "$WORK/state" "$WORK/log"
   mkdir -p "$WORK/state" "$WORK/log"
-  rm -f "$WORK/fail"
+  rm -f "$WORK/fail" "$WORK/conf"
 }
 
 # call <명령>: SSH 강제 명령처럼 부른다. 출력은 out, 종료 코드는 rc
 call() {
   : >"$WORK/calls"
   out=$(PATH="$WORK/bin:$PATH" FAKE_CALLS="$WORK/calls" FAKE_FAIL="$WORK/fail" \
-    ORBIT_FAULT_STATE_DIR="$WORK/state" ORBIT_FAULT_LOG="$WORK/log/fault.log" ORBIT_FAULT_CONF_DIR=/etc/orbit-fault \
+    ORBIT_FAULT_STATE_DIR="$WORK/state" ORBIT_FAULT_LOG="$WORK/log/fault.log" ORBIT_FAULT_CONF_DIR=/etc/orbit-fault ORBIT_FAULT_CONF="$WORK/conf" \
     SSH_ORIGINAL_COMMAND="$1" SSH_CONNECTION="10.0.0.9 50000 10.0.0.1 22" \
     bash "$SCRIPT" io 2>&1)
   rc=$?
@@ -157,6 +157,99 @@ rm -f "$WORK/fail"
 call "recovery.service-start fw-2:keepalived"
 expect_rc 0
 expect_no_state
+
+CASE="복구 뒤 마지막 장애의 복구를 다시 실행"
+reset
+call "infra.service-stop rp-cdn-2:nginx"
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+expect_no_state
+grep -qE '^recovered [0-9]+$' "$WORK/state/last" || fail "마지막 장애에 되돌린 시각이 없음: $(cat "$WORK/state/last")"
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+expect_called "orbit-fault@rp-cdn-2 sudo -n systemctl start nginx"
+expect_no_state
+[[ $out == *"다시 복구"* ]] || fail "출력에 다시 복구가 없음: $out"
+expect_log 'command="recovery.service-start rp-cdn-2:nginx" result=ok detail="다시 복구: 마지막 장애 infra.service-stop rp-cdn-2:nginx'
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+call "status"
+[ "$out" = none ] || fail "다시 복구 뒤 status가 none이 아님: $out"
+
+CASE="마지막 장애와 다른 복구·대상은 거부"
+for cmd in "recovery.service-start rp-cdn-1:nginx" "recovery.service-start rp-cdn-2:keepalived" "recovery.vm-start rp-cdn-2"; do
+  call "$cmd"
+  expect_rc 2
+  expect_no_action
+done
+expect_log 'result=rejected detail="되돌릴 장애가 없음. 마지막 장애의 복구가 아님. 마지막: recovery.service-start rp-cdn-2:nginx"'
+
+CASE="다시 복구는 Deployment 원래 개수로 되돌린다"
+reset
+call "infra.deployment-zero ota-main/orbit-server"
+call "recovery.deployment-restore ota-main/orbit-server"
+expect_rc 0
+call "recovery.deployment-restore ota-main/orbit-server"
+expect_rc 0
+expect_called "-n ota scale deployment/orbit-server --replicas=3"
+
+CASE="다시 복구가 실패하면 실패로 남기고 다시 부를 수 있다"
+reset
+call "infra.vm-nic-down rp-core-1"
+call "recovery.vm-nic-up rp-core-1"
+echo virsh >"$WORK/fail"
+call "recovery.vm-nic-up rp-core-1"
+expect_rc 1
+expect_log 'result=failed detail="다시 복구 실패"'
+rm -f "$WORK/fail"
+call "recovery.vm-nic-up rp-core-1"
+expect_rc 0
+expect_called "domif-setlink rp-core-1 52:54:00:aa:bb:01 up"
+
+CASE="정한 시간이 지나면 다시 복구를 거부"
+reset
+call "infra.service-stop rp-cdn-2:nginx"
+call "recovery.service-start rp-cdn-2:nginx"
+sed -i.bak "s/^recovered .*/recovered $(($(date +%s) - 61 * 60))/" "$WORK/state/last"
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 2
+expect_no_action
+expect_log "다시 복구를 받지 않음(rerun_minutes 60)"
+echo "rerun_minutes 90" >"$WORK/conf"
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+expect_called "orbit-fault@rp-cdn-2 sudo -n systemctl start nginx"
+echo "rerun_minutes 0" >"$WORK/conf"
+sed -i.bak "s/^recovered .*/recovered $(date +%s)/" "$WORK/state/last"
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 2
+expect_no_action
+echo "rerun_minutes 1h" >"$WORK/conf"
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 2
+expect_no_action
+expect_log 'detail="설정 rerun_minutes가 숫자가 아님: 1h"'
+
+CASE="새 장애를 넣으면 이전 장애는 다시 복구하지 않는다"
+reset
+call "infra.service-stop rp-cdn-2:nginx"
+call "recovery.service-start rp-cdn-2:nginx"
+call "infra.vm-poweroff fw-1"
+expect_rc 0
+call "recovery.vm-start fw-1"
+expect_rc 0
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 2
+expect_no_action
+expect_log 'detail="되돌릴 장애가 없음. 마지막 장애의 복구가 아님. 마지막: recovery.vm-start fw-1"'
+reset
+call "infra.service-stop rp-cdn-2:nginx"
+call "recovery.service-start rp-cdn-2:nginx"
+echo ssh >"$WORK/fail"
+call "infra.service-stop rp-cdn-1:nginx"
+expect_rc 1
+rm -f "$WORK/fail"
+[ ! -e "$WORK/state/last" ] || fail "새 장애가 실패해도 마지막 장애를 지워야 함"
 
 CASE="list"
 reset
