@@ -190,6 +190,8 @@ type ScenarioCheck struct {
 	DiskFree    int64          `json:"diskFree"`
 	CanRun      bool           `json:"canRun"`
 	ServerError string         `json:"serverError,omitempty"`
+	// VersionsNeeded는 일정 부하에서 차종마다 필요한 버전 수다. 단계별 배포면 0이다.
+	VersionsNeeded int `json:"versionsNeeded"`
 }
 
 // CheckScenario는 실행 전에 펌웨어·서명·겹치는 캠페인·io 차량을 확인한다.
@@ -197,7 +199,7 @@ type ScenarioCheck struct {
 func (a *App) CheckScenario(s scenario.Scenario) (ScenarioCheck, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
-	out := ScenarioCheck{Problems: s.Validate(), ByModel: map[string]int{}, Campaigns: len(s.Models) * len(s.Phases)}
+	out := ScenarioCheck{Problems: s.Validate(), ByModel: map[string]int{}, Campaigns: s.PlannedCampaigns(), VersionsNeeded: s.VersionsNeeded()}
 	if out.Problems == nil {
 		out.Problems = []string{}
 	}
@@ -240,6 +242,7 @@ func (a *App) CheckScenario(s scenario.Scenario) (ScenarioCheck, error) {
 }
 
 func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario, out *ScenarioCheck) error {
+	versions := s.TargetVersions()
 	sizes := map[string]int64{}
 	unsigned := 0
 	var missing []CheckItem
@@ -254,16 +257,16 @@ func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario
 				have[x.Version] = x
 			}
 		}
-		for _, ph := range s.Phases {
-			x, ok := have[ph.Version]
+		for _, v := range versions {
+			x, ok := have[v]
 			if !ok {
-				missing = append(missing, CheckItem{Label: fmt.Sprintf("%s %s 서버에 등록 안 됨", m.Model, ph.Version), Model: m.Model, Version: ph.Version})
+				missing = append(missing, CheckItem{Label: fmt.Sprintf("%s %s 서버에 등록 안 됨", m.Model, v), Model: m.Model, Version: v})
 				continue
 			}
 			if x.KeyID == "" {
 				unsigned++
 			}
-			sizes[ph.Version] += x.FileSize * int64(out.ByModel[m.Model])
+			sizes[v] += x.FileSize * int64(out.ByModel[m.Model])
 		}
 	}
 	out.Items = append(out.Items, missing...)
@@ -271,7 +274,7 @@ func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario
 		out.Items = append(out.Items, CheckItem{Label: "펌웨어 모두 등록됨", OK: true})
 	}
 	// 등록된 펌웨어가 하나도 없으면 서명 줄은 보이지 않는다. 볼 대상이 없는데 "확인됨"으로 보이지 않게 한다.
-	if len(missing) < len(s.Models)*len(s.Phases) {
+	if len(missing) < len(s.Models)*len(versions) {
 		out.Items = append(out.Items, CheckItem{Label: map[bool]string{true: "등록된 펌웨어 서명 있음", false: fmt.Sprintf("서명 없는 펌웨어 %d개", unsigned)}[unsigned == 0], OK: unsigned == 0})
 	}
 	for _, b := range sizes {
@@ -284,8 +287,8 @@ func (a *App) checkServer(ctx context.Context, c ota.Client, s scenario.Scenario
 	}
 	wanted := map[string]bool{}
 	for _, m := range s.Models {
-		for _, ph := range s.Phases {
-			wanted[m.Model+" "+ph.Version] = true
+		for _, v := range versions {
+			wanted[m.Model+" "+v] = true
 		}
 	}
 	var clash []string
@@ -311,7 +314,7 @@ func comma(n int) string {
 	return s
 }
 
-// StartScenario는 시나리오를 실행한다. 1단계 캠페인을 바로 등록한다.
+// StartScenario는 시나리오를 실행한다. 1단계(일정 부하면 첫 묶음) 캠페인을 바로 등록한다.
 func (a *App) StartScenario(path string, s scenario.Scenario) error {
 	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
 	defer cancel()

@@ -90,11 +90,9 @@ func scenarioRuns(mine scenario.State, owner string, snap fleet.Snapshot) []Repo
 
 func scenarioCampaignIDs(st scenario.State) []int64 {
 	var ids []int64
-	for _, p := range st.Phases {
-		for _, c := range p.Campaigns {
-			if c.ID > 0 {
-				ids = append(ids, c.ID)
-			}
+	for _, c := range st.CampaignRefs() {
+		if c.ID > 0 {
+			ids = append(ids, c.ID)
 		}
 	}
 	return ids
