@@ -36,7 +36,8 @@ func TestGroupsSplitModelEvenlyAcrossCombos(t *testing.T) {
 	f, ok := l.Find("fleet-porter")
 	require.True(t, ok)
 
-	groups := f.Groups(fleetItem(t, c, "fleet-porter"))
+	groups, err := f.Groups(fleetItem(t, c, "fleet-porter"))
+	require.NoError(t, err)
 	require.Len(t, groups, 8) // HW 2 × 공장 2 × 시작 버전 2
 	total := 0
 	for _, g := range groups {

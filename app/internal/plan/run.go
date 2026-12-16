@@ -24,11 +24,12 @@ type Run struct {
 	Vehicles int `json:"vehicles"`
 	// Fault는 넣을 장애다(없으면 nil). 신규 실행이면 차량 수와 길이를 줄인 값이다.
 	Fault *FaultChoice `json:"fault,omitempty"`
-	// Trial은 `신규` 항목을 써서 줄여 실행하는 회차인지다. 끝나면 catalog.RecordTrial로 상태를 남긴다.
-	Trial bool `json:"trial"`
-	// TrialItems는 이 회차가 쓰는 `신규` 항목 ID다.
+	// TrialItems는 이 회차가 쓰는 `신규` 항목 ID다. 끝나면 catalog.RecordTrial로 상태를 남긴다.
 	TrialItems []string `json:"trialItems,omitempty"`
 }
+
+// Trial은 `신규` 항목을 써서 줄여 실행하는 회차인지다.
+func (r *Run) Trial() bool { return len(r.TrialItems) > 0 }
 
 // TrialConfig는 신규 항목을 줄여 실행하는 값이다.
 type TrialConfig struct {

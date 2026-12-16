@@ -110,11 +110,16 @@ func Load(path string, author catalog.Author) (Submission, error) {
 	default:
 		return Submission{}, fmt.Errorf("모르는 작성자 %q", author)
 	}
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return Submission{}, err
 	}
-	fi, err := os.Stat(path)
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Submission{}, err
+	}
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return Submission{}, err
 	}

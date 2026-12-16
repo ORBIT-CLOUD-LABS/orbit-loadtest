@@ -75,7 +75,7 @@ func (r Result) Message() string {
 	}
 	if r.OK() {
 		fmt.Fprintf(&b, "상시 시험 계획 통과: %s (%s)", r.File, who)
-		if r.Run.Trial {
+		if r.Run.Trial() {
 			b.WriteString("\n신규 항목이 있어 차량 수와 장애 길이를 줄여 실행합니다")
 		}
 	} else {

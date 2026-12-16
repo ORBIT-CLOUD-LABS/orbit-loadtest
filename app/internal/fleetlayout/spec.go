@@ -12,9 +12,13 @@ import (
 // 시작 버전마다 io 묶음을 하나씩 만들고, 그 안에서 차종·HW 버전·공장을 비율로 섞는다.
 // 묶음 이름의 제목은 Title 뒤에 번호(1부터, 시작 버전 순서)를 붙인다.
 func (f Fleet) Specs(cf catalog.Fleet) ([]fleet.Spec, error) {
+	all, err := f.Groups(cf)
+	if err != nil {
+		return nil, err
+	}
 	byVersion := map[string][]Group{}
 	var versions []string
-	for _, g := range f.Groups(cf) {
+	for _, g := range all {
 		if _, ok := byVersion[g.InitialVersion]; !ok {
 			versions = append(versions, g.InitialVersion)
 		}

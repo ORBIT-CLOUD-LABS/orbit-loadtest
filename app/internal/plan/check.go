@@ -71,26 +71,25 @@ func (c Checker) Check(ctx context.Context, s Submission, history []Combo) Resul
 	var p problems
 	checkFields(s.Plan, &p)
 
+	if n := len(s.Plan.Faults); n > 1 {
+		p.add(CheckSingleFault, "한 회차의 장애는 하나입니다(%d개)", n)
+	}
+	c.checkCluster(ctx, &p)
+	c.checkConsecutive(s, history, &p)
+	// 목록 항목을 쓸 수 있을 때만 항목에 기대는 검사를 본다. 걸린 이유는 끝에서 검사 순서로 줄 세운다.
 	run := c.resolve(s, &p)
 	if run != nil {
 		c.countTargets(run, &p)
-		if run.Trial {
+		if run.Trial() {
 			run.shrink(c.Config.Trial)
 		}
 		c.checkVehicleLimit(run, &p)
 		c.checkVersion(ctx, run, &p)
-	}
-	if n := len(s.Plan.Faults); n > 1 {
-		p.add(CheckSingleFault, "한 회차의 장애는 하나입니다(%d개)", n)
-	}
-	if run != nil {
 		c.checkSafety(run, &p)
+		if run.ScenarioType == canaryType {
+			c.checkCanary(ctx, run, &p)
+		}
 	}
-	c.checkCluster(ctx, &p)
-	if run != nil && run.ScenarioType == canaryType {
-		c.checkCanary(ctx, run, &p)
-	}
-	c.checkConsecutive(s, history, &p)
 
 	slices.SortStableFunc(p, func(a, b Problem) int { return order(a.Check) - order(b.Check) })
 	res.Problems = p
@@ -112,6 +111,9 @@ func checkFields(pl Plan, p *problems) {
 	}
 	if strings.TrimSpace(pl.Scenario.Version) == "" {
 		p.add(CheckVersion, "목표 버전이 없습니다")
+	}
+	if pl.Scenario.FirmwareSizeMB <= 0 {
+		p.add(CheckCatalog, "펌웨어 크기는 1MB 이상이어야 합니다(%d)", pl.Scenario.FirmwareSizeMB)
 	}
 	if pl.Scenario.IntervalSec < 0 {
 		p.add(CheckCatalog, "간격은 0초 이상이어야 합니다(%d)", pl.Scenario.IntervalSec)
@@ -178,7 +180,6 @@ func (r *Run) markTrial(items ...catalog.Item) {
 	for _, it := range items {
 		if it.Status == catalog.StatusNew && !slices.Contains(r.TrialItems, it.ID) {
 			r.TrialItems = append(r.TrialItems, it.ID)
-			r.Trial = true
 		}
 	}
 }
@@ -262,6 +263,9 @@ func checkFaultChoice(st catalog.Step, fc FaultChoice) []string {
 }
 
 // countTargets는 시나리오가 쓰는 차량 묶음 구성으로 대상 조건에 맞는 차량 수를 센다.
+// 버전 조건(currentVersionMin·Max)은 구성의 시작 버전으로 센다. 실행 서버는 회차를 시작하기 전에
+// 묶음 차량 상태를 지워(fleet 상태 지우기) 시작 버전으로 되돌린다고 본다(#105). 묶음이 꺼져 있어도
+// 셀 수 있게 io가 아니라 구성으로 센다.
 func (c Checker) countTargets(run *Run, p *problems) {
 	lf, ok := c.Layout.Find(run.Fleet)
 	if !ok {
@@ -269,7 +273,12 @@ func (c Checker) countTargets(run *Run, p *problems) {
 		return
 	}
 	fleet, _ := c.Catalog.Find(run.Fleet) // resolve에서 Usable이 있는 것을 확인했다
-	for _, g := range lf.Groups(*fleet.Fleet) {
+	groups, err := lf.Groups(*fleet.Fleet)
+	if err != nil {
+		p.add(CheckTargetCount, "%v", err)
+		return
+	}
+	for _, g := range groups {
 		if run.Plan.Scenario.Target.matches(g) {
 			run.TargetVehicles += g.Count
 		}
@@ -344,7 +353,7 @@ func (c Checker) checkSafety(run *Run, p *problems) {
 			limit("장애", catalog.ParamMaxTargets, float64(len(f.Targets)))
 		}
 	}
-	if run.Trial && (c.Config.Trial.Vehicles <= 0 || c.Config.Trial.FaultDurationSec <= 0) {
+	if run.Trial() && (c.Config.Trial.Vehicles <= 0 || c.Config.Trial.FaultDurationSec <= 0) {
 		p.add(CheckSafety, "신규 항목(%s)을 줄여 실행할 차량 수·장애 길이가 정해지지 않았습니다", strings.Join(run.TrialItems, ", "))
 	}
 }

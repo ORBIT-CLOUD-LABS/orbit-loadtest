@@ -72,12 +72,13 @@ func newFixture(t *testing.T, verified bool) *fixture {
 			cat.Items[i].Status = catalog.StatusVerified
 		}
 	}
-	require.Empty(t, testLayout().Validate(cat))
+	layout := testLayout()
+	require.Empty(t, layout.Validate(cat))
 	sub, err := Load("testdata/canary.json", catalog.AuthorClaude)
 	require.NoError(t, err)
 	st := &fakeState{versions: []string{"1.0.0", "1.1.0"}, server: 1000, io: 1000}
 	return &fixture{
-		checker: Checker{Catalog: cat, Layout: testLayout(), State: st, Config: testConfig()},
+		checker: Checker{Catalog: cat, Layout: layout, State: st, Config: testConfig()},
 		state:   st,
 		sub:     sub,
 	}
@@ -97,7 +98,7 @@ func TestCheckPassesValidPlan(t *testing.T) {
 	assert.Equal(t, "fleet-porter", r.Fleet, "카나리 단계 배포는 차종 1개 묶음을 쓴다")
 	assert.Equal(t, 1000, r.TargetVehicles, "PORTER 2,000대 가운데 HW1")
 	assert.Equal(t, 1000, r.Vehicles)
-	assert.False(t, r.Trial)
+	assert.False(t, r.Trial())
 	assert.Equal(t, 120.0, r.Fault.Values[catalog.ParamDurationSec])
 	assert.Equal(t, f.sub.Raw, r.Raw)
 	assert.Contains(t, res.Message(), "고른 이유: 지난 회차")
@@ -109,7 +110,7 @@ func TestCheckShrinksRunThatUsesNewItems(t *testing.T) {
 
 	require.True(t, res.OK(), res.Problems)
 	r := res.Run
-	assert.True(t, r.Trial)
+	assert.True(t, r.Trial())
 	assert.ElementsMatch(t, []string{"scenario-canary-phased", "fleet-porter", "fault-nginx-stop"}, r.TrialItems)
 	assert.Equal(t, 1000, r.TargetVehicles)
 	assert.Equal(t, 100, r.Vehicles)
@@ -150,10 +151,14 @@ func TestCheckRejects(t *testing.T) {
 		{"단계 수 범위 밖", func(f *fixture) { f.sub.Plan.Scenario.Values["phases"] = 8 }, CheckCatalog, "phases 8는 항목 범위 2~4 밖"},
 		{"묶음에 없는 차종", func(f *fixture) { f.sub.Plan.Scenario.Target.Models = []string{"SONATA"} }, CheckCatalog, "차종 SONATA는 시나리오가 쓰는 차량 묶음 fleet-porter에 없습니다"},
 		{"고른 이유 없음", func(f *fixture) { f.sub.Plan.Reason = " " }, CheckCatalog, "고른 이유가 없습니다"},
+		{"펌웨어 크기 없음", func(f *fixture) { f.sub.Plan.Scenario.FirmwareSizeMB = 0 }, CheckCatalog, "펌웨어 크기는 1MB 이상이어야 합니다(0)"},
 		// 2. 대상 차량 수
 		{"대상 0대", func(f *fixture) { f.sub.Plan.Scenario.Target.HWVersions = []string{"HW9"} }, CheckTargetCount, "대상 조건에 맞는 차량이 없습니다"},
 		{"대상 상한 초과", func(f *fixture) { f.checker.Config.Limits[catalog.ParamVehicles] = 500 }, CheckTargetCount, "대상 차량 1000대가 상한 500대를 넘습니다"},
 		{"묶음 구성 없음", func(f *fixture) { f.checker.Layout.Fleets = f.checker.Layout.Fleets[:1] }, CheckTargetCount, "fleet-porter의 구성이 없습니다"},
+		{"묶음 구성이 목록과 어긋남", func(f *fixture) {
+			f.checker.Layout.Fleets[1].Models[0].Factories = []string{"F1", "F2", "F3"}
+		}, CheckTargetCount, "fleet-porter의 구성이 목록과 맞지 않습니다"},
 		// 3. 버전
 		{"목표 버전이 낮음", func(f *fixture) { f.state.versions = []string{"1.0.0", "2.0.0"} }, CheckVersion, "목표 버전 2.0.0가 대상 차량의 지금 버전 2.0.0보다 높지 않습니다"},
 		{"목표 버전 없음", func(f *fixture) { f.sub.Plan.Scenario.Version = "" }, CheckVersion, "목표 버전이 없습니다"},

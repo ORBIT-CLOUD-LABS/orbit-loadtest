@@ -7,7 +7,6 @@
 package fleetlayout
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,11 +92,12 @@ func Parse(r io.Reader) (*Layout, error) {
 
 // Load는 구성 파일을 읽는다.
 func Load(path string) (*Layout, error) {
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	l, err := Parse(bytes.NewReader(b))
+	defer f.Close()
+	l, err := Parse(f)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
@@ -129,7 +129,7 @@ func (l *Layout) Validate(c *catalog.Catalog) []string {
 			p = append(p, fmt.Sprintf("목록에 없는 차량 묶음 %s", f.ID))
 			continue
 		}
-		for _, q := range f.check(*it.Fleet) {
+		for _, q := range f.Validate(*it.Fleet) {
 			p = append(p, f.ID+": "+q)
 		}
 	}
@@ -141,7 +141,8 @@ func (l *Layout) Validate(c *catalog.Catalog) []string {
 	return p
 }
 
-func (f Fleet) check(cf catalog.Fleet) []string {
+// Validate는 묶음 구성 하나가 목록 항목 cf와 맞는지 본다.
+func (f Fleet) Validate(cf catalog.Fleet) []string {
 	var p []string
 	if strings.TrimSpace(f.Region) == "" {
 		p = append(p, "지역이 없습니다")
@@ -182,8 +183,11 @@ func (f Fleet) check(cf catalog.Fleet) []string {
 func (m Model) combos() int { return len(m.HWVersions) * len(m.Factories) * len(m.InitialVersions) }
 
 // Groups는 묶음의 차량을 속성 조합별로 나눈다. 차종 대수는 목록 항목 cf에서 가져온다.
-// Validate를 통과한 구성이어야 한다.
-func (f Fleet) Groups(cf catalog.Fleet) []Group {
+// 구성이 목록과 어긋나면(차종 빠짐, 나누어떨어지지 않음) 차량을 덜 세게 되므로 오류다.
+func (f Fleet) Groups(cf catalog.Fleet) ([]Group, error) {
+	if q := f.Validate(cf); len(q) > 0 {
+		return nil, fmt.Errorf("차량 묶음 %s의 구성이 목록과 맞지 않습니다: %s", f.ID, strings.Join(q, "; "))
+	}
 	var out []Group
 	for _, cm := range cf.Models {
 		i := slices.IndexFunc(f.Models, func(m Model) bool { return m.Model == cm.Model })
@@ -191,11 +195,7 @@ func (f Fleet) Groups(cf catalog.Fleet) []Group {
 			continue
 		}
 		m := f.Models[i]
-		k := m.combos()
-		if k == 0 {
-			continue
-		}
-		each := cm.Count / k
+		each := cm.Count / m.combos()
 		for _, v := range m.InitialVersions {
 			for _, hw := range m.HWVersions {
 				for _, fac := range m.Factories {
@@ -204,5 +204,5 @@ func (f Fleet) Groups(cf catalog.Fleet) []Group {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
