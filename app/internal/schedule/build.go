@@ -23,9 +23,10 @@ type round struct {
 	// vehicles는 안전 한도(처리량)로 보는 대상 차량 수다.
 	vehicles int
 	job      runserver.ScenarioJob
-	// plan·planPath는 상시 시험 회차의 계획과 파일 경로다.
+	// plan·planPath·sub는 상시 시험 회차의 계획, 파일 경로, 읽은 계획 파일이다(묶음을 켠 뒤 다시 검사한다).
 	plan     *plan.Run
 	planPath string
+	sub      plan.Submission
 }
 
 // baselineRound는 기준 시험 회차 r을 자동 회차 작업으로 만든다. 대상 차량 수는 묶음 전체로 본다.
@@ -34,6 +35,7 @@ func baselineRound(c Config, cat *catalog.Catalog, r BaselineRound) (round, erro
 	if err != nil {
 		return round{}, err
 	}
+	fillSteadyVersions(&s)
 	if p := s.Validate(); len(p) > 0 {
 		return round{}, fmt.Errorf("시나리오 %s 확인 필요: %s", r.File, strings.Join(p, ", "))
 	}
@@ -74,10 +76,7 @@ func standingRound(c Config, cat *catalog.Catalog, layout *fleetlayout.Layout, r
 	if err := applyValues(&s, sc.Values); err != nil {
 		return round{}, fmt.Errorf("틀 %s: %w", file, err)
 	}
-	if s.Kind == scenario.KindSteady {
-		// 차종 수·간격이 바뀌면 필요한 버전 수도 바뀐다. 값은 자동 회차가 차량의 지금 버전에서 다시 정한다.
-		s.Steady.Versions = nextVersions(s.BaseVersion, s.VersionsNeeded())
-	}
+	fillSteadyVersions(&s)
 	s.Title = fmt.Sprintf("%s · %s", s.Title, run.File)
 	if p := s.Validate(); len(p) > 0 {
 		return round{}, fmt.Errorf("계획 %s로 만든 시나리오 확인 필요: %s", run.File, strings.Join(p, ", "))
@@ -191,6 +190,14 @@ func applyValues(s *scenario.Scenario, values map[string]float64) error {
 		}
 	}
 	return nil
+}
+
+// fillSteadyVersions는 일정 부하의 버전 목록을 필요한 수만큼 채운다. 자동 회차는 시나리오에 적은 버전을 쓰지 않고
+// 차량의 지금 버전에서 다시 정하므로 값은 자리만 채운다. 차종 수·간격이 바뀌면 필요한 수도 바뀐다.
+func fillSteadyVersions(s *scenario.Scenario) {
+	if s.Kind == scenario.KindSteady {
+		s.Steady.Versions = nextVersions(s.BaseVersion, s.VersionsNeeded())
+	}
 }
 
 // nextVersions는 base 뒤로 패치 자리를 하나씩 올린 버전 n개다. base를 읽지 못하면 1.0.0 뒤로 만든다.

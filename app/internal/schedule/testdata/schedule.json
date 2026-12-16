@@ -11,7 +11,7 @@
   ],
   "limits": {
     "values": {"vehicles": 2000, "firmwareSizeMb": 100, "durationSec": 300, "maxTargets": 1, "phases": 4},
-    "campaignsAtOnce": 10
+    "campaignsAtOnce": 20
   },
   "baseline": {
     "dir": "/var/lib/orbit-runserver/baseline",
