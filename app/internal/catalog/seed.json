@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "fleet-five-models",
+      "kind": "fleet",
+      "fleet": {"models": [
+        {"model": "SONATA", "count": 400},
+        {"model": "AVANTE", "count": 400},
+        {"model": "GRANDEUR", "count": 400},
+        {"model": "TUCSON", "count": 400},
+        {"model": "CASPER", "count": 400}
+      ]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "차종 5개, 총 2,000대. 차종 안에서 HW 버전·공장·시작 버전을 섞는다"
+    },
+    {
+      "id": "fleet-porter",
+      "kind": "fleet",
+      "fleet": {"models": [{"model": "PORTER", "count": 2000}]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "차종 1개(PORTER) 2,000대. 위치는 5개 묶음처럼 퍼뜨린다"
+    },
+    {
+      "id": "scenario-constant-load",
+      "kind": "scenario",
+      "scenario": {"type": "constant-load", "fleet": "fleet-five-models", "steps": [{"part": "campaign.register"}]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "일정 부하"
+    },
+    {
+      "id": "scenario-concurrent-campaigns",
+      "kind": "scenario",
+      "scenario": {"type": "concurrent-campaigns", "fleet": "fleet-five-models", "steps": [
+        {"part": "campaign.register", "at": {"from": "start", "min": 0, "max": 0}},
+        {"part": "campaign.register", "at": {"from": "start", "min": 5, "max": 15}}
+      ]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "서로 다른 캠페인 동시 배포"
+    },
+    {
+      "id": "scenario-full-rollout",
+      "kind": "scenario",
+      "scenario": {"type": "full-rollout", "fleet": "fleet-five-models", "steps": [{"part": "campaign.register"}]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "전체 일괄 배포"
+    },
+    {
+      "id": "scenario-canary-phased",
+      "kind": "scenario",
+      "scenario": {"type": "canary-phased", "fleet": "fleet-porter", "steps": [
+        {"part": "campaign.phased-deploy", "values": {"phases": {"min": 2, "max": 4}}}
+      ]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "카나리 단계 배포"
+    },
+    {
+      "id": "scenario-mixed-targets",
+      "kind": "scenario",
+      "scenario": {"type": "mixed-targets", "fleet": "fleet-five-models", "steps": [{"part": "campaign.register"}]},
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "대상 조건 섞기"
+    },
+    {
+      "id": "fault-vm-poweroff",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.vm-poweroff",
+        "targets": ["fw-1", "fw-2", "rp-core-1", "rp-core-2", "rp-ota-1", "rp-ota-2", "rp-cdn-1", "rp-cdn-2",
+          "ota-main-1", "ota-main-2", "ota-main-3", "ota-sub-1", "ota-sub-2", "ota-sub-3",
+          "cdn-main-1", "cdn-main-2", "cdn-main-3", "cdn-sub-1", "cdn-sub-2", "cdn-sub-3"],
+        "maxTargets": 1,
+        "values": {"durationSec": {"min": 60, "max": 300}},
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.vm-start"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "VM 하나를 강제 종료했다가 켠다"
+    },
+    {
+      "id": "fault-vm-nic-down",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.vm-nic-down",
+        "targets": ["fw-1", "fw-2", "rp-core-1", "rp-core-2", "rp-ota-1", "rp-ota-2", "rp-cdn-1", "rp-cdn-2",
+          "ota-main-1", "ota-main-2", "ota-main-3", "ota-sub-1", "ota-sub-2", "ota-sub-3",
+          "cdn-main-1", "cdn-main-2", "cdn-main-3", "cdn-sub-1", "cdn-sub-2", "cdn-sub-3"],
+        "maxTargets": 1,
+        "values": {"durationSec": {"min": 60, "max": 300}},
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.vm-nic-up"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "VM 하나의 NIC를 끊었다가 잇는다"
+    },
+    {
+      "id": "fault-nginx-stop",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.service-stop",
+        "targets": ["rp-core-1:nginx", "rp-core-2:nginx", "rp-ota-1:nginx", "rp-ota-2:nginx", "rp-cdn-1:nginx", "rp-cdn-2:nginx"],
+        "maxTargets": 1,
+        "values": {"durationSec": {"min": 60, "max": 300}},
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.service-start"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "rp 하나의 nginx를 멈춘다"
+    },
+    {
+      "id": "fault-keepalived-stop",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.service-stop",
+        "targets": ["fw-1:keepalived", "fw-2:keepalived", "rp-core-1:keepalived", "rp-core-2:keepalived",
+          "rp-ota-1:keepalived", "rp-ota-2:keepalived", "rp-cdn-1:keepalived", "rp-cdn-2:keepalived"],
+        "maxTargets": 1,
+        "values": {"durationSec": {"min": 60, "max": 300}},
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.service-start"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "fw·rp 하나의 keepalived를 멈춘다"
+    },
+    {
+      "id": "fault-k3s-stop",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.service-stop",
+        "targets": ["ota-main-1:k3s", "ota-main-2:k3s", "ota-main-3:k3s", "ota-sub-1:k3s", "ota-sub-2:k3s", "ota-sub-3:k3s",
+          "cdn-main-1:k3s", "cdn-main-2:k3s", "cdn-main-3:k3s", "cdn-sub-1:k3s", "cdn-sub-2:k3s", "cdn-sub-3:k3s"],
+        "maxTargets": 1,
+        "values": {"durationSec": {"min": 60, "max": 300}},
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.service-start"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "클러스터 노드 하나의 k3s를 멈춘다"
+    },
+    {
+      "id": "fault-pod-delete",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.pod-delete",
+        "targets": ["ota-main/orbit-server", "ota-main/traefik", "ota-sub/orbit-server", "ota-sub/traefik",
+          "cdn-main/edge", "cdn-main/traefik", "cdn-sub/edge", "cdn-sub/traefik"],
+        "maxTargets": 1,
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.pod-ready"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "파드를 강제로 지운다"
+    },
+    {
+      "id": "fault-deployment-zero",
+      "kind": "fault",
+      "fault": {
+        "part": "infra.deployment-zero",
+        "targets": ["ota-main/orbit-server", "ota-main/traefik", "ota-sub/orbit-server", "ota-sub/traefik",
+          "cdn-main/edge", "cdn-main/traefik", "cdn-sub/edge", "cdn-sub/traefik"],
+        "maxTargets": 1,
+        "values": {"durationSec": {"min": 60, "max": 300}},
+        "at": {"from": "start", "min": 5, "max": 30},
+        "recovery": "recovery.deployment-restore"
+      },
+      "status": "new", "author": "human", "addedAt": "2026-12-16T00:00:00+09:00",
+      "reason": "Deployment를 0개로 줄였다가 되돌린다"
+    }
+  ]
+}

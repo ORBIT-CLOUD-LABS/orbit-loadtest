@@ -18,6 +18,7 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 - 앱은 io에 따로 서버를 두지 않는다. 모든 조작은 SSH로 `docker` 명령을 부른다. 연결 하나를 2분 동안 다시 쓴다(`~/.ssh/orbit-loadtest-*`).
 - 앱이 만든 Docker 객체에는 `orbit.loadtest=1` 라벨이 붙고, 앱은 이 라벨이 붙은 것만 다룬다.
 - io 준비는 [../docs/io-setup.md](../docs/io-setup.md).
+- io 실행 서버용 흐름(펌웨어 만들기·서명·등록, 서버 펌웨어·캠페인 삭제, 서버 차량 기록 지우기, 시나리오 실행기 연결)은 `internal/runserver`에 앱과 따로 있다. Wails·키체인을 쓰지 않고 자격증명을 `runserver.Config`로 받는다. 앱의 같은 흐름(`app.go`, `firmware_register.go`, `firmware_delete.go`, `campaign_delete.go`, `scenario.go`)을 고치면 이쪽도 함께 본다.
 
 ## 차량 ID
 
@@ -125,6 +126,17 @@ xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
 - `roam` 모드(agent 1.1.0 이상)는 차량 ID로 정한 남한 육지 안 무작위 지점에서 출발해 `roam 속도`(기본 90km/h)로 돌아다닌다. 위도·경도는 쓰지 않는다.
 - 마지막에 띄운 값(`~/Library/Application Support/orbit-loadtest/last.json`)이 다음 실행 때 채워진다. `기본값으로`는 앱 기본값과 설정의 기본 차량 분포로 되돌린다.
 - 사이드바 아래 `사용법`에 쓰는 순서가 있다.
+
+## 상시 시험 목록 (`internal/catalog`)
+
+상시 시험이 고를 수 있는 시나리오·차량 묶음·장애 목록이다. 실행 서버(#102·#105)가 이 패키지를 써서 목록 파일을 읽고, 추가 요청을 검사하고, 결과를 Discord로 알린다. 앱 화면은 아직 쓰지 않는다.
+
+- **부품**: 항목은 코드의 부품(`parts.go`)을 엮은 정의다. 캠페인 동작, 차량 장애, 인프라 장애(장애 스크립트 동작), 복구 동작이 있다. 장애 부품은 반드시 복구 짝이 있고, 새 부품과 복구 짝은 사람이 코드로 더한다.
+- **대상**: fw·rp-core·rp-ota·rp-cdn 쌍(`-1` Main, `-2` Sub), 클러스터 노드(`ota-main-1` 등), 서비스(`rp-cdn-2:nginx`), 워크로드(`ota-main/orbit-server`). vault·log·metric·secure·astra·io는 받지 않는다.
+- **목록 파일**: 항목 = 부품 조합 + 값 범위 + 상태 + 만든 쪽 + 만든 이유. 첫 항목은 `seed.json`(시나리오 5종, 차량 묶음 2개, 인프라 장애 종류)이다. 시나리오 항목은 쓰는 차량 묶음을 ID로 가리킨다.
+- **추가 요청**: Claude는 `id`, `kind`, `reason`과 `scenario`·`fleet`·`fault` 가운데 하나만 적는다. 상태·작성자 같은 다른 필드가 있으면 거부한다. 검사: 부품·대상이 코드에 있는지, 값과 함께 내릴 대상 수(`maxTargets`)가 안전 한도 안인지(한도가 없는 값은 거부), 장애마다 코드와 같은 복구 짝이 있는지, 같은 쌍의 Main·Sub를 함께 내릴 수 있는지, 손대지 않는 대상, 이미 있는 항목과 같은지, 하루 추가 상한. 통과하면 `신규`로 들어간다.
+- **상태**: `신규` → 첫 실행이 사람 호출 없이 끝나면 `검증됨`, 사람을 불렀으면 `사용 안 함`. 사람은 언제든 `사용 안 함`으로 끌 수 있고, 그 항목을 쓰는 계획은 실행되지 않는다.
+- 안전 한도와 하루 추가 상한은 설정값(`catalog.Config`)이다. 기준 시험을 돌려 본 뒤 정한다.
 
 ## 개발
 
