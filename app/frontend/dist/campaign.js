@@ -67,6 +67,8 @@ function faultList(s, path) {
 const faultKind = (id) => camp.faultOpts?.kinds.find((k) => k.id === id);
 const faultTargets = (kind) => (camp.faultOpts?.targets || []).filter((t) => kind && t.class === kind.targets);
 const one = (v) => ({ min: v, max: v });
+// FAULT_RECOVERY_GAP_MIN은 장애끼리 비워 둘 복구 여유(분)다. Go의 scenario.faultRecoveryGap과 같게 둔다.
+const FAULT_RECOVERY_GAP_MIN = 1;
 
 // setFaultKind는 종류를 바꾸고, 대상·길이·복구 짝을 그 종류에 맞춘다.
 function setFaultKind(f, id) {
@@ -472,9 +474,9 @@ editEl.addEventListener("click", async (e) => {
       break;
     case "add-fault": {
       const list = faultList(s, b.dataset.path);
-      // 앞 장애 뒤로 띄워 시작해, 추가하자마자 겹침 검사에 걸리지 않게 한다.
+      // 앞 장애 길이와 복구 여유 뒤로 띄워 시작해, 추가하자마자 겹침 검사에 걸리지 않게 한다.
       const last = list.at(-1);
-      const after = last ? (last.at?.min || 0) + Math.ceil((last.values?.durationSec?.min || 0) / 60) + 1 : (b.dataset.path === "steady" ? 20 : 5);
+      const after = last ? (last.at?.min || 0) + Math.ceil((last.values?.durationSec?.min || 0) / 60) + FAULT_RECOVERY_GAP_MIN : (b.dataset.path === "steady" ? 20 : 5);
       list.push(newFault(after));
       markDirty(); renderEdit();
       break;

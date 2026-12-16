@@ -110,17 +110,13 @@ func (a *App) injectInfraDirect(f faults.InfraFault, who string, injected func(e
 // scenarioFault는 앱 직접 실행에서 시나리오 장애(#101)를 넣는 scenario.Deps.Fault다. 인프라 카드와 같은 경로(#97)로
 // 넣고 핀을 남기면 돌아오고, 길이가 지나 복구 짝을 부르는 것은 뒤에서 이어 간다. 그래서 그동안 앱을 닫으면 복구가
 // 불리지 않는다(인프라 카드와 같음). 앞 장애가 남아 있으면 장애 스크립트가 거부해 오류가 된다.
-func (a *App) scenarioFault(ctx context.Context, f faults.InfraFault, owner string) error {
+// 넣기와 되돌리기는 앱 수명(a.ctx)을 따르므로 실행기의 ctx는 쓰지 않는다.
+func (a *App) scenarioFault(_ context.Context, f faults.InfraFault, owner string) error {
 	done := make(chan error, 1)
 	go func() {
 		_, _ = a.injectInfraDirect(f, owner, func(err error) { done <- err })
 	}()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return <-done
 }
 
 // serverInjectInfra는 실행 서버에 장애를 넣는다. 넣은 사람은 이 앱 이름(계정@컴퓨터)으로 남는다.

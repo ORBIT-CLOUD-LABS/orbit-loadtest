@@ -192,7 +192,6 @@ func TestPinCategory(t *testing.T) {
 	assert.Equal(t, "CDN", cat("rp-cdn-1"))
 	assert.Equal(t, "CDN", cat("cdn-sub/edge"))
 	assert.Equal(t, "SERVER", cat("ota-main-2:k3s"))
-	// 모든 대상이 핀 분류 안에 드는지는 scenario가 faults를 쓰게 되어 scenario 쪽(TestInfraPinCategoriesAreKnown)에서 본다.
 }
 
 func TestInfraSSHWithKey(t *testing.T) {
