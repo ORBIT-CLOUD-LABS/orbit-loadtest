@@ -57,7 +57,7 @@ func startUnit(t *testing.T, u *fakeUnit) Client {
 			conn.Close()
 		}
 	}()
-	return Client{Socket: ln.Addr().String(), Dirs: Dirs{Data: t.TempDir()}}
+	return Client{Socket: ln.Addr().String(), Dirs: Dirs{Data: t.TempDir()}, pause: time.Millisecond}
 }
 
 const (
@@ -149,7 +149,7 @@ func TestAnalyzeDoesNotRetryViolation(t *testing.T) {
 }
 
 func TestCallFailsWithoutSocketAndStopsAtTimeout(t *testing.T) {
-	c := Client{Socket: filepath.Join(t.TempDir(), "없음.sock"), Dirs: Dirs{Data: t.TempDir()}}
+	c := Client{Socket: filepath.Join(t.TempDir(), "없음.sock"), Dirs: Dirs{Data: t.TempDir()}, pause: time.Millisecond}
 	err := c.Call(context.Background(), Request{Mode: ModeAnalyze, RunID: runID, JobID: 12}, func() error { return nil }, nil)
 	assert.ErrorContains(t, err, "분석 소켓")
 

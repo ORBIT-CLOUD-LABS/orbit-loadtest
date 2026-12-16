@@ -18,6 +18,10 @@ var ErrViolation = errors.New("허용 밖 도구 사용")
 // Attempts는 한 번 실패하면 한 번 더 부르는 횟수다.
 const Attempts = 2
 
+// retryPause는 다시 부르기 전에 쉬는 시간이다. 앞 회의 분석 유닛이 끝나 소켓(MaxConnections=1)이 다음
+// 연결을 받을 때까지 기다린다.
+const retryPause = 10 * time.Second
+
 // waitMargin은 분석 계정 쪽 제한 시간(Mode.Timeout)에 더해 기다리는 여유다. 그쪽이 Claude를 끝내고
 // 끝 줄을 쓸 시간이다.
 const waitMargin = 2 * time.Minute
@@ -29,6 +33,8 @@ type Client struct {
 	Dirs   Dirs
 	// timeout은 시험에서 기다리는 시간을 줄일 때 쓴다. nil이면 Mode.Timeout + waitMargin이다.
 	timeout func(Mode) time.Duration
+	// pause는 시험에서 다시 부르기 전 쉬는 시간을 줄일 때 쓴다. 0이면 retryPause다.
+	pause time.Duration
 }
 
 // Call은 req로 Claude를 부르고 check로 결과 파일을 검사한다. 부르기나 검사가 실패하면 한 번 더 부른다.
@@ -38,8 +44,14 @@ type Client struct {
 func (c Client) Call(ctx context.Context, req Request, check func() error, discard func()) error {
 	var errs []error
 	for i := 1; i <= Attempts; i++ {
-		if i > 1 && discard != nil {
-			discard()
+		if i > 1 {
+			if err := c.wait(ctx); err != nil {
+				errs = append(errs, err)
+				break
+			}
+			if discard != nil {
+				discard()
+			}
 		}
 		log := filepath.Join(c.Dirs.Logs(), fmt.Sprintf("%s-%s-%d.jsonl", req.RunID, req.Mode, i))
 		err := c.once(ctx, req, log)
@@ -55,6 +67,22 @@ func (c Client) Call(ctx context.Context, req Request, check func() error, disca
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// wait는 다시 부르기 전에 쉰다.
+func (c Client) wait(ctx context.Context) error {
+	d := c.pause
+	if d == 0 {
+		d = retryPause
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // once는 한 번 부른다.

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -58,10 +59,14 @@ func (g rig) read(t *testing.T, name string) string {
 	return string(b)
 }
 
+// serve는 실행 서버처럼 요청을 쓰고 끝날 때까지 연결(입력)을 열어 둔다.
 func serve(t *testing.T, r runner, req string) (analysis.Transcript, error) {
 	t.Helper()
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() { _, _ = io.WriteString(pw, req+"\n") }()
 	var out bytes.Buffer
-	err := r.serve(context.Background(), strings.NewReader(req+"\n"), &out)
+	err := r.serve(context.Background(), pr, &out)
 	tr, rerr := analysis.ReadTranscript(&out, &bytes.Buffer{})
 	require.NoError(t, rerr)
 	return tr, err
@@ -116,6 +121,36 @@ func TestServeRefusesBadRequestWithoutCallingClaude(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, tr.Err(), "RUN_ID")
 	assert.NoFileExists(t, filepath.Join(g.out, "args"))
+}
+
+func TestServeRefusesChangedClaudeSettings(t *testing.T) {
+	g := newRig(t)
+	g.r.reference, g.r.claudeDir = t.TempDir(), t.TempDir()
+	for _, name := range claudeFiles {
+		require.NoError(t, os.WriteFile(filepath.Join(g.r.reference, name), []byte("설치본 "+name), 0o644))
+		require.NoError(t, os.WriteFile(filepath.Join(g.r.claudeDir, name), []byte("설치본 "+name), 0o644))
+	}
+	tr, err := serve(t, g.r, `{"mode":"analyze","runId":"20261216T0730Z-job12","jobId":12}`)
+	require.NoError(t, err)
+	require.NoError(t, tr.Err())
+
+	require.NoError(t, os.WriteFile(filepath.Join(g.r.claudeDir, "settings.json"), []byte(`{"permissions":{"allow":["Bash"]}}`), 0o644))
+	require.NoError(t, os.Remove(filepath.Join(g.out, "args")))
+	tr, err = serve(t, g.r, `{"mode":"analyze","runId":"20261216T0730Z-job12","jobId":12}`)
+	require.Error(t, err)
+	assert.ErrorContains(t, tr.Err(), "설치본")
+	assert.NoFileExists(t, filepath.Join(g.out, "args"), "바뀐 설정으로는 Claude를 부르지 않는다")
+}
+
+func TestServeStopsClaudeWhenRunServerHangsUp(t *testing.T) {
+	g := newRig(t)
+	t.Setenv("SLEEP", "5")
+	start := time.Now()
+	var out bytes.Buffer
+	// 요청을 보내고 바로 닫는다(실행 서버 재시작).
+	err := g.r.serve(context.Background(), strings.NewReader(`{"mode":"analyze","runId":"20261216T0730Z-job12","jobId":12}`+"\n"), &out)
+	assert.ErrorIs(t, err, errPeerGone)
+	assert.Less(t, time.Since(start), 4*time.Second)
 }
 
 func TestServeStopsClaudeAtTimeout(t *testing.T) {

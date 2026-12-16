@@ -8,6 +8,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -37,14 +38,23 @@ type runner struct {
 	token   string
 	stderr  io.Writer
 	timeout func(analysis.Mode) time.Duration
+	// claudeDir는 분석 계정 Claude Code 설정 폴더(~/.claude), reference는 설치 스크립트가 root 소유로 둔
+	// 설치본 폴더다. reference가 비면 대조하지 않는다.
+	claudeDir, reference string
 }
+
+// claudeFiles는 Claude를 부르기 전에 설치본과 대조하는 지침·권한 파일이다(analysis/).
+var claudeFiles = []string{"CLAUDE.md", "settings.json"}
 
 func main() {
 	fs := flag.NewFlagSet("orbit-analysis", flag.ExitOnError)
 	claude := fs.String("claude", "/home/orbit-analysis/.local/bin/claude", "Claude Code 실행 파일")
 	data := fs.String("data", analysis.DefaultData, "실행 서버 작업 폴더")
+	reference := fs.String("reference", "/usr/local/share/orbit-analysis", "Claude Code 지침·설정 설치본 폴더(root 소유). ~/.claude의 파일이 이것과 다르면 부르지 않는다")
 	_ = fs.Parse(os.Args[1:])
-	r := runner{claude: *claude, dirs: analysis.Dirs{Data: *data}, stderr: os.Stderr, timeout: analysis.Mode.Timeout}
+	home, _ := os.UserHomeDir()
+	r := runner{claude: *claude, dirs: analysis.Dirs{Data: *data}, stderr: os.Stderr, timeout: analysis.Mode.Timeout,
+		claudeDir: filepath.Join(home, ".claude"), reference: *reference}
 	if d := os.Getenv("CREDENTIALS_DIRECTORY"); d != "" {
 		r.token = filepath.Join(d, tokenCredential)
 	}
@@ -56,10 +66,21 @@ func main() {
 	}
 }
 
-// serve는 요청 하나를 처리하고 끝 줄을 쓴다.
+// errPeerGone은 실행 서버가 소켓을 닫은 것이다(실행 서버 재시작·제한 시간). 남은 Claude를 바로 끝내야
+// 소켓(MaxConnections=1)이 다음 호출을 받는다.
+var errPeerGone = errors.New("실행 서버가 연결을 끊었습니다")
+
+// serve는 요청 하나를 처리하고 끝 줄을 쓴다. 요청 뒤 입력이 끝나면(실행 서버가 연결을 닫음) Claude를 끝낸다.
 func (r runner) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	req, err := analysis.ReadRequest(in)
 	if err == nil {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		go func() {
+			_, _ = io.Copy(io.Discard, in)
+			cancel(errPeerGone)
+		}()
 		err = r.call(ctx, req, out)
 	}
 	return errors.Join(err, analysis.WriteDone(out, err))
@@ -69,6 +90,9 @@ func (r runner) serve(ctx context.Context, in io.Reader, out io.Writer) error {
 func (r runner) call(ctx context.Context, req analysis.Request, out io.Writer) error {
 	text, err := prompt(r.dirs, req)
 	if err != nil {
+		return err
+	}
+	if err := r.checkSettings(); err != nil {
 		return err
 	}
 	dir := r.dirs.Result(req.RunID)
@@ -90,6 +114,9 @@ func (r runner) call(ctx context.Context, req analysis.Request, out io.Writer) e
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("Claude 제한 시간 %s 초과", limit)
 	}
+	if cause := context.Cause(ctx); errors.Is(cause, errPeerGone) {
+		return cause
+	}
 	if err != nil {
 		return fmt.Errorf("Claude 실행: %w", err)
 	}
@@ -106,6 +133,26 @@ func args(prompt string, m analysis.Mode) []string {
 		"--setting-sources", "user",
 		"--max-turns", fmt.Sprint(maxTurns[m]),
 	}
+}
+
+// checkSettings는 ~/.claude의 지침·권한 파일이 설치본과 같은지 본다. 분석 계정은 ~/.claude 폴더 주인이라
+// root 소유 파일도 지우고 새로 만들 수 있으므로, 바뀐 설정(넓힌 권한)으로는 부르지 않는다.
+func (r runner) checkSettings() error {
+	if r.reference == "" {
+		return nil
+	}
+	for _, name := range claudeFiles {
+		want, err := os.ReadFile(filepath.Join(r.reference, name))
+		if err != nil {
+			return fmt.Errorf("Claude Code %s 설치본: %w", name, err)
+		}
+		got, err := os.ReadFile(filepath.Join(r.claudeDir, name))
+		if err != nil || !bytes.Equal(got, want) {
+			return fmt.Errorf("%s가 설치본(%s)과 달라 부르지 않습니다. install.sh로 다시 설치하십시오",
+				filepath.Join(r.claudeDir, name), r.reference)
+		}
+	}
+	return nil
 }
 
 // env는 Claude 환경이다. 무인 실행 토큰이 있으면 CLAUDE_CODE_OAUTH_TOKEN으로 넘긴다(값은 남기지 않는다).
