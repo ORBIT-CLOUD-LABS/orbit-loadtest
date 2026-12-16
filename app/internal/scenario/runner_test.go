@@ -229,6 +229,38 @@ func TestRunnerWaitsWhilePrevUpdating(t *testing.T) {
 	assert.True(t, logHas(e.runner.State(), "2단계를 조건 무시하고 강제 시작 · 1단계 50% · 남은 차량 5대 · 받는 중 5대"))
 }
 
+// 시간만 정한 알림은 앞 단계가 안 끝났으면 진행률을 붙여 뜨고, '앞 단계 완료 뒤' 알림은 앞 단계가 끝날 때까지 기다린다.
+func TestRunnerReminderConditions(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	s.Phases[0].Reminders = nil
+	s.Phases[1].Reminders = []Reminder{
+		{AfterMinutes: 0, Text: "Edge 확인"},
+		{AfterMinutes: 0, Text: "3단계 준비", When: RemindAfterPrevDone},
+	}
+	require.Empty(t, s.Validate())
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.upgrade(5, "1.1.0")
+	e.runner.Tick(ctx) // 2단계 등록
+	e.now = e.now.Add(10 * time.Minute)
+	e.snap.Vehicles[5].Status = "DOWNLOADING"
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, []bool{true, false}, st.Phases[1].RemindersSent)
+	assert.True(t, logHas(st, "2단계 손 작업 알림 · Edge 확인 (앞 단계 끝나지 않음 · 1단계 50% · 남은 차량 5대 · 받는 중 1대"))
+
+	e.upgrade(10, "1.1.0")
+	e.runner.Tick(ctx)
+	st = e.runner.State()
+	assert.Equal(t, []bool{true, true}, st.Phases[1].RemindersSent)
+	assert.True(t, logHas(st, "2단계 손 작업 알림 · 3단계 준비"))
+
+	s.Phases[1].Reminders[0].When = "x"
+	assert.Contains(t, s.Validate(), `2단계 손 작업 알림 조건 "x"를 모릅니다`)
+}
+
 func logHas(st State, text string) bool {
 	for _, l := range st.Log {
 		if strings.Contains(l.Text, text) {

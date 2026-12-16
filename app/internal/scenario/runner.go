@@ -120,9 +120,13 @@ type NextInfo struct {
 	PrevOff       int `json:"prevOff"`
 }
 
-// progressText는 앞 단계 진행 한 줄이다. 강제 시작 기록과 손 작업 알림에 붙인다.
-func (n NextInfo) progressText() string {
-	return fmt.Sprintf("%d단계 %d%% · 남은 차량 %d대 · 받는 중 %d대 · 꺼진 차량 %d대", n.Index, n.PrevPercent, n.PrevRemaining, n.PrevUpdating, n.PrevOff)
+// phaseProgress는 단계 진행 한 줄이다. 강제 시작 기록과 손 작업 알림에 붙인다.
+func phaseProgress(p PhaseState, updating int) string {
+	pct := 0
+	if p.Total > 0 {
+		pct = p.Done * 100 / p.Total
+	}
+	return fmt.Sprintf("%d단계 %d%% · 남은 차량 %d대 · 받는 중 %d대 · 꺼진 차량 %d대", p.Index+1, pct, p.Total-p.Done, updating, p.Off)
 }
 
 // Condition은 다음 단계 시작 조건 하나다.
@@ -386,7 +390,7 @@ func (r *Runner) Tick(ctx context.Context) {
 		}
 	}
 	r.fetchStats(ctx)
-	r.remind(now)
+	r.remind(now, countUpdating(on))
 	r.pinPhases(ctx, now)
 	r.watch(snap, vs, now, cur)
 	if !r.st.Paused {
@@ -469,19 +473,31 @@ func PhasePinText(i int, version, text string) string {
 	return head
 }
 
-func (r *Runner) remind(now time.Time) {
+// remind는 때가 된 손 작업 알림을 띄운다. '앞 단계 완료 뒤' 알림은 앞 단계가 끝날 때까지 미루고,
+// 시간만 정한 알림이 앞 단계가 끝나기 전에 뜨면 앞 단계 진행률을 함께 보인다.
+func (r *Runner) remind(now time.Time, updating int) {
 	for i := range r.st.Phases {
 		p := &r.st.Phases[i]
 		if p.StartAt.IsZero() {
 			continue
 		}
+		prevOpen := i > 0 && r.st.Phases[i-1].Status != PhaseDone
 		for j, rem := range r.st.Scenario.Phases[i].Reminders {
-			if j < len(p.RemindersSent) && !p.RemindersSent[j] && !now.Before(p.StartAt.Add(time.Duration(rem.AfterMinutes)*time.Minute)) {
-				p.RemindersSent[j] = true
-				r.logf("%d단계 손 작업 알림 · %s", i+1, rem.Text)
-				if r.deps.Emit != nil {
-					r.deps.Emit(EventReminder, map[string]any{"phase": i + 1, "text": rem.Text})
-				}
+			if j >= len(p.RemindersSent) || p.RemindersSent[j] || now.Before(p.StartAt.Add(time.Duration(rem.AfterMinutes)*time.Minute)) {
+				continue
+			}
+			if rem.When == RemindAfterPrevDone && prevOpen {
+				continue
+			}
+			p.RemindersSent[j] = true
+			text, prog := rem.Text, ""
+			if prevOpen {
+				prog = "앞 단계 끝나지 않음 · " + phaseProgress(r.st.Phases[i-1], updating)
+				text += " (" + prog + ")"
+			}
+			r.logf("%d단계 손 작업 알림 · %s", i+1, text)
+			if r.deps.Emit != nil {
+				r.deps.Emit(EventReminder, map[string]any{"phase": i + 1, "text": rem.Text, "progress": prog})
 			}
 		}
 	}
@@ -690,7 +706,7 @@ func (r *Runner) StartNext(ctx context.Context, force bool) error {
 	}
 	err := r.startPhase(ctx, n.Index)
 	if err == nil && !n.Ready {
-		r.logf("%d단계를 조건 무시하고 강제 시작 · %s", n.Index+1, n.progressText())
+		r.logf("%d단계를 조건 무시하고 강제 시작 · %s", n.Index+1, phaseProgress(r.st.Phases[n.Index-1], n.PrevUpdating))
 	}
 	if err == nil {
 		r.st.Next = nil

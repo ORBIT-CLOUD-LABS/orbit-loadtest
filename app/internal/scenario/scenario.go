@@ -90,10 +90,19 @@ type StartRule struct {
 	MaxUpdating int `json:"maxUpdating,omitempty"`
 }
 
+// 손 작업 알림을 띄우는 조건이다.
+const (
+	// RemindAfterTime은 단계 시작 뒤 정한 분이 지나면 띄운다(앞 단계가 안 끝났으면 진행률을 붙인다).
+	RemindAfterTime = ""
+	// RemindAfterPrevDone은 정한 분이 지나고 앞 단계도 끝난 뒤에 띄운다.
+	RemindAfterPrevDone = "prevDone"
+)
+
 // Reminder는 단계 시작 뒤 정한 때에 사람에게 띄우는 손 작업 알림이다. 앱은 알리기만 한다.
 type Reminder struct {
 	AfterMinutes int    `json:"afterMinutes"`
 	Text         string `json:"text"`
+	When         string `json:"when,omitempty"`
 }
 
 // AutoPause는 진행 중 단계의 캠페인을 일시 중지하는 조건이다. 0이면 쓰지 않는다.
@@ -206,6 +215,9 @@ func (s Scenario) Validate() []string {
 		for _, r := range ph.Reminders {
 			if r.AfterMinutes < 0 || strings.TrimSpace(r.Text) == "" {
 				p = append(p, fmt.Sprintf("%d단계 손 작업 알림에 빈 내용이나 음수 시간이 있습니다", n))
+			}
+			if r.When != RemindAfterTime && r.When != RemindAfterPrevDone {
+				p = append(p, fmt.Sprintf("%d단계 손 작업 알림 조건 %q를 모릅니다", n, r.When))
 			}
 		}
 	}
