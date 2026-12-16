@@ -129,6 +129,16 @@ func (r roundFaults) waitRecovered(ctx context.Context, rec faultrun.Record, log
 	return nil
 }
 
+// scenarioFault는 시나리오 장애(#101)를 회차 장애와 같은 자동 복구로 넣는 runserver.ScenarioDeps.Fault다.
+// 넣기만 기다리고, 길이 뒤 되돌리기·감지·핀·기록지는 faultrun이 맡는다. 앞 장애가 끝나지 않았거나 막혀 있으면
+// faultrun이 거부하고(ErrBusy·ErrBlocked) 실행기가 건너뛰어 기록한다.
+func scenarioFault(runs faultRuns) func(ctx context.Context, f faults.InfraFault, owner string) error {
+	return func(ctx context.Context, f faults.InfraFault, owner string) error {
+		_, err := runs.Inject(ctx, f, owner)
+		return err
+	}
+}
+
 // faultGate는 일정이 보는 인프라 장애 막힘 상태다.
 type faultGate struct{ runs faultRuns }
 

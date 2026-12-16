@@ -133,3 +133,15 @@ func TestDueByProgress(t *testing.T) {
 	assert.True(t, due(f, st, time.Now()))
 	assert.False(t, due(f, scenario.State{}, time.Now()), "시작 전에는 넣지 않는다")
 }
+
+// 시나리오 장애는 회차 장애와 같은 자동 복구에 넣는 쪽(owner)과 함께 넘긴다.
+func TestScenarioFaultInjectsThroughFaultRun(t *testing.T) {
+	runs := &fakeRuns{}
+	f, err := faults.NewInfraFault("infra.service-stop", "rp-cdn-2:nginx", 60)
+	require.NoError(t, err)
+	require.NoError(t, scenarioFault(runs)(context.Background(), f, "시나리오 기준 · 유지 구간 장애 1"))
+	st := runs.Status()
+	require.Len(t, st.Recent, 1)
+	assert.Equal(t, "시나리오 기준 · 유지 구간 장애 1", st.Recent[0].Owner)
+	assert.Equal(t, "서비스 멈춤 rp-cdn-2:nginx 60초", st.Recent[0].Label)
+}

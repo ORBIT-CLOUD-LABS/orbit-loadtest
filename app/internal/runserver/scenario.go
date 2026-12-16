@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
@@ -38,6 +39,9 @@ type ScenarioDeps struct {
 	Save func(scenario.State) error
 	// Log는 실행 기록이 한 줄 붙을 때마다 불린다(scenario.Deps.Log). nil이면 부르지 않는다.
 	Log func(scenario.LogEntry)
+	// Fault는 시나리오 장애를 넣는다(scenario.Deps.Fault). 인프라 장애 자동 복구(faultrun)가 채운다.
+	// nil이면 장애가 있는 시나리오는 시작하지 않는다.
+	Fault func(ctx context.Context, f faults.InfraFault, owner string) error
 	// Now는 지금 시각이다. nil이면 time.Now다.
 	Now func() time.Time
 }
@@ -74,6 +78,7 @@ func NewScenarioRunner(d ScenarioDeps, saved scenario.State) *scenario.Runner {
 		Emit:     d.Emit,
 		Save:     d.Save,
 		Log:      d.Log,
+		Fault:    d.Fault,
 	}
 	if d.Grafana != nil {
 		deps.Pin = PinFunc(d.Grafana)

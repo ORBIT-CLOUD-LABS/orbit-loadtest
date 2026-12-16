@@ -243,6 +243,8 @@ func run() error {
 		api.Infra, reports.Faults = fr, fr.Sheet
 		// 일정이 넣은 회차의 장애도 같은 자동 복구로 넣고 되돌린다. 작업이 큐에서 돌기 전에 연결한다.
 		executor.Faults = roundFaults{runs: fr}
+		// 시나리오에 적은 장애(#101)도 같은 자동 복구로 넣는다.
+		executor.Deps.Fault = scenarioFault(fr)
 		deps.faults = fr
 	}
 	sched, err := newScheduler(o.scheduleFile, o.dataDir, deps)

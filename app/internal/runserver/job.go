@@ -65,6 +65,14 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	if job.Fault != nil && e.Faults == nil {
 		return ErrNoFaults
 	}
+	if job.Scenario.HasFaults() {
+		if job.Fault != nil {
+			return ErrTwoFaults
+		}
+		if e.Deps.Fault == nil {
+			return ErrNoFaults
+		}
+	}
 	var saved scenario.State
 	if run.Resumed {
 		ok, err := run.LoadState(&saved)
@@ -99,7 +107,10 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 		}
 	}
 	stopFault := e.startFault(ctx, run, job.Fault, r)
-	if err := e.wait(ctx, run, r, job.TimeoutMinutes); err != nil {
+	err = e.wait(ctx, run, r, job.TimeoutMinutes)
+	// 넣고 있던 시나리오 장애의 결과까지 실행 기록에 남긴 뒤 보고서를 쓴다. 되돌리기는 faultrun이 이어 간다.
+	r.WaitFaults()
+	if err != nil {
 		return errors.Join(err, stopFault())
 	}
 	// 되돌리지 못한 장애가 있어도 보고서와 정리는 남기고, 작업은 실패로 끝내 일정이 다음 회차를 넣지 않게 한다.

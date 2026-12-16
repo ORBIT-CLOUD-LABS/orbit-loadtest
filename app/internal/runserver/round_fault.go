@@ -44,6 +44,10 @@ var (
 // ErrNoFaults는 장애가 있는 작업인데 장애 넣기·자동 복구가 연결되지 않았을 때다. 넣은 장애를 되돌릴 수 없으므로 시작하지 않는다.
 var ErrNoFaults = errors.New("장애 넣기·자동 복구가 연결되지 않아 장애가 있는 회차를 시작하지 않습니다")
 
+// ErrTwoFaults는 회차 장애(ScenarioJob.Fault)와 시나리오 장애(#101)가 함께 있는 작업이다. 한 회차의 장애는
+// 하나라는 원칙(계획 검사·장애 기록지)을 지키려고 시작하지 않는다. 일정은 상시 시험 틀에 시나리오 장애를 두지 않는다.
+var ErrTwoFaults = errors.New("한 회차에는 장애를 하나만 넣습니다. 회차 장애와 시나리오 장애가 함께 있어 시작하지 않습니다")
+
 // startFault는 f가 있으면 장애 흐름을 따로 돌리고, 회차가 끝날 때 부를 멈춤 함수를 돌려준다.
 // 멈춤 함수는 장애 흐름에 끝을 알리고 되돌리기가 끝날 때까지 기다린다.
 func (e *ScenarioExecutor) startFault(ctx context.Context, run *runqueue.Run, f *RoundFault, r *scenario.Runner) func() error {
