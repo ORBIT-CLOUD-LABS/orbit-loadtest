@@ -225,12 +225,3 @@ func (b blockExec) Execute(ctx context.Context, _ *runqueue.Run) error {
 	<-ctx.Done()
 	return ctx.Err()
 }
-
-func TestNewLogEntries(t *testing.T) {
-	at := time.Unix(100, 0)
-	log := []scenario.LogEntry{{At: at, Text: "a"}, {At: at, Text: "b"}, {At: at.Add(time.Second), Text: "c"}}
-	assert.Equal(t, log, newLogEntries(log, scenario.LogEntry{}))
-	assert.Equal(t, log[2:], newLogEntries(log, log[1]))
-	assert.Empty(t, newLogEntries(log, log[2]))
-	assert.Equal(t, log, newLogEntries(log, scenario.LogEntry{At: at.Add(-time.Hour), Text: "밀려남"}))
-}

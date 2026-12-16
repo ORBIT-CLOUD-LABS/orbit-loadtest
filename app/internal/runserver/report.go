@@ -29,12 +29,7 @@ func ScenarioReport(ctx context.Context, f ReportFleet, st scenario.State, grafa
 	if err != nil {
 		return "", "", err
 	}
-	var ids []int64
-	for _, c := range st.CampaignRefs() {
-		if c.ID > 0 {
-			ids = append(ids, c.ID)
-		}
-	}
+	ids := st.CampaignIDs()
 	// 캠페인을 하나도 등록하지 못한 실행은 모든 캠페인으로 넓히지 않고 빈 결과로 둔다.
 	var updates []report.Update
 	if len(ids) > 0 {
@@ -44,9 +39,8 @@ func ScenarioReport(ctx context.Context, f ReportFleet, st scenario.State, grafa
 		return "", "", err
 	}
 	title := scenarioTitle(st)
-	summary, vehicles := allBatches(snap)
 	md = report.Markdown(report.Input{
-		Title: title, Scope: scenarioScope(title, ids), Summary: summary, Vehicles: vehicles,
+		Title: title, Scope: scenarioScope(title, ids), Summary: fleet.SumBatches(snap.Batches), Vehicles: snap.Vehicles,
 		Host: snap.Host, Updates: updates, GrafanaURL: grafanaURL, Generated: now,
 	})
 	return md, csv, nil
@@ -71,23 +65,4 @@ func scenarioScope(title string, ids []int64) string {
 		s[i] = fmt.Sprintf("#%d", id)
 	}
 	return "모든 묶음, " + title + " (캠페인 " + strings.Join(s, " ") + ")"
-}
-
-// allBatches는 모든 묶음을 합친 현황과 차량이다.
-func allBatches(snap fleet.Snapshot) (fleet.BatchSummary, []fleet.VehicleStatus) {
-	sum := fleet.BatchSummary{ByStatus: map[string]int{}, ByVersion: map[string]int{}, ByFailure: map[string]int{}}
-	for _, b := range snap.Batches {
-		sum.Total += b.Total
-		sum.Target += b.Target
-		sum.Running += b.Running
-		sum.Restarts += b.Restarts
-		sum.Succeeded += b.Succeeded
-		sum.Failed += b.Failed
-		for _, mm := range []struct{ to, from map[string]int }{{sum.ByStatus, b.ByStatus}, {sum.ByVersion, b.ByVersion}, {sum.ByFailure, b.ByFailure}} {
-			for k, v := range mm.from {
-				mm.to[k] += v
-			}
-		}
-	}
-	return sum, snap.Vehicles
 }

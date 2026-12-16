@@ -36,6 +36,7 @@ type Controller interface {
 // FleetStatus는 io 차량 현황이다. (*fleet.Manager)가 채운다.
 type FleetStatus interface {
 	Status(ctx context.Context) (fleet.Snapshot, error)
+	StatusParts(ctx context.Context, parts []string) (fleet.Snapshot, error)
 }
 
 // Server는 API 처리기다.
@@ -77,13 +78,12 @@ func (s *Server) listJobs(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Queue.Jobs())
 }
 
-// SubmitRequest는 시나리오 작업 넣기 요청이다.
+// SubmitRequest는 시나리오 작업 넣기 요청이다. 작업 내용(file, scenario)은 그대로 큐에 넣는다.
 type SubmitRequest struct {
 	// Owner는 작업을 넣는 사람이다. 앱 화면에 누가 시작했는지 보인다.
-	Owner    string            `json:"owner"`
-	Title    string            `json:"title,omitempty"`
-	File     string            `json:"file,omitempty"`
-	Scenario scenario.Scenario `json:"scenario"`
+	Owner string `json:"owner"`
+	Title string `json:"title,omitempty"`
+	runserver.ScenarioJob
 }
 
 func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +104,7 @@ func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
 	if title == "" {
 		title = req.Scenario.Title
 	}
-	payload, err := json.Marshal(runserver.ScenarioJob{File: req.File, Scenario: req.Scenario})
+	payload, err := json.Marshal(req.ScenarioJob)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err)
 		return
@@ -264,7 +264,8 @@ func (s *Server) injectFault(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
-	snap, err := s.Fleet.Status(ctx)
+	// 차량 이름만 보면 되므로 볼륨 상태 파일까지 읽는 전체 현황 대신 컨테이너 목록만 읽는다.
+	snap, err := s.Fleet.StatusParts(ctx, []string{fleet.PartVehicles})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Errorf("io 차량 현황 읽기 실패: %w", err))
 		return

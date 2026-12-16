@@ -69,14 +69,8 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	}
 
 	d := e.Deps
-	last := lastLog(saved)
-	d.Save = func(s scenario.State) error {
-		for _, l := range newLogEntries(s.Log, last) {
-			run.Log(l.At, l.Text)
-		}
-		last = lastLog(s)
-		return run.SaveState(s)
-	}
+	d.Save = func(s scenario.State) error { return run.SaveState(s) }
+	d.Log = func(l scenario.LogEntry) { run.Log(l.At, l.Text) }
 	r := NewScenarioRunner(d, saved)
 	e.setCurrent(r)
 	defer e.setCurrent(nil)
@@ -188,25 +182,4 @@ func (e *ScenarioExecutor) StartNext(ctx context.Context, force bool) error {
 		return err
 	}
 	return r.StartNext(ctx, force)
-}
-
-func lastLog(s scenario.State) scenario.LogEntry {
-	if n := len(s.Log); n > 0 {
-		return s.Log[n-1]
-	}
-	return scenario.LogEntry{}
-}
-
-// newLogEntries는 log 가운데 last 뒤에 붙은 것이다. 실행기는 최근 200줄만 남기므로
-// last가 밀려 사라졌으면 전부 새것으로 본다.
-func newLogEntries(log []scenario.LogEntry, last scenario.LogEntry) []scenario.LogEntry {
-	if last.At.IsZero() {
-		return log
-	}
-	for i := len(log) - 1; i >= 0; i-- {
-		if log[i].At.Equal(last.At) && log[i].Text == last.Text {
-			return log[i+1:]
-		}
-	}
-	return log
 }

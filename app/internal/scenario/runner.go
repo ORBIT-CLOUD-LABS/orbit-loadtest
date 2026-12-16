@@ -32,6 +32,9 @@ type Deps struct {
 	// Pin은 Grafana에 핀을 남긴다. nil이면 단계 핀을 건너뛴다.
 	Pin  func(ctx context.Context, category, text string, at time.Time) error
 	Save func(State) error
+	// Log는 실행 기록이 한 줄 붙을 때마다 불린다. State.Log는 최근 200줄만 남으므로 전부 남기려면
+	// 여기서 받는다. 실행기 잠금 안에서 부르므로 실행기를 다시 부르지 않는다. nil이면 부르지 않는다.
+	Log func(LogEntry)
 }
 
 // 실행기가 보내는 이벤트 이름이다.
@@ -85,6 +88,17 @@ func (s State) CampaignRefs() []CampaignRef {
 		}
 	}
 	return out
+}
+
+// CampaignIDs는 이 실행이 서버에 등록한 캠페인 ID다(등록 전 0은 뺌).
+func (s State) CampaignIDs() []int64 {
+	var ids []int64
+	for _, c := range s.CampaignRefs() {
+		if c.ID > 0 {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
 }
 
 // PhaseState는 단계 하나의 진행이다.
@@ -218,7 +232,11 @@ func (r *Runner) copyState() State {
 }
 
 func (r *Runner) logf(format string, a ...any) {
-	r.st.Log = append(r.st.Log, LogEntry{At: r.deps.Now(), Text: fmt.Sprintf(format, a...)})
+	e := LogEntry{At: r.deps.Now(), Text: fmt.Sprintf(format, a...)}
+	r.st.Log = append(r.st.Log, e)
+	if r.deps.Log != nil {
+		r.deps.Log(e)
+	}
 	if len(r.st.Log) > 200 {
 		r.st.Log = r.st.Log[len(r.st.Log)-200:]
 	}

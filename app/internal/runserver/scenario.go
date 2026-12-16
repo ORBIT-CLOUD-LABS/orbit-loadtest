@@ -36,6 +36,8 @@ type ScenarioDeps struct {
 	Emit func(event string, data any)
 	// Save는 상태가 바뀔 때마다 불린다. 다시 켤 때 이어 가려면 파일 등에 남긴다. nil이면 남기지 않는다.
 	Save func(scenario.State) error
+	// Log는 실행 기록이 한 줄 붙을 때마다 불린다(scenario.Deps.Log). nil이면 부르지 않는다.
+	Log func(scenario.LogEntry)
 	// Now는 지금 시각이다. nil이면 time.Now다.
 	Now func() time.Time
 }
@@ -71,6 +73,7 @@ func NewScenarioRunner(d ScenarioDeps, saved scenario.State) *scenario.Runner {
 		Now:      now,
 		Emit:     d.Emit,
 		Save:     d.Save,
+		Log:      d.Log,
 	}
 	if d.Grafana != nil {
 		deps.Pin = PinFunc(d.Grafana)

@@ -56,6 +56,10 @@ func (fakeFleet) Status(context.Context) (fleet.Snapshot, error) {
 	return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{{ID: "v1"}, {ID: "v2"}}}, nil
 }
 
+func (f fakeFleet) StatusParts(ctx context.Context, _ []string) (fleet.Snapshot, error) {
+	return f.Status(ctx)
+}
+
 // fakeRunner는 받은 스크립트를 남기고, 차량마다 ok로 답한다.
 type fakeRunner struct{ scripts []string }
 
@@ -106,6 +110,10 @@ func (f *fixture) do(t *testing.T, method, path string, body any) (*http.Respons
 	return res, b
 }
 
+func submitReq(owner, title, file string, s scenario.Scenario) SubmitRequest {
+	return SubmitRequest{Owner: owner, Title: title, ScenarioJob: runserver.ScenarioJob{File: file, Scenario: s}}
+}
+
 func validScenario() scenario.Scenario {
 	s := scenario.New()
 	s.Title = "단계 배포"
@@ -126,13 +134,13 @@ func (f *fixture) waitStarted(t *testing.T) int64 {
 
 func TestSubmitValidates(t *testing.T) {
 	f := newFixture(t)
-	res, b := f.do(t, "POST", "/v1/jobs", SubmitRequest{Scenario: validScenario()})
+	res, b := f.do(t, "POST", "/v1/jobs", submitReq("", "", "", validScenario()))
 	assert.Equal(t, http.StatusBadRequest, res.StatusCode)
 	assert.Contains(t, string(b), "owner")
 
 	bad := validScenario()
 	bad.Models = nil
-	res, b = f.do(t, "POST", "/v1/jobs", SubmitRequest{Owner: "kim", Scenario: bad})
+	res, b = f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", bad))
 	assert.Equal(t, http.StatusBadRequest, res.StatusCode)
 	assert.Contains(t, string(b), "시나리오 확인 필요")
 
@@ -142,7 +150,7 @@ func TestSubmitValidates(t *testing.T) {
 
 func TestJobLifecycle(t *testing.T) {
 	f := newFixture(t)
-	res, b := f.do(t, "POST", "/v1/jobs", SubmitRequest{Owner: "kim", File: "a.scenario", Scenario: validScenario()})
+	res, b := f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "a.scenario", validScenario()))
 	require.Equal(t, http.StatusCreated, res.StatusCode, string(b))
 	var a runqueue.Job
 	require.NoError(t, json.Unmarshal(b, &a))
@@ -154,7 +162,7 @@ func TestJobLifecycle(t *testing.T) {
 	assert.Equal(t, a.ID, f.waitStarted(t))
 
 	// 돌고 있는 동안 넣은 두 번째 작업은 기다린다.
-	res, b = f.do(t, "POST", "/v1/jobs", SubmitRequest{Owner: "lee", Title: "두 번째", Scenario: validScenario()})
+	res, b = f.do(t, "POST", "/v1/jobs", submitReq("lee", "두 번째", "", validScenario()))
 	require.Equal(t, http.StatusCreated, res.StatusCode)
 	var second runqueue.Job
 	require.NoError(t, json.Unmarshal(b, &second))
@@ -211,8 +219,8 @@ func TestControlOnlyRunningJob(t *testing.T) {
 	res, _ := f.do(t, "POST", "/v1/jobs/1/pause", nil)
 	assert.Equal(t, http.StatusConflict, res.StatusCode)
 
-	f.do(t, "POST", "/v1/jobs", SubmitRequest{Owner: "kim", Scenario: validScenario()})
-	f.do(t, "POST", "/v1/jobs", SubmitRequest{Owner: "kim", Scenario: validScenario()})
+	f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
+	f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
 	f.waitStarted(t)
 	res, _ = f.do(t, "POST", "/v1/jobs/2/pause", nil)
 	assert.Equal(t, http.StatusConflict, res.StatusCode, "기다리는 작업은 다룰 수 없다")

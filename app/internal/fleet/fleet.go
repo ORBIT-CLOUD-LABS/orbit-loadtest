@@ -311,7 +311,13 @@ func (m *Manager) phaseCheck(ctx context.Context, batch string) (float64, int, e
 
 // Status는 현황을 읽는다.
 func (m *Manager) Status(ctx context.Context) (Snapshot, error) {
-	out, err := m.Runner.Run(ctx, StatusScript(m.Images.DockerCLI))
+	return m.StatusParts(ctx, AllParts)
+}
+
+// StatusParts는 parts에 든 조각(PartVehicles 등)만 읽은 현황이다. 차량 목록만 필요할 때
+// 볼륨 상태 파일을 모두 읽지 않아도 된다.
+func (m *Manager) StatusParts(ctx context.Context, parts []string) (Snapshot, error) {
+	out, err := m.Runner.Run(ctx, StatusPartsScript(m.Images.DockerCLI, parts))
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("현황 읽기: %w", err)
 	}
