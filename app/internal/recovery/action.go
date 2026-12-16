@@ -16,6 +16,7 @@ type Executor interface {
 type Actions struct {
 	// Infra는 io에서 `ssh orbit-fault <command>`를 부른다. command는 InfraCommand가 만든
 	// "<복구 부품> <대상>"이고, 장애 스크립트(infra-fault/orbit-fault.sh)가 지금 장애의 복구 짝·대상인지 다시 본다.
+	// 자동 복구가 이미 되돌린 장애면 스크립트가 마지막 장애의 같은 복구를 정한 시간 안에서 다시 실행하고 성공으로 답한다.
 	Infra func(ctx context.Context, command string) error
 	// Vehicle은 이번 회차 차량 장애를 받은 차량에 복구 부품(action)을 실행한다.
 	Vehicle func(ctx context.Context, action string, r Round) error
