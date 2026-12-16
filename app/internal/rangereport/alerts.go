@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
 )
 
 // Alert는 구간 안에서 울린(firing) 알림 하나다. 같은 알림 이름이라도 대상(label)이 다르면 따로 센다.
@@ -24,9 +26,9 @@ type Alert struct {
 	FiringAtEnd bool
 }
 
-// alertStep은 울린 시각을 찾는 하위 조회 간격이다. 규칙 평가 간격(15s)과 같게 둬서
-// 시작·끝 시각이 실제 평가 시각에서 어긋나지 않게 한다.
-const alertStep = "15s"
+// alertStep은 울린 시각을 찾는 하위 조회 간격이다. prometheus.yml의 evaluation_interval(15s)과 같게 둬서
+// 시작·끝 시각이 실제 평가 시각에서 어긋나지 않게 한다. 평가 간격을 바꾸면 함께 바꾼다.
+const alertStep = 15 * time.Second
 
 // firingAlerts는 항상 울리는 Watchdog를 뺀 울리는 알림이다. Prometheus가 규칙을 평가하며 남기는 시계열이다.
 const firingAlerts = `ALERTS{alertstate="firing",alertname!="Watchdog"}`
@@ -37,7 +39,7 @@ const firingAlerts = `ALERTS{alertstate="firing",alertname!="Watchdog"}`
 // Alertmanager API는 지금 울리는 알림만 주므로, 지난 구간은 Prometheus의 ALERTS 시계열로 다시 만든다.
 // silence·inhibit로 통지되지 않은 알림도 들어간다.
 func Alerts(ctx context.Context, src Source, r Range) ([]Alert, error) {
-	window := fmt.Sprintf("[%s:%s]", promDuration(r.To.Sub(r.From)), alertStep)
+	window := fmt.Sprintf("[%s:%ds]", promDuration(r.To.Sub(r.From)), int(alertStep.Seconds()))
 	first, err := src.PromInstant(ctx, "min_over_time(timestamp("+firingAlerts+")"+window+")", r.To)
 	if err != nil {
 		return nil, err
@@ -57,29 +59,23 @@ func Alerts(ctx context.Context, src Source, r Range) ([]Alert, error) {
 
 	// severity도 넣는다. 같은 이름·대상에 단계만 다른 규칙(HikariConnectionsPending warning·critical)이 함께 울린다.
 	id := func(m map[string]string) string { return m["alertname"] + "|" + m["severity"] + "|" + alertTarget(m) }
-	byID := map[string]*Alert{}
-	var out []*Alert
+	byID := map[string]int{}
+	out := make([]Alert, 0, len(first))
 	for _, s := range first {
 		t := unixTime(s.Value)
-		a := &Alert{Name: s.Metric["alertname"], Severity: s.Metric["severity"], Target: alertTarget(s.Metric), Start: t, End: t}
-		byID[id(s.Metric)] = a
-		out = append(out, a)
+		byID[id(s.Metric)] = len(out)
+		out = append(out, Alert{Name: s.Metric["alertname"], Severity: s.Metric["severity"], Target: alertTarget(s.Metric), Start: t, End: t})
 	}
-	for _, s := range last {
-		if a := byID[id(s.Metric)]; a != nil {
-			a.End = unixTime(s.Value)
+	apply := func(samples []grafana.PromSample, set func(*Alert, grafana.PromSample)) {
+		for _, s := range samples {
+			if i, ok := byID[id(s.Metric)]; ok {
+				set(&out[i], s)
+			}
 		}
 	}
-	for _, s := range atStart {
-		if a := byID[id(s.Metric)]; a != nil {
-			a.FiringAtStart = true
-		}
-	}
-	for _, s := range atEnd {
-		if a := byID[id(s.Metric)]; a != nil {
-			a.FiringAtEnd = true
-		}
-	}
+	apply(last, func(a *Alert, s grafana.PromSample) { a.End = unixTime(s.Value) })
+	apply(atStart, func(a *Alert, _ grafana.PromSample) { a.FiringAtStart = true })
+	apply(atEnd, func(a *Alert, _ grafana.PromSample) { a.FiringAtEnd = true })
 
 	sort.SliceStable(out, func(i, j int) bool {
 		if !out[i].Start.Equal(out[j].Start) {
@@ -90,11 +86,7 @@ func Alerts(ctx context.Context, src Source, r Range) ([]Alert, error) {
 		}
 		return out[i].Target < out[j].Target
 	})
-	res := make([]Alert, len(out))
-	for i, a := range out {
-		res[i] = *a
-	}
-	return res, nil
+	return out, nil
 }
 
 // alertTarget은 알림 이름·상태·심각도를 뺀 label을 정렬해 잇는다. 알림 대상을 나타낸다.
@@ -135,7 +127,7 @@ func (b *builder) alertSection(r Range, tf func(time.Time) string) {
 		b.out.WriteString("울린 알림 없음 (Watchdog 제외)\n")
 		return
 	}
-	b.out.WriteString("시작은 감지 시각으로 쓴다. 시각은 규칙 평가 시각이라 15초 안쪽으로 어긋날 수 있다.\n\n")
+	fmt.Fprintf(&b.out, "시작은 감지 시각으로 쓴다. 시각은 규칙 평가 시각이라 %d초 안쪽으로 어긋날 수 있다.\n\n", int(alertStep.Seconds()))
 	b.out.WriteString("| 시작 (구간 시작부터) | 끝 | 알림 | 심각도 | 대상 |\n| --- | --- | --- | --- | --- |\n")
 	for _, a := range alerts {
 		start := fmt.Sprintf("%s (+%s)", tf(a.Start), a.Start.Sub(r.From).Round(time.Second))
