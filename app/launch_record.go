@@ -18,11 +18,12 @@ const launchTag = "loadtest-launch"
 // launchText는 띄우기 기록의 글이다.
 func launchText(p fleet.Progress) string {
 	addr := "고정 안 됨(Docker DNS)"
-	switch {
-	case p.PinnedHost != "" && p.PinnedFixed:
-		addr = p.PinnedHost + " (접속 주소 고정)"
-	case p.PinnedHost != "":
-		addr = p.PinnedHost + " (이름 풀이)"
+	if p.PinnedHost != "" {
+		source := "이름 풀이"
+		if p.PinnedFixed {
+			source = "접속 주소 고정"
+		}
+		addr = p.PinnedHost + " (" + source + ")"
 	}
 	return fmt.Sprintf("%s %s대 · 접속 주소 %s", p.Batch, comma(p.Total), addr)
 }
@@ -45,16 +46,6 @@ const launchLookback = 24 * time.Hour
 
 // launchesFor는 구간 끝까지, 구간 시작 전 launchLookback 안에 띄운 기록을 시각 순으로 고른다.
 // 여러 묶음이 다른 접속 주소로 함께 돌았으면 모두 보여야 하므로 하나로 줄이지 않는다.
-// list는 최근 것부터다.
 func launchesFor(list []grafana.Item, r rangereport.Range) []rangereport.Pin {
-	var out []rangereport.Pin
-	since := r.From.Add(-launchLookback)
-	for i := len(list) - 1; i >= 0; i-- {
-		t := time.UnixMilli(list[i].Time)
-		if t.Before(since) || t.After(r.To) {
-			continue
-		}
-		out = append(out, rangereport.Pin{Text: list[i].Text, At: t})
-	}
-	return out
+	return pinsIn(list, rangereport.Range{From: r.From.Add(-launchLookback), To: r.To})
 }
