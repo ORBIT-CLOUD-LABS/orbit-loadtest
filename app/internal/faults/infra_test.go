@@ -136,7 +136,7 @@ func TestInfraStatusAndRecover(t *testing.T) {
 	inj := Injector{Runner: r}
 	_, err := inj.InfraStatus(context.Background())
 	require.NoError(t, err)
-	f, err := NewInfraFault("infra.vm-nic-down", "ota-sub-2", 30)
+	f, err := FindInfraFault("infra.vm-nic-down", "ota-sub-2")
 	require.NoError(t, err)
 	_, err = inj.RecoverInfra(context.Background(), f)
 	require.NoError(t, err)

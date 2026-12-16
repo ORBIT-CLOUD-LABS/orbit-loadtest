@@ -92,6 +92,22 @@ type InfraFault struct {
 // 대상, 손대지 않는 대상은 거부한다. 길이를 받는 부품은 1~MaxInfraDurationSec초, 받지
 // 않는 부품은 0이어야 한다.
 func NewInfraFault(partID, target string, durationSec int) (InfraFault, error) {
+	f, err := FindInfraFault(partID, target)
+	if err != nil {
+		return InfraFault{}, err
+	}
+	switch p := f.Part; {
+	case timed(p) && (durationSec < 1 || durationSec > MaxInfraDurationSec):
+		return InfraFault{}, fmt.Errorf("%s 길이는 1~%d초입니다: %d", p.Name, MaxInfraDurationSec, durationSec)
+	case !timed(p) && durationSec != 0:
+		return InfraFault{}, fmt.Errorf("%s은(는) 길이를 받지 않습니다", p.Name)
+	}
+	f.DurationSec = durationSec
+	return f, nil
+}
+
+// FindInfraFault는 길이 없이 부품·대상만 catalog와 대조한다. 이미 넣은 장애를 되돌릴 때 쓴다.
+func FindInfraFault(partID, target string) (InfraFault, error) {
 	p, ok := catalog.FindPart(partID)
 	if !ok || p.Kind != catalog.PartInfraFault {
 		return InfraFault{}, fmt.Errorf("인프라 장애 목록에 없는 종류입니다: %q", partID)
@@ -107,13 +123,7 @@ func NewInfraFault(partID, target string, durationSec int) (InfraFault, error) {
 	if !ok {
 		return InfraFault{}, fmt.Errorf("%s의 복구 짝이 목록에 없습니다: %q", p.Name, p.Recovery)
 	}
-	switch {
-	case timed(p) && (durationSec < 1 || durationSec > MaxInfraDurationSec):
-		return InfraFault{}, fmt.Errorf("%s 길이는 1~%d초입니다: %d", p.Name, MaxInfraDurationSec, durationSec)
-	case !timed(p) && durationSec != 0:
-		return InfraFault{}, fmt.Errorf("%s은(는) 길이를 받지 않습니다", p.Name)
-	}
-	return InfraFault{Part: p, Recovery: rec, Target: t, DurationSec: durationSec}, nil
+	return InfraFault{Part: p, Recovery: rec, Target: t}, nil
 }
 
 // Label은 기록·핀에 남길 한 줄이다(종류 · 대상 · 길이).
