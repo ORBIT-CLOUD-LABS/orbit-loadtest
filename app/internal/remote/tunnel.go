@@ -112,9 +112,6 @@ func (t *Tunnel) exitError() error {
 	return fmt.Errorf("ssh %s 터널: %w: %s", t.host, t.err, msg)
 }
 
-// Done은 ssh가 끝나면(끊김, Close) 닫힌다.
-func (t *Tunnel) Done() <-chan struct{} { return t.done }
-
 // Alive면 ssh가 아직 돌고 있다.
 func (t *Tunnel) Alive() bool {
 	select {

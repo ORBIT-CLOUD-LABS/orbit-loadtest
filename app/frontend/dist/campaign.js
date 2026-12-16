@@ -666,7 +666,7 @@ $("#camp-run").addEventListener("click", async (e) => {
       return;
     }
     // 실행 서버 모드면 화면에 그린 작업(serverJob)을 서버에 요청한다. 그 사이 다른 작업으로 바뀌었으면 서버가 거절한다.
-    const sj = serverMode() ? camp.serverJob : null;
+    const sj = camp.serverJob;
     if (act === "cancel-job") {
       if (!(await ask(`실행 서버 큐에서 작업 #${b.dataset.id}를 뺍니까?`, "빼기"))) return;
       await api().CancelServerJob(+b.dataset.id);
@@ -760,7 +760,11 @@ async function loadRunServer() {
     showRunServerState();
     return;
   }
-  try { camp.server = await api().RunServerView(); } catch (err) { camp.server = { enabled: true, error: errText(err), jobs: [] }; }
+  let next;
+  try { next = await api().RunServerView(); } catch (err) { next = { error: errText(err), jobs: [] }; }
+  // 진행은 서버가 15초마다 남기므로 대부분의 주기 호출은 같은 내용이다. 바뀌었을 때만 다시 그린다.
+  if (JSON.stringify(next) === JSON.stringify(camp.server)) return;
+  camp.server = next;
   showRunServerState();
   showRun();
 }
@@ -777,8 +781,11 @@ function showRunServerState() {
 }
 
 // 실행 서버 진행은 다른 앱이 바꿀 수 있으므로 주기적으로 다시 읽는다. 서버 실행기는 15초마다 상태를 남긴다.
+// 진행이 보이는 화면(시나리오, 홈)에서만 읽는다.
 const RUN_SERVER_POLL_MS = 5000;
-setInterval(() => { if (serverMode() && !document.hidden) refreshRunServer(); }, RUN_SERVER_POLL_MS);
+setInterval(() => {
+  if (serverMode() && !document.hidden && (state.tab === "campaign" || state.tab === "home")) refreshRunServer();
+}, RUN_SERVER_POLL_MS);
 
 function setRun(r) {
   camp.local = r;

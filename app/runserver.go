@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runclient"
@@ -194,7 +195,8 @@ func (a *App) SubmitServerScenario(path string, s scenario.Scenario) (runqueue.J
 		return runqueue.Job{}, errors.New("이 앱 안에서 돌고 있는 시나리오가 있습니다. 끝나거나 중지된 뒤 실행 서버에 넣습니다")
 	}
 	// 실행 서버를 쓰지 않는 다른 앱이 앱 안에서 돌리는 시나리오와 겹치지 않게 StartScenario와 같이 막는다.
-	snap, err := a.Status()
+	// 다른 앱이 올린 진행만 보면 되므로 시나리오 조각만 읽는다.
+	snap, err := a.StatusFor([]string{fleet.PartScenario})
 	if err != nil {
 		return runqueue.Job{}, fmt.Errorf("io 현황 읽기 실패: %w", err)
 	}

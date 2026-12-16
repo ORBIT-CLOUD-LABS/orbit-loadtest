@@ -725,7 +725,8 @@ type FaultResult struct {
 }
 
 func (a *App) runFault(script string) (FaultResult, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	// 실행 서버가 걸 때와 같은 시간이다.
+	ctx, cancel := context.WithTimeout(a.ctx, runapi.FaultTimeout)
 	defer cancel()
 	ok, failed, err := a.injector().Run(ctx, script)
 	return FaultResult{OK: ok, Failed: failed}, err
