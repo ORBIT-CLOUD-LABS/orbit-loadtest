@@ -66,6 +66,17 @@ type Current struct {
 // Enabled는 켜진 갈래가 하나라도 있는지다.
 func (s State) Enabled() bool { return s.Baseline || s.Standing }
 
+// on은 갈래 t가 지금 회차를 넣을 수 있게 켜져 있는지다. 상시 시험은 사람을 기다리며 멈췄으면 꺼진 것으로 본다.
+func (s State) on(t Track) bool {
+	if t == TrackBaseline {
+		return s.Baseline
+	}
+	return s.Standing && (s.Held == "" || s.HeldUntilPlan)
+}
+
+// unhold는 상시 시험 멈춤을 푼다.
+func (s *State) unhold() { s.Held, s.HeldUntilPlan, s.HeldAt = "", false, time.Time{} }
+
 func (s *State) remember(c plan.Combo) {
 	s.History = append(s.History, c)
 	if n := len(s.History); n > historyLimit {

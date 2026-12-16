@@ -83,10 +83,15 @@ func (c *fakeCluster) IOTargetCount(context.Context, string, plan.Target) (int, 
 type fakeFleets struct {
 	ensured []string
 	err     error
+	// onEnsure는 전환 도중 일어나는 일(일정 끄기 등)이다.
+	onEnsure func()
 }
 
 func (f *fakeFleets) Ensure(_ context.Context, id string, _ func(string, ...any)) error {
 	f.ensured = append(f.ensured, id)
+	if f.onEnsure != nil {
+		f.onEnsure()
+	}
 	return f.err
 }
 
@@ -127,7 +132,8 @@ func newRig(t *testing.T) *rig {
 	require.NoError(t, cat.Save(catPath))
 	r.s = &Scheduler{
 		Config: c, Queue: r.q, Catalog: cat, CatalogPath: catPath, Layout: l, Cluster: r.cluster, Fleets: r.fleets, Analyst: r.analyst,
-		Notify: func(_ context.Context, msg string) error { r.sent = append(r.sent, msg); return nil },
+		FaultsReady: true,
+		Notify:      func(_ context.Context, msg string) error { r.sent = append(r.sent, msg); return nil },
 	}
 	require.NoError(t, r.s.Open(filepath.Join(dir, "state")))
 	return r
@@ -247,6 +253,28 @@ func TestOverLimitBaselineIsTurnedOff(t *testing.T) {
 	assert.Empty(t, r.fleets.ensured, "한도를 넘으면 묶음도 바꾸지 않는다")
 }
 
+func TestFaultPlanIsRejectedWithoutFaults(t *testing.T) {
+	r := newRig(t)
+	r.s.FaultsReady = false
+	r.writePlan(t, "canary.json", canaryPlan)
+	require.NoError(t, r.s.Enable(false, true))
+
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+	assert.FileExists(t, filepath.Join(r.claude, rejectedDir, "canary.json"))
+	assert.Contains(t, r.last(), runserver.ErrNoFaults.Error())
+	assert.True(t, r.s.Status().Standing, "일정은 끄지 않는다")
+}
+
+func TestDisableDuringFleetSwitchDoesNotSubmit(t *testing.T) {
+	r := newRig(t)
+	require.NoError(t, r.s.Enable(true, false))
+	r.fleets.onEnsure = r.s.Disable
+
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+}
+
 func TestStandingRunsPlanThenAnalyzesAndRecordsTrial(t *testing.T) {
 	r := newRig(t)
 	r.writePlan(t, "canary.json", canaryPlan)
@@ -354,6 +382,9 @@ func TestWaitablePlanProblemsKeepPlanAndBlock(t *testing.T) {
 	assert.Contains(t, r.last(), "앞 회차 잔잔함")
 
 	r.cluster.unsettled = ""
+	r.step()
+	assert.Empty(t, r.q.Jobs(), "바로 다시 점검하지 않고 잠시 뒤에 본다")
+	r.s.Now = func() time.Time { return time.Now().Add(waitRetry) }
 	r.step()
 	assert.Len(t, r.q.Jobs(), 1)
 }

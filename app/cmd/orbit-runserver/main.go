@@ -203,7 +203,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("작업 폴더 열기: %w", err)
 	}
-	sched, err := newScheduler(o.scheduleFile, o.dataDir, scheduleDeps{cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify})
+	sched, err := newScheduler(o.scheduleFile, o.dataDir, scheduleDeps{
+		cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, faults: executor.Faults != nil,
+	})
 	if err != nil {
 		return fmt.Errorf("일정: %w", err)
 	}

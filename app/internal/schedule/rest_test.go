@@ -97,6 +97,28 @@ func TestSettleRunsRecoveryForStandingRoundAndStopsWithoutAdvisor(t *testing.T) 
 	assert.Contains(t, r.sentText(), "fault-nginx-stop 신규 → 사용 안 함")
 }
 
+func TestSettleStopsWhenServerShutsDownEvenIfCleanupIgnoresCancel(t *testing.T) {
+	r, _ := restRig(t, false)
+	r.s.rest = time.Hour
+	server, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.s.Run(server); close(done) }()
+	require.Eventually(t, func() bool { r.s.mu.Lock(); defer r.s.mu.Unlock(); return r.s.serverCtx != nil }, time.Second, time.Millisecond)
+
+	errc := make(chan error, 1)
+	// 정리 순서는 취소와 뗀 ctx로 Settle을 부른다.
+	round := runserver.Round{RunID: r.runID(t)}
+	go func() { errc <- r.s.Settle(context.WithoutCancel(context.Background()), round) }()
+	stop()
+	select {
+	case err := <-errc:
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("서버가 꺼졌는데 휴지가 끝나지 않음")
+	}
+	<-done
+}
+
 func TestSettleStopsOnShutdown(t *testing.T) {
 	r, _ := restRig(t, false)
 	ctx, cancel := context.WithCancel(context.Background())

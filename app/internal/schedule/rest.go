@@ -40,11 +40,22 @@ func (s *Scheduler) pollFor() time.Duration {
 // Settle은 자동 회차 정리의 휴지·잔잔함 확인 단계(runserver.Rounds.Settle)다. 일정이 넣은 회차에만 휴지를 둔다
 // (사람이 넣은 자동 회차는 바로 보고서로 넘어간다). 휴지 시작·끝에 Grafana 핀을 남기고, 휴지 동안 잔잔해지기를
 // 기다린다. 상시 시험 회차가 휴지 안에 잔잔해지지 않으면 복구 흐름(recovery.Runner)을 탄다. 잔잔해지지 않아도
-// 정리는 이어 간다(다음 회차 시작 전 점검이 막고 알린다). 서버가 꺼질 때만 오류다.
+// 정리는 이어 간다(다음 회차 시작 전 점검이 막고 알린다). 서버가 꺼질 때만 오류(ctx 오류)다. 정리 순서는 작업 취소·
+// 서버 종료와 떼어 Settle을 부르므로, 서버가 꺼지면 휴지를 끊도록 Run이 받은 ctx도 함께 본다. 끊긴 작업은
+// 큐가 남겨 두고 서버가 다시 뜨면 정리 순서를 처음부터 다시 밟는다(휴지도 다시 쉰다).
 func (s *Scheduler) Settle(ctx context.Context, r runserver.Round) error {
 	cur := s.state().Current
 	if cur == nil || cur.RunID != r.RunID {
 		return nil
+	}
+	s.mu.Lock()
+	server := s.serverCtx
+	s.mu.Unlock()
+	if server != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(server, cancel)()
 	}
 	rest := s.restFor()
 	start := s.now()

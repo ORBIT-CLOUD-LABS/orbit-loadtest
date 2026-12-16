@@ -31,13 +31,15 @@ type scheduleDeps struct {
 	runner remote.Runner
 	queue  *runqueue.Queue
 	notify func(ctx context.Context, msg string) error
+	// faults는 실행기에 장애 넣기·자동 복구가 연결됐는지다. 아니면 장애가 있는 계획은 rejected로 옮긴다.
+	faults bool
 }
 
 // newScheduler는 서버 안 일정을 만든다. 설정 파일이 없으면 상태 조회만 되고 켤 수 없는 일정이다.
 // 장애 넣기·자동 복구(#98)와 Claude 호출(#108)은 아직 연결하지 않는다. 그때까지 장애가 있는 계획은
 // 실행기가 시작하지 않고, 휴지 동안 잔잔해지지 않은 상시 시험 회차는 복구를 고르지 못해 일정을 멈춘다.
 func newScheduler(path, dataDir string, d scheduleDeps) (*schedule.Scheduler, error) {
-	s := &schedule.Scheduler{Queue: d.queue, Notify: d.notify}
+	s := &schedule.Scheduler{Queue: d.queue, Notify: d.notify, FaultsReady: d.faults}
 	if path != "" {
 		c, err := schedule.LoadConfig(path)
 		if err != nil {

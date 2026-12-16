@@ -18,6 +18,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/recovery"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/settle"
 )
 
 // Owner는 일정이 넣은 작업의 작업자 이름이다.
@@ -58,6 +59,9 @@ type Scheduler struct {
 	// Advisor가 nil이면 복구를 고를 수 없어 일정을 멈추고 사람을 부른다.
 	Advisor  recovery.Advisor
 	Recovery recovery.Executor
+	// FaultsReady는 실행기에 장애 넣기·자동 복구(runserver.ScenarioExecutor.Faults)가 연결됐는지다.
+	// 거짓이면 장애가 있는 계획은 실행기가 시작하지 않아 작업이 실패하므로, 큐에 넣지 않고 rejected로 옮긴다.
+	FaultsReady bool
 	// Report는 복구 흐름이 회차 보고서에 한 줄을 더한다. nil이면 더하지 않는다.
 	Report func(ctx context.Context, runID, line string) error
 	// Pins는 휴지·복구 핀을 남긴다. nil이면 남기지 않는다.
@@ -69,9 +73,11 @@ type Scheduler struct {
 	dir string
 	// rest·poll은 시험에서 휴지·확인 간격을 줄일 때 쓴다. 0이면 Config 값이다.
 	rest, poll time.Duration
-	mu         sync.Mutex
-	st         State
-	wake       chan struct{}
+	// serverCtx는 Run이 받은 서버 수명 ctx다. 휴지(Settle)는 정리 순서가 취소와 떼어 부르므로 이것으로 서버 종료를 안다.
+	serverCtx context.Context
+	mu        sync.Mutex
+	st        State
+	wake      chan struct{}
 }
 
 // ErrNoConfig는 일정 설정 파일 없이 일정을 켜려 할 때다.
@@ -177,7 +183,8 @@ func (s *Scheduler) Enable(baseline, standing bool) error {
 	s.update(func(st *State) {
 		st.Baseline = st.Baseline || baseline
 		if standing {
-			st.Standing, st.Held, st.HeldUntilPlan, st.HeldAt = true, "", false, time.Time{}
+			st.Standing = true
+			st.unhold()
 		}
 		st.Blocked, st.NextAt = "", time.Time{}
 	})
@@ -195,7 +202,8 @@ func (s *Scheduler) Disable() {
 func (s *Scheduler) HoldStanding(ctx context.Context, reason string, untilPlan bool) {
 	var already bool
 	s.update(func(st *State) {
-		already = st.Held != ""
+		// 같은 이유·같은 방식으로 이미 멈춰 있을 때만 알리지 않는다(계획 기다림에서 사람 기다림으로 바뀌면 알린다).
+		already = st.Held == reason && st.HeldUntilPlan == untilPlan
 		st.Held, st.HeldUntilPlan, st.HeldAt = reason, untilPlan, s.now()
 		if st.Current != nil && st.Current.Track == TrackStanding && !untilPlan {
 			st.Current.CalledHuman = true
@@ -212,6 +220,9 @@ func (s *Scheduler) HoldStanding(ctx context.Context, reason string, untilPlan b
 
 // Run은 ctx가 끝날 때까지 일정을 돈다.
 func (s *Scheduler) Run(ctx context.Context) {
+	s.mu.Lock()
+	s.serverCtx = ctx
+	s.mu.Unlock()
 	t := time.NewTicker(s.pollFor())
 	defer t.Stop()
 	for {
@@ -227,17 +238,16 @@ func (s *Scheduler) Run(ctx context.Context) {
 
 // step은 일정이 넣은 작업을 지켜보고, 끝났으면 다음 회차를 넣는다.
 func (s *Scheduler) step(ctx context.Context) {
-	if st := s.state(); st.Current != nil {
+	st := s.state()
+	if st.Current != nil {
 		s.watch(ctx, *st.Current)
 		return
 	}
-	st := s.state()
 	// 설정 파일을 빼고 다시 떴으면 남은 상태가 켜져 있어도 넣지 않는다.
 	if !st.Enabled() || s.now().Before(st.NextAt) || (!s.Config.HasBaseline() && !s.Config.HasStanding()) {
 		return
 	}
-	if _, err := os.Stat(s.Config.StopFile); err == nil {
-		s.block(ctx, fmt.Sprintf("중지 파일 %s가 있어 새 회차를 시작하지 않습니다", s.Config.StopFile), true)
+	if s.stopped(ctx) {
 		return
 	}
 	if busy := slices.ContainsFunc(s.Queue.Jobs(), func(j runqueue.Job) bool { return !j.Finished() }); busy {
@@ -268,16 +278,41 @@ func (s *Scheduler) step(ctx context.Context) {
 		}
 	} else if why := s.quiet(ctx); why != "" {
 		s.block(ctx, r.title+": "+why, true)
+		s.retryLater()
+		return
+	}
+	// 묶음 전환(최대 FleetSwitchMinutes)과 점검 사이에 일정을 끄거나 중지 파일을 두었으면 넣지 않는다.
+	if !s.state().on(r.track) || s.stopped(ctx) {
 		return
 	}
 	s.submit(ctx, r)
 }
 
-// block은 새 회차를 넣지 못하는 이유를 남긴다. 같은 이유는 한 번만 알린다.
+// waitRetry는 기다리면 풀리는 점검(잔잔함, 남은 캠페인)에 걸렸을 때 다시 보는 간격이다. 점검마다 io 차량 현황·
+// Prometheus·OTA 서버를 읽으므로 확인 간격(기본 30초)마다 되풀이하지 않는다.
+const waitRetry = 2 * time.Minute
+
+// retryLater는 waitRetry 뒤에 다시 보게 한다.
+func (s *Scheduler) retryLater() {
+	s.update(func(st *State) { st.NextAt = s.now().Add(waitRetry) })
+}
+
+// stopped는 중지 파일이 있으면 막힌 이유로 남기고 참을 돌려준다.
+func (s *Scheduler) stopped(ctx context.Context) bool {
+	if _, err := os.Stat(s.Config.StopFile); err != nil {
+		return false
+	}
+	s.block(ctx, fmt.Sprintf("중지 파일 %s가 있어 새 회차를 시작하지 않습니다", s.Config.StopFile), true)
+	return true
+}
+
+// block은 새 회차를 넣지 못하는 이유를 남긴다. 같은 이유는 한 번만 알리고, 상태 파일도 다시 쓰지 않는다.
 func (s *Scheduler) block(ctx context.Context, reason string, notify bool) {
-	var again bool
-	s.update(func(st *State) { again, st.Blocked = st.Blocked == reason, reason })
-	if notify && !again {
+	if s.state().Blocked == reason {
+		return
+	}
+	s.update(func(st *State) { st.Blocked = reason })
+	if notify {
 		s.notify(ctx, reason)
 	}
 }
@@ -330,7 +365,7 @@ func (s *Scheduler) nextStanding(ctx context.Context, st State) (round, bool) {
 		return round{}, false
 	}
 	if st.Held != "" {
-		s.update(func(st *State) { st.Held, st.HeldUntilPlan, st.HeldAt = "", false, time.Time{} })
+		s.update(func(st *State) { st.unhold() })
 		s.notify(ctx, "계획 파일이 생겨 상시 시험을 이어 갑니다")
 	}
 	// 묶음을 켜기 전에는 기다리면 풀리는 검사를 빼고 본다. 모두 보는 검사는 묶음을 켠 뒤 step이 한다.
@@ -345,6 +380,10 @@ func (s *Scheduler) nextStanding(ctx context.Context, st State) (round, bool) {
 	r, err := standingRound(s.Config, s.Catalog, s.Layout, res.Run, pf.path)
 	if err != nil {
 		s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, err))
+		return round{}, false
+	}
+	if r.job.Fault != nil && !s.FaultsReady {
+		s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, runserver.ErrNoFaults))
 		return round{}, false
 	}
 	r.sub = pf.sub
@@ -365,7 +404,13 @@ type beforeSwitch struct{ plan.State }
 
 func (beforeSwitch) Unsettled(context.Context) (string, error)       { return "", nil }
 func (beforeSwitch) OpenCampaigns(context.Context) ([]string, error) { return nil, nil }
-func (beforeSwitch) ServerTargetCount(context.Context, plan.Target) (int, error) {
+
+// ServerTargetCount는 조회 API가 아예 없으면(settle.ErrNoServerCount) 기다려도 풀리지 않으므로 그 오류를 돌려
+// 묶음을 켜기 전에 계획을 rejected로 옮기게 한다. 묶음을 켠 뒤 검사에서 waitable로 보고 끝없이 기다리지 않게 한다.
+func (b beforeSwitch) ServerTargetCount(ctx context.Context, t plan.Target) (int, error) {
+	if _, err := b.State.ServerTargetCount(ctx, t); errors.Is(err, settle.ErrNoServerCount) {
+		return 0, err
+	}
 	return 0, nil
 }
 func (beforeSwitch) IOTargetCount(context.Context, string, plan.Target) (int, error) {
@@ -376,6 +421,9 @@ func (beforeSwitch) IOTargetCount(context.Context, string, plan.Target) (int, er
 func (s *Scheduler) planProblems(ctx context.Context, path string, res plan.Result) {
 	if !slices.ContainsFunc(res.Problems, func(p plan.Problem) bool { return !waitable(p) }) {
 		s.block(ctx, res.Message(), true)
+		// 다음에는 기준 시험부터 보게 해, 기다리는 상시 계획이 기준 시험을 막지 않게 한다.
+		s.update(func(st *State) { st.Last = TrackStanding })
+		s.retryLater()
 		return
 	}
 	s.reject(ctx, path, res.Message())
