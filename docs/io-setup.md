@@ -146,6 +146,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | `range.md` | 실행 시작~끝 구간 리포트(관리 앱 구간 리포트와 같음). Grafana 토큰이 없으면 남기지 않는다 |
 | `faults.md`, `faults.csv` | 장애 기록지 표: 실행 시작~끝에 실행 서버가 넣은 인프라 장애(RUN_ID, 유형, 대상, 주입·감지·복구 시작·복구 끝 시각, 감지까지·복구까지 초, 비고). 넣은 장애가 없으면 남기지 않는다 |
 | `report.md`, `report.csv` | io 차량 기준 결과 요약과 차량별 기록 |
+| `recovery.md` | 상시 시험 회차가 휴지 동안 잔잔해지지 않아 복구 흐름이 고른 복구와 결과(`app/README.md` "상시 시험 복구"). 복구 흐름이 돌지 않았으면 남기지 않는다 |
 
 판정은 항목마다 기준(이하)과 맞춘다. 넘은 항목이 하나라도 있으면 **불합격**이고 어느 기준인지 적는다. 넘은 항목 없이 기준이 비었거나 재지 못한 항목이 있으면 **판정 보류**다.
 
@@ -312,14 +313,15 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 
 회차는 장애를 하나까지만 넣는다(시나리오 장애가 있는 회차에는 회차 장애를 넣지 않는다). 계획의 시각(시작에서 분, 또는 진행률 %)이 되면 인프라 장애 자동 복구(`/v1/infra-faults`와 같은 `faultrun`, 넣은 쪽 `일정 <RUN_ID>`)로 넣고, 길이가 지나 복구가 끝날 때까지 회차 정리를 기다린다. 서버가 다시 떠 회차를 이어 가도 같은 장애를 두 번 넣지 않는다. 복구에 실패하면 그 회차는 실패로 끝나 일정이 꺼지고, 막힘(`GET /v1/infra-faults`의 `blocked`)을 `retry`·`dismiss`로 풀기 전에는 일정을 다시 켜도 새 회차를 시작하지 않고 Discord로 알린다. 인프라 장애 키(`-fault-host`·`-fault-key-file`)가 없는 서버나 차량 장애 계획은 큐에 넣지 않고 `rejected/`로 옮긴다(직접 넣은 장애 작업은 실행기가 시작하지 않고 실패로 끝낸다). 회차가 제한 시간(`roundTimeoutMinutes`)을 넘으면 캠페인을 비활성으로 바꾸고 회차를 끝낸 뒤 정리 순서대로 이어 간다. 정리의 휴지 단계에서 `restMinutes`(기본 10분) 동안 쉬며 잔잔해지기를 기다리고, 시작·끝에 `[POINT] 휴지 시작 · <RUN_ID>`·`[POINT] 휴지 끝 · <RUN_ID>` 핀(태그 `pin:rest`)을 남긴다. 상시 시험 회차가 휴지 안에 잔잔해지지 않으면 복구 흐름(`app/README.md` "상시 시험 복구")을 탄다.
 
-회차 시작·끝·중단을 Discord로 알린다. 회차가 실패하거나 취소되면 일정을 모두 끈다(확인한 뒤 다시 켠다). 상시 시험은 Claude 분석 호출(#108)이 실패하거나 다음 계획 파일이 없으면 상시 시험만 멈추고 알린다. 계획 파일이 생기면 이어 가고, 기준 시험은 그대로 돈다. 복구 흐름이 사람을 부르면 상시 시험은 사람이 다시 켤 때까지 멈춘다. 돌린 계획은 `done/`으로 옮기고, 신규 항목을 쓴 회차가 끝나면 목록 파일(`catalogFile`)에 결과(`검증됨`·`사용 안 함`)를 남긴다.
+회차 시작·끝·중단을 Discord로 알린다. 회차가 실패하거나 취소되면 일정을 모두 끈다(확인한 뒤 다시 켠다). 상시 시험 회차가 끝나면 Claude 분석(#108, 아래 "실행 서버가 분석 계정을 부르는 길")을 부르고, 분석 요약(판정, 요약, 다음에 볼 것, 분석 문서 위치)을 Discord로 보낸 뒤 Claude가 쓴 목록 추가 요청(`standing.catalogRequestDir`)을 검사해 통과한 것만 목록 파일에 `신규`로 넣는다(하루 상한 `standing.maxCatalogAddsPerDay`, 결과는 Discord, 요청은 `done/`·`rejected/`로 옮김). 상시 시험은 Claude 분석 호출이 실패하거나 다음 계획 파일이 없으면 상시 시험만 멈추고 알린다. 계획 파일이 생기면 이어 가고, 기준 시험은 그대로 돈다. 복구 흐름이 사람을 부르면 상시 시험은 사람이 다시 켤 때까지 멈춘다. 돌린 계획은 `done/`으로 옮기고, 신규 항목을 쓴 회차가 끝나면 목록 파일(`catalogFile`)에 결과(`검증됨`·`사용 안 함`)를 남긴다.
 
-설정 파일은 잔잔함 기준·안전 한도 값이 정해지지 않아 저장소에 두지 않는다. 형식은 `app/internal/schedule/testdata/schedule.json`(값은 예시)이고, 모르는 필드는 거부한다. 서비스는 `/etc`에 쓰지 못하므로(`ProtectSystem=full`) 목록 파일·계획·중지 파일은 `/var/lib/orbit-runserver` 아래에 둔다.
+설정 파일은 잔잔함 기준·안전 한도 값이 정해지지 않아 저장소에 두지 않는다. 형식은 `app/internal/schedule/testdata/schedule.json`(값은 예시)이고, 모르는 필드는 거부한다. 서비스는 `/etc`에 쓰지 못하므로(`ProtectSystem=full`) 목록 파일·계획·중지 파일은 `/var/lib/orbit-runserver` 아래에 둔다. 목록 파일(`catalogFile`)은 분석 계정 Claude가 항목을 읽도록 `/var/lib/orbit-runserver/catalog.json`(실행 서버 소유 0640)에 두고, 처음에는 `app/internal/catalog/seed.json`을 복사한다. 목록 추가 요청(`standing.catalogRequestDir`)을 받으려면 `catalogFile`이 있어야 한다.
 
 ```bash
 sudo install -m 0644 schedule.json /etc/orbit-loadtest/schedule.json
 sudo install -m 0644 fleet-layout.json /etc/orbit-loadtest/fleet-layout.json     # layoutFile
 sudo install -d -o orbit-runserver -g orbit-runserver -m 0750 /var/lib/orbit-runserver/baseline /var/lib/orbit-runserver/plans /var/lib/orbit-runserver/plans/human
+sudo install -m 0640 -o orbit-runserver -g orbit-runserver app/internal/catalog/seed.json /var/lib/orbit-runserver/catalog.json   # catalogFile, 처음 한 번
 # Claude 계획 폴더(standing.claudeDir = /var/lib/orbit-runserver/plans/claude)는 분석 계정이 쓰므로 install.sh --analysis가 2770으로 만든다
 # ORBIT_RUNSERVER_ARGS에 -schedule-file /etc/orbit-loadtest/schedule.json을 더한다
 sudo editor /etc/orbit-loadtest/runserver.env
@@ -364,6 +366,8 @@ io에서 시험 결과를 분석하는 계정(Claude Code, #108)은 지표·로�
 | Vault 서명 | AppRole secret id `/etc/orbit-loadtest/vault-secret-id`(root 0600) |
 | 차량 컨테이너 조작 | `docker` 그룹 아님. `/etc/orbit-loadtest`(root:docker 0750)도 열지 못함 |
 | 래퍼 자격증명 읽기, 래퍼 계정으로 다른 명령 | `/etc/orbit-query`(orbit-query 0700), sudoers는 `/usr/local/bin/orbit-query` 하나 |
+| 분석 호출을 스스로 시작하기, Claude 무인 실행 토큰 읽기 | 분석 소켓 `/run/orbit-analysis.sock`(orbit-runserver 0600), 토큰 `/etc/orbit-analysis/claude-token`(root 0600, 유닛 `LoadCredential`로만 넘김) |
+| Claude Code 권한 넓히기 | `~/.claude/settings.json`·`CLAUDE.md`는 root 0644. Claude Code 설정이 그 밖의 셸·쓰기·웹 요청을 묻지 않고 거부하고, 실행 서버가 도구 사용 기록을 다시 검사한다 |
 
 `deploy/io/install.sh <io> status`의 "분석 계정 권한 점검"이 위를 분석 계정으로 실제로 해 보고 `[ok]`·`[다름]`으로 보인다(읽기·연결만 함).
 
@@ -429,7 +433,53 @@ sudo visudo -cf /etc/sudoers.d/orbit-query
 
 ### 실행 서버가 분석 계정을 부르는 길 (#108)
 
-실행 서버는 `NoNewPrivileges=true`라 sudo로 분석 계정이 될 수 없고, 분석 계정도 실행 서버 API에 붙지 못한다. 그래서 #108은 회차 끝의 `claude -p`를 `User=orbit-analysis`인 systemd 유닛(예: `orbit-analysis@<RUN_ID>.service`, 정한 명령·제한 시간만)으로 돌리고, 실행 서버에는 그 유닛 시작만 허용한다(polkit 규칙으로 그 유닛 이름만, 또는 소켓 활성화). 유닛은 분석 계정 권한 그대로 돌아 위 경계가 바뀌지 않는다. 결과는 분석 쓰기 폴더에 쓰고, 실행 서버는 그 폴더를 읽어 검사한다.
+실행 서버는 `NoNewPrivileges=true`라 sudo로 분석 계정이 될 수 없고, 분석 계정도 실행 서버 API에 붙지 못한다. 그래서 실행 서버 계정만 붙는 systemd 소켓(`app/init/orbit-analysis.socket`, `/run/orbit-analysis.sock`, orbit-runserver 0600)을 두고, 붙을 때마다 systemd가 분석 계정 유닛(`app/init/orbit-analysis@.service`, `User=orbit-analysis`)을 하나 띄운다. 유닛은 `/usr/local/bin/orbit-analysis`(`app/cmd/orbit-analysis`)로 요청 한 줄(회차 분석 또는 복구 고르기, RUN_ID, 작업 번호, 복구 상황)을 읽고, 정한 인자·제한 시간으로 `claude -p`를 부른다. 실행 서버가 할 수 있는 것은 요청을 보내는 것뿐이고, 명령·인자·제한 시간은 유닛과 실행기에 고정이다. 지침과 권한은 [`analysis/`](../analysis/README.md)다.
+
+| 항목 | 값 |
+| --- | --- |
+| 부르는 때 | 상시 시험 회차가 끝난 뒤(회차 분석), 상시 시험 회차가 휴지 동안 잔잔해지지 않을 때(복구 고르기). 기준 시험은 부르지 않는다 |
+| Claude 인자 | `claude -p <프롬프트> --output-format stream-json --verbose --permission-mode dontAsk --setting-sources user --max-turns <100·30>`, 작업 폴더 `/var/lib/orbit-runserver/analysis/<RUN_ID>/` |
+| 제한 시간 | 회차 분석 30분, 복구 고르기 10분(실행기가 Claude 프로세스 그룹을 끝냄), 유닛 `RuntimeMaxSec=40min`. 실패하거나 결과 파일이 형식에 맞지 않으면 한 번 더 부른다 |
+| 결과 확인 | 회차 분석: `analysis.md`(절 5개)·`summary.json`(판정, 요약, 수치마다 근거, 다음에 볼 것). 복구 고르기: `requests/recovery/<RUN_ID>.json`(`recovery.Load`, 작성자 Claude) |
+| 명령 기록 | Claude 기록(stream-json)이 소켓으로 돌아와 `/var/lib/orbit-runserver/analysis-log/<RUN_ID>-<analyze·recover>-<회>.jsonl`(실행 서버만 씀)에 남는다. 실행된 도구 가운데 조회 래퍼 밖 `Bash`, 쓰기 폴더 밖 `Write`·`Edit`, 웹 요청 등 허용 밖 도구가 하나라도 있으면 그 분석을 버리고 다시 부르지 않는다(권한 설정이 막은 시도는 빼고 셈) |
+| 조합 표 | `/var/lib/orbit-runserver/combinations.md`(실행 서버만 씀). 분석마다 한 줄: RUN_ID, 시나리오, 장애, 자동 복구(예·아니오 · Claude 복구·아니오 · 사람 호출), 복구 시간·오류율·유실(`verdict.json`), 판정·다음에 볼 것(Claude 요약) |
+| 실패 | 상시 시험만 멈추고 Discord로 이유와 기록 위치를 알린다. 계획 파일이 생기면 이어 간다. 기준 시험은 그대로 돈다. 복구 고르기가 실패하면 복구 흐름이 사람을 부른다 |
+| 무인 실행 토큰 | `/etc/orbit-analysis/claude-token`(root 0600). 유닛 `LoadCredential`로 넘겨 `CLAUDE_CODE_OAUTH_TOKEN`으로 쓴다. 빈 파일이면 분석 계정의 구독 로그인(`~/.claude/.credentials.json`)을 쓴다 |
+
+#### 분석 호출 설치
+
+`install.sh --analysis`의 6 분석 단계가 실행기·소켓·유닛, 빈 토큰 파일, 분석 계정 `~/.claude/CLAUDE.md`·`settings.json`(root 0644)을 두고 소켓을 켠다. 비어 있으면 무인 실행 토큰을 숨긴 입력으로 묻는다(Enter로 건너뜀). 분석 계정에 Claude Code가 있고 인증(토큰 또는 구독 로그인)이 있으면 실행 서버에 `-analysis-socket /run/orbit-analysis.sock`을 붙이고 다시 시작한다. `status`의 6 분석 아래 `Claude 분석 호출` 줄이 설치·인증 상태를 읽기만 해서 보인다.
+
+#### Claude Code 설치와 인증 (사람이 함)
+
+쓸 계정은 팀 공용 claude.ai 구독 계정(Pro·Max) 하나다. 계정 이름·토큰 값은 저장소·문서에 적지 않는다.
+
+1. claude.ai에서 그 계정으로 로그인해 [개인정보 설정](https://claude.ai/settings/data-privacy-controls)의 모델 개선 허용을 끈다(시험 기록·로그가 학습에 쓰이지 않게).
+2. io에서 분석 계정으로 Claude Code를 공식 설치 스크립트로 설치한다(`~/.local/bin/claude`). 자동 업데이트는 설정(`DISABLE_AUTOUPDATER`)이 끄므로 올릴 때는 `claude update`를 한다.
+
+   ```bash
+   sudo -iu orbit-analysis
+   curl -fsSL https://claude.ai/install.sh | bash
+   ~/.local/bin/claude --version
+   exit
+   ```
+
+3. 무인 실행 토큰: 그 계정으로 로그인할 수 있는 곳(Mac 등)에서 `claude setup-token`을 실행해 나온 토큰(1년)을 `./deploy/io/install.sh <io> --analysis`가 물을 때 넣는다. 화면·셸 기록에 남기지 않는다. 손으로 넣을 때는 `sudo install -m 0600 -o root -g root /dev/null /etc/orbit-analysis/claude-token && sudo editor /etc/orbit-analysis/claude-token`.
+4. `./deploy/io/install.sh <io>`를 다시 실행한다. → 기대: `status`에 `Claude 분석 호출: 켜짐 (-analysis-socket) — Claude Code 설치됨(…), 인증 무인 실행 토큰`, 실행 서버 시작 줄에 `analysis=/run/orbit-analysis.sock`.
+
+사람이 지켜볼 때는 같은 계정으로 tmux에서 띄워도 된다(`sudo -iu orbit-analysis`, `tmux new -s analysis`, `claude`). 설정이 같아 허용 밖 도구는 묻지 않고 거부된다. 처음 한 번 `claude`로 구독 로그인을 해 두면 토큰 없이도 무인 실행이 된다.
+
+#### 분석 호출 확인
+
+```bash
+sudo systemctl status orbit-analysis.socket                                    # active (listening)
+sudo -u orbit-analysis test -w /run/orbit-analysis.sock || echo 거부              # 분석 계정은 붙지 못함
+sudo -u orbit-analysis cat /etc/orbit-analysis/claude-token                    # Permission denied
+journalctl -u 'orbit-analysis@*' -n 50                                         # 분석 유닛 로그(Claude stderr)
+ls /var/lib/orbit-runserver/analysis/<RUN_ID>/ /var/lib/orbit-runserver/analysis-log/
+```
+
+→ 기대: 상시 시험 회차가 끝나면 사람 없이 `analysis/<RUN_ID>/analysis.md`·`summary.json`과 `plans/claude/`의 다음 계획 파일이 생기고, Discord에 `[일정] 분석: <RUN_ID> …`가 오며, `combinations.md`에 한 줄이 더해진다.
 
 ### 자격증명 위치와 다시 발급
 
@@ -441,7 +491,7 @@ sudo visudo -cf /etc/sudoers.d/orbit-query
 | Elasticsearch 읽기 전용 계정 | 같은 파일 `elasticsearch.username`·`password` | Elasticsearch 역할(`orbit-*` 인덱스 `read`·`view_index_metadata`만) | 비밀번호를 바꾸고(`_security/user/<계정>/_password`) 설정 값을 바꾼다 |
 | astra 조회 강제 명령 키 | `/etc/orbit-query/astra_ed25519`(+`.pub`), 호스트 키 `/etc/orbit-query/known_hosts` | io에서 만듦(`install.sh --analysis`). astra `orbit-query` 계정 `authorized_keys`에 공개키 | io의 키 파일을 지우고 `install.sh --analysis`로 다시 만든 뒤 astra의 옛 줄을 새 공개키로 바꾼다 |
 | 읽기 전용 kubeconfig | astra `/etc/orbit-query/kubeconfig`(`root:orbit-query` 0640) | orbit-gitops RBAC(클러스터마다 `get`·`list`·`watch`, `pods/log`. secret 없음) + 그 ServiceAccount 토큰, orbit-infrastructure가 astra에 둠 | ServiceAccount 토큰을 다시 만들고 파일을 바꾼다 |
-| Claude 무인 실행 토큰 | #108이 정함(`claude setup-token`) | claude.ai 구독 계정 | #108 |
+| Claude 무인 실행 토큰 | `/etc/orbit-analysis/claude-token`(root 0600, 분석 유닛 `LoadCredential`) | 팀 공용 claude.ai 구독 계정에서 `claude setup-token`(1년) | 새 토큰을 만들어 파일 값을 바꾸고(`install.sh`는 이미 찬 값을 덮어쓰지 않으므로 손으로) claude.ai에서 옛 토큰을 지운다. 유닛이 부를 때마다 읽으므로 다시 시작할 것이 없다 |
 
 ### 폐기 (반납 12/28)
 
@@ -451,10 +501,14 @@ sudo visudo -cf /etc/sudoers.d/orbit-query
 2. Elasticsearch: 읽기 전용 계정과 역할을 지운다.
 3. astra: `orbit-query` 계정의 `authorized_keys`를 비우고 계정·`/etc/orbit-query`·`/var/log/orbit-query`·`/usr/local/sbin/orbit-query-astra.sh`를 지운다(orbit-infrastructure).
 4. 클러스터: 읽기 전용 ServiceAccount·RoleBinding·토큰을 지운다(orbit-gitops).
-5. claude.ai: #108의 무인 실행 토큰을 폐기한다.
+5. claude.ai: 분석 계정 무인 실행 토큰을 폐기하고, 분석 계정이 구독 로그인을 했으면 로그아웃한다.
 6. io: 아래를 지운다.
 
 ```bash
+sudo systemctl disable --now orbit-analysis.socket
+sudo rm -f /etc/systemd/system/orbit-analysis.socket '/etc/systemd/system/orbit-analysis@.service' /usr/local/bin/orbit-analysis
+sudo rm -rf /etc/orbit-analysis
+sudo systemctl daemon-reload
 sudo rm -f /etc/sudoers.d/orbit-query /usr/local/bin/orbit-query
 sudo rm -rf /etc/orbit-query
 sudo userdel -r orbit-analysis
