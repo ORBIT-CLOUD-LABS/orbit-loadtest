@@ -2162,11 +2162,17 @@ $("#fw-camp-delete").addEventListener("click", async () => {
     const held = res.filter((r) => !r.deleted && flightTotal(r.inFlight) > 0);
     if (held.length && await ask(`캠페인 ${held.length}개는 비활성으로 바꿨지만 차량이 남아 지우지 않았습니다.\n${held.map((r) => `· ${r.name || `#${r.campaignId}`} — ${flightText(r.inFlight)}`).join("\n")}\n지금 지우면 이 차량들의 결과가 서버에 남지 않습니다. 0대가 된 뒤 다시 지우는 것을 권합니다. 그래도 지웁니까?`, "그래도 삭제")) {
       alertMsg("#fw-camp-msg", "지우는 중…");
-      out = await api().DeleteServerCampaigns(held.map((r) => r.campaignId), true);
-      const again = new Map((out.results || []).map((r) => [r.campaignId, r]));
-      res = res.map((r) => again.has(r.campaignId) ? { ...again.get(r.campaignId), status: r.status, deactivated: r.deactivated } : r);
-      if (out.statsFile) statsFiles.push(out.statsFile);
-      if (out.statsError) statsErrors.push(out.statsError);
+      // 두 번째 호출이 실패해도 첫 호출에서 지운 결과와 집계 파일은 화면에 반영한다.
+      try {
+        out = await api().DeleteServerCampaigns(held.map((r) => r.campaignId), true);
+        const again = new Map((out.results || []).map((r) => [r.campaignId, r]));
+        res = res.map((r) => again.has(r.campaignId) ? { ...again.get(r.campaignId), status: r.status, deactivated: r.deactivated } : r);
+        if (out.statsFile) statsFiles.push(out.statsFile);
+        if (out.statsError) statsErrors.push(out.statsError);
+      } catch (e) {
+        const heldIds = new Set(held.map((r) => r.campaignId));
+        res = res.map((r) => heldIds.has(r.campaignId) ? { ...r, error: errText(e) } : r);
+      }
     }
     const fails = {};
     for (const r of res) if (!r.deleted) fails[r.campaignId] = r.error || "지우지 않음";
