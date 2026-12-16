@@ -1,0 +1,236 @@
+package runserver
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// jobOTA는 고루틴에서 불러도 되는 OTA 가짜다. 등록한 캠페인과 바꾼 상태를 모은다.
+type jobOTA struct {
+	mu         sync.Mutex
+	fake       fakeScenarioOTA
+	statusSets []string
+}
+
+func (o *jobOTA) Artifacts(ctx context.Context, model string) ([]ota.Artifact, error) {
+	return o.fake.Artifacts(ctx, model)
+}
+
+func (o *jobOTA) RegisterCampaign(ctx context.Context, nc ota.NewCampaign) (int64, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.fake.RegisterCampaign(ctx, nc)
+}
+
+func (o *jobOTA) Campaigns(ctx context.Context, status string) ([]ota.Campaign, error) {
+	return o.fake.Campaigns(ctx, status)
+}
+
+func (o *jobOTA) SetCampaignStatus(_ context.Context, _ int64, status string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.statusSets = append(o.statusSets, status)
+	return nil
+}
+
+func (o *jobOTA) CampaignStats(ctx context.Context, id int64) (ota.Stats, error) {
+	return o.fake.CampaignStats(ctx, id)
+}
+
+func (o *jobOTA) counts() (registered int, statuses []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return len(o.fake.registered), append([]string(nil), o.statusSets...)
+}
+
+// jobFleet은 io 차량 하나의 현황이다. 버전을 바꿔 단계 진행을 흉내 낸다.
+type jobFleet struct {
+	mu      sync.Mutex
+	version string
+}
+
+func (f *jobFleet) setVersion(v string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.version = v
+}
+
+func (f *jobFleet) Status(context.Context) (fleet.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{{ID: "v1", Model: "K6-A", CurrentVersion: f.version, Container: "running"}}}, nil
+}
+
+func (f *jobFleet) BatchFlowLogs(context.Context, string) ([]fleet.LogLine, error) { return nil, nil }
+
+func newExecutor(o *jobOTA, f *jobFleet) *ScenarioExecutor {
+	return &ScenarioExecutor{
+		Deps:  ScenarioDeps{OTA: o, Snapshot: f.Status},
+		Fleet: f, Every: 10 * time.Millisecond,
+	}
+}
+
+func scenarioPayload(t *testing.T) json.RawMessage {
+	s := oneModelScenario()
+	// 사람 확인 없이 끝나도록 시작 지연을 없앤다.
+	s.StartDelayMinutes = 0
+	b, err := json.Marshal(ScenarioJob{File: "a.scenario", Scenario: s})
+	require.NoError(t, err)
+	return b
+}
+
+func runQueue(q *runqueue.Queue) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { q.Run(ctx); close(done) }()
+	return func() { cancel(); <-done }
+}
+
+func waitJob(t *testing.T, q *runqueue.Queue, id int64, want runqueue.Status) runqueue.Job {
+	t.Helper()
+	var j runqueue.Job
+	require.Eventually(t, func() bool {
+		j, _ = q.Job(id)
+		return j.Status == want
+	}, 5*time.Second, 10*time.Millisecond, "작업 상태가 %s가 되지 않음", want)
+	return j
+}
+
+func savedState(t *testing.T, q *runqueue.Queue, id int64) scenario.State {
+	t.Helper()
+	b, err := q.State(id)
+	require.NoError(t, err)
+	var st scenario.State
+	require.NoError(t, json.Unmarshal(b, &st))
+	return st
+}
+
+func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
+	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
+	q, err := runqueue.Open(t.TempDir(), newExecutor(o, f))
+	require.NoError(t, err)
+	stop := runQueue(q)
+	defer stop()
+
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { n, _ := o.counts(); return n == 1 }, 5*time.Second, 10*time.Millisecond)
+	f.setVersion("1.1.0")
+
+	waitJob(t, q, j.ID, runqueue.StatusDone)
+	assert.True(t, savedState(t, q, j.ID).Finished)
+	md, err := q.File(j.ID, ReportFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(md), "# 부하 시험 결과 runserver")
+	assert.Contains(t, string(md), "캠페인 #1")
+	_, err = q.File(j.ID, ReportCSVFile)
+	assert.NoError(t, err)
+	log, err := q.Log(j.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(log), "시나리오 시작")
+	assert.Contains(t, string(log), "시나리오 완료")
+}
+
+func TestScenarioJobResumesAfterRestartWithoutRegisteringAgain(t *testing.T) {
+	dir := t.TempDir()
+	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
+	q, err := runqueue.Open(dir, newExecutor(o, f))
+	require.NoError(t, err)
+	stop := runQueue(q)
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { n, _ := o.counts(); return n == 1 }, 5*time.Second, 10*time.Millisecond)
+	// 서버가 꺼진다(강제 종료와 같다: 디스크에는 running과 마지막 실행 상태만 남는다).
+	stop()
+	assert.True(t, savedState(t, q, j.ID).Running)
+
+	// 꺼진 동안 차량이 올라갔다.
+	f.setVersion("1.1.0")
+	q2, err := runqueue.Open(dir, newExecutor(o, f))
+	require.NoError(t, err)
+	stop2 := runQueue(q2)
+	defer stop2()
+
+	got := waitJob(t, q2, j.ID, runqueue.StatusDone)
+	assert.Equal(t, 1, got.Resumes)
+	n, _ := o.counts()
+	assert.Equal(t, 1, n, "이어 갈 때 캠페인을 다시 등록하지 않는다")
+	assert.True(t, savedState(t, q2, j.ID).Finished)
+	_, err = q2.File(j.ID, ReportFile)
+	assert.NoError(t, err)
+}
+
+func TestScenarioJobCancelStopsCampaigns(t *testing.T) {
+	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
+	e := newExecutor(o, f)
+	q, err := runqueue.Open(t.TempDir(), e)
+	require.NoError(t, err)
+	stop := runQueue(q)
+	defer stop()
+
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { n, _ := o.counts(); return n == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, e.Pause(context.Background()))
+
+	_, err = q.Cancel(j.ID)
+	require.NoError(t, err)
+	waitJob(t, q, j.ID, runqueue.StatusCanceled)
+	_, statuses := o.counts()
+	assert.Equal(t, []string{ota.StatusPaused, ota.StatusInactive}, statuses, "취소하면 캠페인을 끈다")
+	assert.False(t, savedState(t, q, j.ID).Running)
+	_, err = q.File(j.ID, ReportFile)
+	assert.NoError(t, err, "취소한 작업도 보고서를 남긴다")
+	assert.ErrorIs(t, e.Pause(context.Background()), ErrNoRun)
+}
+
+func TestScenarioJobResumeWithoutStateFails(t *testing.T) {
+	dir := t.TempDir()
+	// 시작 도중 꺼진 작업: running인데 실행 상태가 없다.
+	blocked := make(chan struct{})
+	q, err := runqueue.Open(dir, blockExec{blocked})
+	require.NoError(t, err)
+	stop := runQueue(q)
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	<-blocked
+	stop()
+
+	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
+	q2, err := runqueue.Open(dir, newExecutor(o, f))
+	require.NoError(t, err)
+	stop2 := runQueue(q2)
+	defer stop2()
+	got := waitJob(t, q2, j.ID, runqueue.StatusFailed)
+	assert.Contains(t, got.Error, "이어 갈 수 없습니다")
+	n, _ := o.counts()
+	assert.Zero(t, n)
+}
+
+// blockExec는 시작했다고 알린 뒤 서버가 꺼질 때까지 기다린다.
+type blockExec struct{ started chan struct{} }
+
+func (b blockExec) Execute(ctx context.Context, _ *runqueue.Run) error {
+	close(b.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestNewLogEntries(t *testing.T) {
+	at := time.Unix(100, 0)
+	log := []scenario.LogEntry{{At: at, Text: "a"}, {At: at, Text: "b"}, {At: at.Add(time.Second), Text: "c"}}
+	assert.Equal(t, log, newLogEntries(log, scenario.LogEntry{}))
+	assert.Equal(t, log[2:], newLogEntries(log, log[1]))
+	assert.Empty(t, newLogEntries(log, log[2]))
+	assert.Equal(t, log, newLogEntries(log, scenario.LogEntry{At: at.Add(-time.Hour), Text: "밀려남"}))
+}
