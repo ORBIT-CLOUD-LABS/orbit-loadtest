@@ -67,7 +67,9 @@ func (c Checker) Unsettled(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("io 차량 현황: %w", err)
 	}
 	var reasons []string
-	if n := updating(snap); n > 0 {
+	if n := scenario.CountUpdating(slices.DeleteFunc(slices.Clone(snap.Vehicles), func(v fleet.VehicleStatus) bool {
+		return v.Container != "running"
+	})); n > 0 {
 		reasons = append(reasons, fmt.Sprintf("받는 중인 차량 %d대", n))
 	}
 	if len(c.Rules) > 0 && c.Prom == nil {
@@ -90,17 +92,6 @@ func (c Checker) Unsettled(ctx context.Context) (string, error) {
 		}
 	}
 	return strings.Join(reasons, "; "), nil
-}
-
-// updating은 켜진 차량 가운데 받는 중(다운로드·설치)인 차량 수다. 시나리오 실행기와 같은 기준이다.
-func updating(snap fleet.Snapshot) int {
-	n := 0
-	for _, v := range snap.Vehicles {
-		if v.Container == "running" && (v.Status == "DOWNLOADING" || v.Status == "INSTALLING") {
-			n++
-		}
-	}
-	return n
 }
 
 // labels는 여러 줄이 나오는 규칙에서 어느 줄인지 알 수 있게 label을 붙인다.

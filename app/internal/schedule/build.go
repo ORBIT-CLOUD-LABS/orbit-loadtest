@@ -202,13 +202,12 @@ func fillSteadyVersions(s *scenario.Scenario) {
 
 // nextVersions는 base 뒤로 패치 자리를 하나씩 올린 버전 n개다. base를 읽지 못하면 1.0.0 뒤로 만든다.
 func nextVersions(base string, n int) []string {
-	var x, y, z int
-	if _, err := fmt.Sscanf(base, "%d.%d.%d", &x, &y, &z); err != nil {
-		x, y, z = 1, 0, 0
+	if _, ok := runserver.PatchUp(base, 0); !ok {
+		base = "1.0.0"
 	}
 	out := make([]string, n)
 	for i := range out {
-		out[i] = fmt.Sprintf("%d.%d.%d", x, y, z+i+1)
+		out[i], _ = runserver.PatchUp(base, i+1)
 	}
 	return out
 }

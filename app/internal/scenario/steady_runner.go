@@ -142,7 +142,7 @@ func (r *Runner) tickSteady(ctx context.Context, snap fleet.Snapshot, now time.T
 	s, st := r.st.Scenario, r.st.Steady
 	vs := vehiclesOf(s, snap)
 	on := online(vs)
-	st.Total, st.Off, st.Updating = len(on), len(vs)-len(on), countUpdating(on)
+	st.Total, st.Off, st.Updating = len(on), len(vs)-len(on), CountUpdating(on)
 	st.ByModel = steadyByModel(s, st, on)
 	r.watch(snap, vs, now, -1)
 	if r.st.Paused {

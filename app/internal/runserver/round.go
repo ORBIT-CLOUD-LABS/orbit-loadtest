@@ -79,7 +79,7 @@ func PlanRound(runID string, s scenario.Scenario, snap fleet.Snapshot) (Round, e
 		if m == nil || v.Container != "running" {
 			continue
 		}
-		if _, ok := patchUp(v.CurrentVersion, 0); !ok {
+		if _, ok := PatchUp(v.CurrentVersion, 0); !ok {
 			return Round{}, fmt.Errorf("차량 %s의 지금 버전 %q를 읽지 못했습니다", v.ID, v.CurrentVersion)
 		}
 		m.Vehicles++
@@ -104,14 +104,14 @@ func PlanRound(runID string, s scenario.Scenario, snap fleet.Snapshot) (Round, e
 		return Round{}, errors.New("시나리오에 버전 단계가 없습니다")
 	}
 	for i := 1; i <= n; i++ {
-		v, _ := patchUp(r.BaseVersion, i)
+		v, _ := PatchUp(r.BaseVersion, i)
 		r.Versions = append(r.Versions, v)
 	}
 	return r, nil
 }
 
-// patchUp은 x.y.z의 z에 n을 더한다.
-func patchUp(v string, n int) (string, bool) {
+// PatchUp은 x.y.z의 z에 n을 더한다. 형식이 아니면 거짓이다.
+func PatchUp(v string, n int) (string, bool) {
 	p := strings.Split(v, ".")
 	if len(p) != 3 {
 		return "", false
