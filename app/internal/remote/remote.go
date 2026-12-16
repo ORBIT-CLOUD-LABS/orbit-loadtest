@@ -1,5 +1,6 @@
-// Package remote는 io에서 셸 스크립트를 실행한다. 접속은 Mac의 ssh와 지금 쓰는
+// Package remote는 io에서 셸 스크립트를 실행한다. 앱(SSH)은 Mac의 ssh와 지금 쓰는
 // Vault SSH 인증서를 그대로 쓰고, 연결 하나를 여러 호출이 나눠 쓴다.
+// io 안에서 도는 실행 서버는 Local로 바로 실행한다.
 package remote
 
 import (
@@ -103,12 +104,20 @@ func (s SSH) Stream(ctx context.Context, script string, onLine func(string)) err
 	if s.Host == "" {
 		return fmt.Errorf("ssh host is empty")
 	}
-	cmd := s.command(ctx, script)
+	if err := streamLines(ctx, s.command(ctx, script), onLine); err != nil {
+		return fmt.Errorf("ssh %s: %w", s.Host, err)
+	}
+	return nil
+}
+
+// streamLines는 cmd를 실행하며 표준 출력과 표준 에러를 줄 단위로 onLine에 넘긴다.
+// ctx가 취소돼 끝난 것은 에러로 보지 않는다.
+func streamLines(ctx context.Context, cmd *exec.Cmd, onLine func(string)) error {
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("ssh %s: %w", s.Host, err)
+		return err
 	}
 	done := make(chan struct{})
 	go func() {
@@ -123,7 +132,7 @@ func (s SSH) Stream(ctx context.Context, script string, onLine func(string)) err
 	pw.Close()
 	<-done
 	if err != nil && ctx.Err() == nil {
-		return fmt.Errorf("ssh %s: %w", s.Host, err)
+		return err
 	}
 	return nil
 }
