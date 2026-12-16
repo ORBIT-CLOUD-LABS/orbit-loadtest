@@ -104,3 +104,91 @@ docker ps -aq --filter label=orbit.loadtest=1 | xargs -r docker rm -f
 docker volume ls -q --filter label=orbit.loadtest=1 | xargs -r docker volume rm
 docker network ls -q --filter label=orbit.loadtest=1 | xargs -r docker network rm
 ```
+
+## 조회 래퍼 orbit-query (분석 계정)
+
+io의 분석 계정(Claude Code)은 지표·로그를 `orbit-query`로만 읽는다. 래퍼는 별도 계정 `orbit-query`로 돌고, 읽기 전용 자격증명은 그 계정만 읽는다. 분석 계정이 `curl`·`kubectl`을 직접 불러도 자격증명이 없어 조회되지 않는다. 결과는 토큰·서명·비밀번호를 가리고 사설 IP를 VM 이름(표에 없으면 `10.10.20.x` 같은 대역)으로 바꿔 내보낸다. 코드는 `app/cmd/orbit-query`(명령), `app/internal/query`(허용 목록·조회), `app/internal/redact`(가림 필터).
+
+| 조회 | 경로 |
+| --- | --- |
+| `prom query`·`prom range` | Grafana 데이터 소스 프록시(`uid prometheus`). metric VM 방화벽은 열지 않는다 |
+| `grafana <경로>` | Grafana API GET. 검색·대시보드·annotation, Prometheus·Loki 프록시 읽기 경로만 |
+| `search <인덱스> <쿼리>` | Elasticsearch `_search` GET, 읽기 전용 계정 |
+| `kubectl get`·`logs` | astra SSH(강제 명령 키), 읽기 전용 kubeconfig. secret 조회, `--kubeconfig`·`--as`·`-f` 같은 플래그는 거부 |
+| `journal <유닛>` | astra SSH(강제 명령 키), `journalctl -u` |
+
+자격증명 발급(Grafana Viewer 토큰, Elasticsearch 읽기 계정, astra 강제 명령 키, 읽기 전용 kubeconfig)은 #107에서 한다. 여기에는 값을 적지 않는다.
+
+### 래퍼 계정과 설치
+
+Mac에서 빌드해 올린다.
+
+```bash
+cd app && GOOS=linux GOARCH=amd64 go build -trimpath -o orbit-query ./cmd/orbit-query
+scp orbit-query <io>:/tmp/
+```
+
+io에서:
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin orbit-query
+sudo install -m 0755 -o root -g root /tmp/orbit-query /usr/local/bin/orbit-query
+sudo install -d -m 0700 -o orbit-query -g orbit-query /etc/orbit-query
+sudo install -m 0600 -o orbit-query -g orbit-query /dev/null /etc/orbit-query/config.json
+sudo editor /etc/orbit-query/config.json
+```
+
+```json
+{
+  "grafana": { "url": "http://<Grafana 주소>:3000", "token": "<Viewer 서비스 계정 토큰>" },
+  "elasticsearch": { "url": "https://<ES 주소>:9200", "username": "<읽기 계정>", "password": "<비밀번호>", "caCert": "/etc/orbit-query/es-ca.crt" },
+  "astra": { "host": "<astra 주소>", "user": "<강제 명령 키 계정>", "identityFile": "/etc/orbit-query/astra_ed25519", "knownHostsFile": "/etc/orbit-query/known_hosts" }
+}
+```
+
+astra 키·호스트 키·ES CA도 같은 폴더에 `orbit-query` 소유 `0600`으로 둔다. 설정 파일이 그룹·다른 사용자에게 읽히는 권한이면 래퍼가 실행을 거부한다. 설정 경로는 `/etc/orbit-query/config.json`으로 고정이고 인자·환경 변수로 바꿀 수 없다.
+
+분석 계정이 래퍼만 `orbit-query` 계정으로 부를 수 있게 sudoers에 그 명령 하나만 연다.
+
+```bash
+echo '<분석 계정> ALL=(orbit-query) NOPASSWD: /usr/local/bin/orbit-query' | sudo tee /etc/sudoers.d/orbit-query >/dev/null
+sudo chmod 0440 /etc/sudoers.d/orbit-query
+sudo visudo -cf /etc/sudoers.d/orbit-query
+```
+
+분석 계정은 `sudo -u orbit-query /usr/local/bin/orbit-query <조회>`로 부른다. sudo 기본값(`env_reset`)이 환경 변수를 비우므로 `SETENV`를 주지 않는다. Claude Code 권한(`settings.json`)에는 이 명령만 허용한다(#108).
+
+### astra 강제 명령
+
+래퍼는 astra에 `ssh -F none -i <키> ... <계정>@<astra> -- <명령>`으로 붙고, 명령은 `kubectl get|logs <인자>` 또는 `journalctl -u <유닛> --no-pager -o short-iso -n <줄 수> --since @<유닉스 초> [--until @<유닉스 초>]`다. 인자에는 공백·따옴표·셸 특수 문자가 없다(래퍼가 막음). astra의 `authorized_keys`에는 그 키를 강제 명령으로 등록하고(`command="/usr/local/bin/orbit-query-astra",restrict ssh-ed25519 ...`), 강제 명령은 `SSH_ORIGINAL_COMMAND`의 첫 낱말이 `kubectl get`·`kubectl logs`·`journalctl -u`일 때만 읽기 전용 kubeconfig(`KUBECONFIG`)로 실행한다. astra 쪽 등록은 #107에서 한다.
+
+### IP → VM 이름 대응표
+
+대응표는 `app/internal/redact/hosts.json`이고, orbit-infrastructure 인벤토리(`ansible/inventory/hosts.yml`)에서 주소 키(`ansible_host`, `lan_ip`, `wifi_ip`, `outer_ip`, `tailscale_ip`, `zone_ips`)만 읽어 만든다. 인벤토리 주소가 바뀌면 다시 만들어 커밋한다.
+
+```bash
+cd app/internal/redact
+go generate                                    # 저장소 옆에 orbit-infrastructure가 있을 때
+go run gen_hosts.go -inventory <hosts.yml 경로>  # 다른 곳에 있을 때
+```
+
+### 확인
+
+분석 계정으로:
+
+```bash
+sudo -u orbit-query /usr/local/bin/orbit-query prom query up
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl get pods -A
+sudo -u orbit-query /usr/local/bin/orbit-query search 'orbit-k8s-*' 'level:ERROR'
+```
+
+→ 기대: 결과가 나오고, 사설 IP는 `rp-ota-1`처럼 이름으로, 토큰·서명은 `[REDACTED]`로 나온다.
+
+```bash
+cat /etc/orbit-query/config.json                                      # Permission denied
+sudo -u orbit-query /bin/cat /etc/orbit-query/config.json             # sudoers에 없어 거부
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl delete pod x   # 허용하지 않는 조회(종료 코드 2)
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl get secrets -A # 허용하지 않는 조회
+```
+
+→ 기대: 모두 거부된다.
