@@ -173,8 +173,8 @@ func checkTargets(part Part, st Step) []string {
 	if len(st.Targets) == 0 {
 		p = append(p, fmt.Sprintf("%s에 대상이 없습니다", st.Part))
 	}
-	if st.MaxTargets < 1 || st.MaxTargets > len(st.Targets) {
-		p = append(p, fmt.Sprintf("함께 내릴 대상 수(maxTargets)는 1~%d입니다", len(st.Targets)))
+	if limit := min(len(st.Targets), MaxInfraFaultTargets); st.MaxTargets < 1 || st.MaxTargets > limit {
+		p = append(p, fmt.Sprintf("함께 내릴 대상 수(maxTargets)는 1~%d입니다(장애 스크립트는 한 번에 대상 %d개만 받습니다)", max(limit, 1), MaxInfraFaultTargets))
 	}
 	seen := map[string]bool{}
 	for _, n := range st.Targets {

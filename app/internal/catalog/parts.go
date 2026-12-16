@@ -65,6 +65,12 @@ const (
 	ParamMaxTargets = "maxTargets"
 )
 
+// MaxInfraFaultTargets는 인프라 장애 하나가 함께 내릴 수 있는 대상 수다. 장애 스크립트
+// (infra-fault/orbit-fault.sh)는 한 번에 대상 하나만 받고, 풀리지 않은 장애가 있으면 다음 장애를
+// 거부하므로 Step.MaxTargets와 계획이 고르는 대상 수는 이 값을 넘지 않는다. 안전 한도
+// (ParamMaxTargets)와 달리 설정으로 늘릴 수 없다.
+const MaxInfraFaultTargets = 1
+
 var inf = math.Inf(1)
 
 func vehicles() Param { return Param{Name: ParamVehicles, Min: 1, Max: inf, Required: true} }

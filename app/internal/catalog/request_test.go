@@ -80,6 +80,7 @@ func TestAddRejects(t *testing.T) {
 		{"복구 짝 바꾸기", `"recovery": "recovery.service-start"`, `"recovery": "recovery.vm-start"`, "복구 목록은 이 경로로 바꾸지 않습니다"},
 		{"복구 동작을 장애로", `"part": "infra.service-stop"`, `"part": "recovery.service-start"`, "복구 목록은 사람만 코드로 더합니다"},
 		{"Main과 Sub 함께", `"maxTargets": 1`, `"maxTargets": 2`, "같은 쌍(rp-cdn)의 Main과 Sub"},
+		{"장애 스크립트가 받는 대상 수 초과", `"maxTargets": 1`, `"maxTargets": 2`, "maxTargets)는 1~1입니다"},
 		{"손대지 않는 대상", `"rp-cdn-2:nginx"`, `"vault:nginx"`, "vault:nginx는 손대지 않는 대상"},
 		{"astra 호스트", `"rp-cdn-2:nginx"`, `"astra:nginx"`, "astra:nginx는 손대지 않는 대상"},
 		{"목록에 없는 대상", `"rp-cdn-2:nginx"`, `"rp-cdn-3:nginx"`, `대상 목록에 없는 "rp-cdn-3:nginx"`},
@@ -112,15 +113,18 @@ func TestAddRejectsMissingReason(t *testing.T) {
 	assert.Contains(t, ev.Problems, "추가하는 이유가 없습니다")
 }
 
-func TestAddRejectsTooManyTargetsAtOnce(t *testing.T) {
-	s := `{"id": "fault-many-main-vms", "kind": "fault", "reason": "Main 여러 대",
-	  "fault": {"part": "infra.vm-poweroff", "targets": ["fw-1", "rp-core-1", "rp-ota-1"], "maxTargets": 3,
+func TestAddChecksMaxTargetsAgainstSafetyLimit(t *testing.T) {
+	// maxTargets는 코드가 1까지로 막으므로(MaxInfraFaultTargets) 안전 한도를 0으로 낮춰 본다
+	s := `{"id": "fault-fw-poweroff", "kind": "fault", "reason": "방화벽 VM",
+	  "fault": {"part": "infra.vm-poweroff", "targets": ["fw-1"], "maxTargets": 1,
 	    "values": {"durationSec": {"min": 60, "max": 60}}, "at": {"from": "start", "min": 5, "max": 5},
 	    "recovery": "recovery.vm-start"}}`
-	ev := seedCatalog(t).Add(parse(t, s), testConfig(), testNow)
-	assert.Contains(t, ev.Problems, "장애: 값 maxTargets 최대 3가 안전 한도 1를 넘습니다")
-
 	cfg := testConfig()
+	cfg.Limits[ParamMaxTargets] = 0
+	ev := seedCatalog(t).Add(parse(t, s), cfg, testNow)
+	assert.Contains(t, ev.Problems, "장애: 값 maxTargets 최대 1가 안전 한도 0를 넘습니다")
+
+	cfg = testConfig()
 	delete(cfg.Limits, ParamMaxTargets)
 	ev = seedCatalog(t).Add(parse(t, s), cfg, testNow)
 	assert.Contains(t, ev.Problems, "장애: 값 maxTargets의 안전 한도가 정해지지 않았습니다")
