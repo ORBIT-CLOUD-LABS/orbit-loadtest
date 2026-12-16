@@ -1,0 +1,223 @@
+# 설치·실환경 확인 체크리스트
+
+#94~#140에서 머지한 기능을 io·astra에 설치하고 실환경에서 확인하는 순서다. 위에서부터 따라간다.
+자세한 절차는 다시 쓰지 않고 [io 준비](io-setup.md)의 해당 절과 PR을 가리킨다. 비밀값은 여기에 적지 않는다.
+
+각 항목 끝의 `(#n)`은 그 항목을 남긴 PR 번호다.
+
+## 1. 다른 저장소 선행 작업
+
+이 저장소에서 하지 않는 일이다. 설치 전에 끝났는지 확인한다.
+
+### orbit-infrastructure
+
+- [ ] metric VM ufw에 io 출발지 → 9093/tcp 허용. 9093은 지금 Tailscale 출발지만 허용하고 deny가 있으므로 `ufw insert`로 넣는다 ([알림 경로 감시](io-setup.md#알림-경로-감시), [alertmanager 접근 범위](../alertmanager/README.md#접근-범위-ufw)) (#125)
+- [ ] io → `discord.com:443` 나가기가 막혀 있으면 연다. 알림 감시와 실행 서버 판정 알림이 쓴다 (#125, #136)
+- [ ] Vault 서명 전용 AppRole `loadtest-runserver` (`ansible/roles/vault`의 `hvault_cfg`, 스냅샷 AppRole과 같은 방식) (#135)
+  - 정책은 기존 `firmware-sign`(서명 update + 키 read)을 그대로 쓴다.
+  - `token_ttl: 15m`, `token_max_ttl: 1h`, `secret_id_bound_cidrs`·`token_bound_cidrs`는 io가 Vault에 닿는 출발 주소(인벤토리에 io가 없어 확인 필요), `secret_id_ttl`은 교체 주기에 맞춘다.
+- [ ] 인프라 장애 스크립트가 VM·클러스터에 닿기 위한 준비 ([astra: 계정·스크립트·키 등록](io-setup.md#astra-계정스크립트키-등록)의 표) (#127)
+  - [ ] astra `orbit-fault` 시스템 계정, `libvirt` 그룹, 스크립트 `/usr/local/sbin/orbit-fault.sh`·디렉터리 배포 (role이 생기기 전에는 io-setup의 손 절차)
+  - [ ] astra `orbit-fault`의 VM·호스트 접속 키 `/etc/orbit-fault/id_ed25519`
+  - [ ] sol·mercury·vesper·terra에 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 (`qemu+ssh`)
+  - [ ] fw·rp·클러스터 VM에 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop|start nginx|keepalived|k3s`만 허용하는 sudoers
+  - [ ] VM·물리 호스트의 호스트 키를 `/var/lib/orbit-fault/.ssh/known_hosts`에. 모르는 호스트는 `BatchMode=yes`로 거부되어 장애·복구가 모두 실패한다
+  - [ ] 클러스터마다 파드 삭제와 Deployment scale만 되는 kubeconfig `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (namespace `ota`·`cdn`·`kube-system`)
+- [ ] `orbit_vip_owner` 수집 (orbit-infrastructure#228/#233). 자동 복구의 감지 신호다 (#137)
+- [ ] fw 규칙에서 io 지름길을 막을지 정한다. 막으면 경로가 바뀌므로 아래 [기준선](#기준선-순서)을 다시 잡는다 (#117)
+
+### orbit-server
+
+- [ ] 대상 차량 수 조회 API (orbit-server#277). 없는 동안 카나리 단계 배포 계획은 기다려도 풀리지 않아 `rejected/`로 옮겨진다 ([일정](io-setup.md#일정) 4번) (#128, #138)
+
+### orbit-gitops
+
+- [ ] 장애 스크립트용 kubeconfig에 맞는 RBAC(파드 삭제, Deployment scale, namespace `ota`·`cdn`·`kube-system`) (#127)
+- [ ] cdn-sub overlay. 배포되면 워크로드 `cdn-sub/edge` 대상이 맞는지 확인한다 (#127)
+- [ ] kube-state-metrics가 `kube_pod_container_info`(`image` label)와 `kube_deployment_status_replicas_available`(`cluster` label이 `ota-main` 같은 이름)를 Prometheus까지 보내는지. 판정 보고서의 server·Edge 이미지와 자동 복구 감지가 쓴다 (#136, #137)
+
+### 이 저장소의 열린 이슈
+
+- [ ] #107 분석 계정 읽기 전용 자격증명(Grafana Viewer 토큰, Elasticsearch 읽기 계정, astra 강제 명령 키 `orbit-query-astra`, 읽기 전용 kubeconfig). 조회 래퍼 확인 전에 필요하다 (#129)
+- [ ] #108 Claude 분석 호출. 연결 전에는 상시 회차가 휴지 안에 잔잔해지지 않으면 복구를 고르지 못해 상시 시험이 멈춘다 (#132, #138)
+- [ ] #139 자동 복구 뒤 돌아오지 않은 장애의 복구를 다시 실행. 머지 전에는 Claude가 같은 복구를 골라도 장애 스크립트가 거부한다 (#132)
+
+## 2. io·astra 계정과 자격증명 파일
+
+값은 io·astra에서 직접 넣는다. 저장소·문서·로그에 남기지 않는다.
+
+> **unit을 적용하기 전에 아래 실행 서버 파일 6개를 먼저 만든다.** unit이 `LoadCredential`로 읽는 파일이 하나라도 없으면 systemd가 서비스를 띄우지 않는다. 쓰지 않는 값은 빈 파일로 둔다. 이미 설치한 io를 갱신할 때도 같다([갱신](io-setup.md#갱신)) (#106, #136, #137).
+
+| 계정·파일 | 위치 | 비고 | 절차 |
+| --- | --- | --- | --- |
+| 앱 사용자 `docker` 그룹 | io 팀 계정마다 | root와 같은 권한 | [2절](io-setup.md#2-앱-사용자를-docker-그룹에) |
+| 차량 env 파일 | `/etc/orbit-loadtest/agent.env` (root:docker 0640) | 등록 키 | [3절](io-setup.md#3-env-파일) |
+| `orbit-runserver` 시스템 계정 | io | `docker`는 unit이 줌 | [설치](io-setup.md#설치) |
+| OTA 관리자 토큰 | `/etc/orbit-loadtest/ota-admin-token` (root 0600) | 필수 | [설치](io-setup.md#설치) |
+| Grafana 서비스 계정 토큰 | `/etc/orbit-loadtest/grafana-token` (root 0600) | annotation 쓰기·데이터 소스 조회 권한. 없으면 핀·구간 리포트·감지 신호가 빠짐 | [설치](io-setup.md#설치) |
+| Vault AppRole secret id | `/etc/orbit-loadtest/vault-secret-id` (root 0600) | 비면 자동 회차만 실패. role id는 `runserver.env`의 `-vault-role-id` | [자동 회차 자격증명](io-setup.md#자동-회차-자격증명) |
+| CDN Edge 토큰 | `/etc/orbit-loadtest/cdn-edge-token` (root 0600) | Vault `secret/orbit/k3s/cdn-edge`의 `CDN_EDGE_TOKEN`과 같은 값 | [자동 회차 자격증명](io-setup.md#자동-회차-자격증명) |
+| 판정 알림 Discord 웹훅 | `/etc/orbit-loadtest/discord-webhook-url` (root 0600) | 비면 보내지 않음 | [설치](io-setup.md#설치) |
+| 실행 서버 인프라 장애 키 | `/etc/orbit-loadtest/orbit-fault-key` (root 0600) | 비면 인프라 장애를 받지 않음. `-fault-host`도 필요 | [실행 서버 키](io-setup.md#실행-서버-키) |
+| Vault CA | `/etc/orbit-loadtest/vault-ca.crt` (0644) | 공개 인증서 | [자동 회차 자격증명](io-setup.md#자동-회차-자격증명) |
+| 앱 직접 실행용 인프라 장애 키 | 앱이 SSH로 들어가는 io 계정의 `~/.ssh/orbit-fault`, `~/.ssh/config`의 `Host orbit-fault` | 계정마다 따로 만들어 astra에 각각 등록 | [io: 전용 키](io-setup.md#io-전용-키) |
+| astra `orbit-fault` 계정과 `authorized_keys` | astra `/var/lib/orbit-fault/.ssh/authorized_keys` | `restrict,from=,command=` (끝은 `io`·`runserver`) | [astra 등록](io-setup.md#astra-계정스크립트키-등록) |
+| 알림 감시 env | `/etc/orbit-loadtest/alert-watchdog.env` (root 0600) | 장애 채널 웹훅(끝에 `/slack` 없음) | [watchdog 환경 파일](../watchdog/README.md#환경-파일-비밀값) |
+| `orbit-query` 시스템 계정·설정 | `/etc/orbit-query/config.json` (orbit-query 0600, 같은 폴더에 astra 키·호스트 키·ES CA) | #107 자격증명 | [래퍼 계정과 설치](io-setup.md#래퍼-계정과-설치) |
+| 분석 계정 sudoers | `/etc/sudoers.d/orbit-query` (0440) | 래퍼 명령 하나만 | [래퍼 계정과 설치](io-setup.md#래퍼-계정과-설치) |
+
+## 3. 설치 순서
+
+각 단계의 → 기대 확인은 링크한 절에 있다.
+
+1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
+2. [ ] 인프라 장애 키와 astra 스크립트: astra 계정·스크립트·`authorized_keys`, 앱 계정 키 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다
+3. [ ] 실행 서버: 2절의 파일 6개 먼저 → 실행 파일·unit 설치 → `enable --now` ([설치](io-setup.md#설치))
+4. [ ] 실행 서버 자동 회차 자격증명: Vault CA, secret id, Edge 토큰, `-vault-role-id` ([자동 회차 자격증명](io-setup.md#자동-회차-자격증명)). 로그에 `auto_round=true`
+5. [ ] 실행 서버 인프라 장애 키: 키 만들기 → astra에 `command=".../orbit-fault.sh runserver"`로 등록 → `-fault-host` ([실행 서버 키](io-setup.md#실행-서버-키)). 로그에 `infra_faults=true`
+6. [ ] 합격 기준 파일 `criteria.json`과 `-criteria-file` ([실행 서버](io-setup.md#실행-서버-orbit-runserver)). 값은 [기준 시험](#기준선-순서) 뒤에 정하므로 처음에는 두지 않아도 된다(모든 항목 판정 보류)
+7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드")
+8. [ ] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io))
+9. [ ] 조회 래퍼: #107 자격증명 발급 뒤 계정·설정·sudoers, astra 강제 명령 ([조회 래퍼](io-setup.md#조회-래퍼-orbit-query-분석-계정))
+10. [ ] 일정: `schedule.json`·`fleet-layout.json`·기준 시험·계획 폴더 → `-schedule-file` ([일정](io-setup.md#일정)). 잔잔함 기준·안전 한도는 기준 시험 뒤 정하므로 마지막에 한다
+
+`runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 한 줄에 이어 적는다. 같은 변수가 두 번 있으면 마지막 줄만 쓰인다.
+
+## 4. 기능별 실환경 확인
+
+### 기준선 순서
+
+1. 접속 주소 고정(#94)을 먼저 확인한다. 경로가 바뀌므로 **경로를 바꾼 뒤 첫 시험이 새 기준선**이다. 그 전 시험과 비교하지 않는다 (#117)
+2. 새 기준선에서 기준 시험(일정 부하)을 돌린 뒤 합격 기준·잔잔함 기준·안전 한도 값을 정한다([5절](#5-아직-정하지-않은-값)) (#136, #138)
+3. 값을 넣은 뒤 일정·상시 시험을 켠다
+
+### 접속 주소 고정 (#94)
+
+- [ ] io에서 fw 바깥 VIP 443으로 체크인·매니페스트·다운로드가 인증서 오류 없이 된다 ([3절](io-setup.md#3-env-파일)의 `curl --resolve`) (#117)
+- [ ] 차량 컨테이너 `/etc/hosts`에 ota·cdn이 VIP로 들어갔다 (#117)
+- [ ] 적용 전후 fw 연결 추적 수를 비교한다. 부하 중 차량 연결 수만큼 늘어난다 (#117)
+
+### 캠페인 정리 (#112, #120)
+
+- [ ] io·실제 OTA 서버에서 ACTIVE 캠페인을 지우면 비활성으로 바뀐 뒤 지워지고, 받는 중·설치 중 차량 수 알림이 맞다 (#116)
+- [ ] 서버가 진행 중 캠페인 삭제를 409로 거부하도록 바뀐 뒤에도 시험 정리가 끝까지 된다 (#116)
+- [ ] 지운 뒤 `campaigns-deleted-*.csv`에 집계 값이 남는다 (#116)
+
+### 단계 진행 조건 (#100)
+
+- [ ] 12/14 실행에서 3단계가 어떤 경로로 시작됐는지 확인한다. 시나리오를 실행한 앱의 `scenario-run.json` 또는 io `~/.orbit-loadtest/scenario.json`을 본다. `N단계를 조건 무시하고 시작함`이 없으면 `진행 중에 겹쳐` 자동 시작이다 (#118)
+- [ ] 받는 중 차량이 있으면 다음 단계가 기다리고, 알림에 진행률이 보인다 (#118)
+- [ ] 강제 시작하면 기록에 진행률이 남는다 (#118)
+- [ ] 차량 일부를 멈춘 채로 켜진 차량이 다 받으면 단계가 끝난다 (#118)
+- [ ] 제한 시간이 지나면 단계가 끝나고 기록·핀에 남는다 (#118)
+
+### 업데이트 유실 집계 (#99)
+
+- [ ] 12/14 시험 자료(차량 결과 CSV + 서버 DB)로 돌려 AVANTE 유실 352건이 나온다 ([ha](../ha/README.md)) (#119)
+- [ ] 실제 DB VM에 `JUMP_HOST` 경유 ssh로 붙어 조회된다 (#119)
+
+### 일정 부하 (#95)
+
+- [ ] io 차량 2,000대, 간격 120초로 돌려 유지 구간 60분 동안 120초마다 한 묶음씩 캠페인이 시작된다 (#123)
+- [ ] Grafana에 구간 핀 6개가 남는다 (#123)
+
+### 알림 경로 감시 (#111)
+
+- [ ] `--test-notify`로 장애 채널에 시험 메시지가 온다 (#125)
+- [ ] metric VM(또는 `prometheus-alertmanager`)을 멈추면 3~4분 뒤 "알림 경로가 끊겼습니다", 되살리면 "복구되었습니다"가 온다 ([끝에서 끝까지 확인](../watchdog/README.md#끝에서-끝까지-확인-완료-기준)) (#125)
+- [ ] 장애 시험 구간을 마감하면 구간 리포트에 `구간에 울린 알림` 절과 시각이 들어간다. Grafana `uid prometheus`가 규칙을 평가하는 Prometheus여서 `ALERTS`가 있다는 전제다 (#125)
+
+### 인프라 장애 스크립트 (#96)
+
+[인프라 장애 키 확인](io-setup.md#확인-2) 절차로 본다.
+
+- [ ] io에서 전용 키로 `ssh orbit-fault infra.service-stop rp-cdn-2:nginx`를 부르면 실행되고, `fault.log`와 journal에 남는다 (#127)
+- [ ] 같은 키로 셸, 목록 밖 명령, 포트 전달이 거부된다 (#127)
+- [ ] astra에서 이 키로 io에 접속할 수 없다 (#127)
+
+### 관리 앱 인프라 장애 (#97)
+
+- [ ] 앱 직접 실행(실행 서버 사용 꺼짐)으로 "rp-cdn-1 VM 60초 종료"를 넣으면 VM이 꺼졌다가 60초 뒤 켜지고 핀이 남는다. 직접 실행은 기다리는 동안 앱을 닫으면 복구가 불리지 않는다. 앱을 닫아도 되는 경로는 실행 서버 모드다(#98) (#133)
+
+### 조회 래퍼 (#115)
+
+#107 자격증명 발급 뒤 [확인](io-setup.md#확인-1) 절차로 본다.
+
+- [ ] 분석 계정에서 Grafana·로그 검색·`kubectl get pods`가 되고, IP는 VM 이름으로, 토큰은 가려져 나온다 (#129)
+- [ ] 분석 계정으로 `/etc/orbit-query/config.json`을 읽거나 `sudo -u orbit-query`로 다른 명령을 부르면 거부되고, `curl`·`kubectl`을 직접 불러도 조회되지 않는다 (#129)
+- [ ] astra 강제 명령(`orbit-query-astra`) 등록 (#107) (#129)
+
+### 실행 서버 (#102, #113)
+
+- [ ] 설치·`systemctl enable --now` 뒤 `/v1/health`가 응답한다 (#130)
+- [ ] 작업을 넣고 노트북(터널)을 끊었다 다시 붙어도 시나리오가 끝까지 돌고 핀·보고서가 남는다 (#130)
+- [ ] 실행 중 두 번째 작업이 기다리다 앞 작업 뒤에 시작한다 (#130)
+- [ ] `kill -9`로 죽이면 systemd가 다시 띄우고 진행 중 작업을 이어 간다 (#130)
+- [ ] 실제 io 현황과 Grafana로 시나리오를 한 번 돌린다 (#121)
+
+### 관리 앱 실행 서버 모드 (#103)
+
+- [ ] health에 `api` 필드가 있는 실행 서버에 실제 터널로 붙는다 (#134)
+- [ ] 두 노트북에서 같은 실행의 진행이 보이고, 한쪽에서 일시 중지하면 다른 쪽에도 반영된다(최대 5초 + 서버 15초) (#134)
+- [ ] 앱을 닫아도 실행이 멈추지 않는다 (#134)
+- [ ] Windows OpenSSH에서 `ssh -N -L` 터널이 열린다 (#134)
+- [ ] 확인이 끝나면 `실행 서버 사용` 기본값을 켤지 정한다 (#134)
+
+### 자동 회차 (#104)
+
+- [ ] 자동 회차 1회: 사람 로그인 없이 실제 Vault(Transit `firmware-signing`)로 서명·공개 키 확인·등록·캠페인 시작, 차량이 서명 검증을 통과해 설치 (#121, #135)
+- [ ] AppRole 토큰으로 `vault read secret/orbit/...`(다른 경로)가 거부된다 (#135)
+- [ ] 자동 회차를 연달아 2회: 두 번째도 차량이 기준 버전에서 시작하고 같은 버전 펌웨어를 다시 등록할 수 있다 (#135)
+- [ ] 정리 단계(펌웨어 삭제, 캠페인 정리, 서버 차량 기록 삭제)가 실제 OTA 서버에서 끝까지 된다 (#121, #135)
+- [ ] 정리 후 Edge에서 같은 경로를 받았을 때 옛 파일이 아니다(`X-Cache-Status`, sha256) (#135)
+
+### 보고서·판정 (#106)
+
+- [ ] 회차가 끝나고 5분 안에 작업 폴더에 보고서 파일이, Discord에 판정 요약이 온다 (#136)
+- [ ] Grafana 서비스 계정 토큰에 데이터 소스 조회 권한이 있다 (#136)
+- [ ] `kube_pod_container_info`의 `image` label이 Prometheus까지 와 보고서에 server·Edge 이미지가 적힌다 (#136)
+
+### 인프라 장애 자동 복구 (#98)
+
+- [ ] systemd 자격증명 폴더의 키 파일 권한을 ssh가 받아 준다 (#137)
+- [ ] 앱(실행 서버 모드)에서 장애를 넣고 아무것도 하지 않아도(앱 종료 포함) 정한 시간 뒤 원래대로 돌아온다 (#137)
+- [ ] 회차가 끝나면 `faults.csv`·`faults.md`가 나오고, 그 시각이 Grafana 핀 4개와 같다 (#137)
+- [ ] `orbit_vip_owner`의 `pair` label 값이 catalog 쌍 이름(`fw`, `rp-core`, `rp-ota`, `rp-cdn`)과 같다 (#137)
+- [ ] `kube_deployment_status_replicas_available`의 `cluster` label이 `ota-main` 같은 이름이다 (#137)
+- [ ] VM 장애 뒤 VIP 주인이 넣기 전으로 돌아온다. rp 쪽 keepalived가 nopreempt면 10분 뒤 복구 실패로 막히므로 확인한다 (#137)
+
+### 일정과 안전장치 (#105)
+
+- [ ] `schedule.json`·`fleet-layout.json`·계획·기준 시나리오 폴더를 두고 `-schedule-file`로 다시 시작하면 `GET /v1/schedule`에 다음 실행 시각이 나온다 (#138)
+- [ ] 실제 묶음 전환: 다른 묶음 2,000대 끄기 → 쓰는 묶음 켜기 → 모두 `IDLE` 대기 (#128, #138)
+- [ ] 휴지 시작·끝 핀이 남는다 (#138)
+- [ ] 중지 파일을 두면 돌던 회차만 끝나고 새 회차를 시작하지 않는다 (#138)
+- [ ] 회차 제한 시간을 넘으면 캠페인을 비활성으로 바꾸고 정리 순서대로 이어 간다 (#138)
+- [ ] 회차 장애를 넣고 자동 복구 끝까지 기다린 뒤 정리한다 (#138)
+
+### 상시 시험 복구 (#110)
+
+#108(Claude 호출)과 #139(같은 복구 다시 받기)가 들어간 뒤 확인한다.
+
+- [ ] nginx를 멈추고 자동 복구가 서비스를 돌려놓지 못하면, 10분 뒤 복구 요청이 만들어져 실행되고 핀(`[RECOVERY]`)과 보고서에 남는다 (#132)
+
+### 시나리오 장애 (#101)
+
+- [ ] 실행 서버에서 장애 3개짜리 시나리오를 두 번 돌려, 두 회차 모두 같은 단계 기준 시각에 핀 4개(`인프라 장애 넣음`·`감지됨`·`복구 시작`·`복구 끝`)가 남는다 (#140)
+- [ ] 앱 직접 실행으로 같은 시나리오를 돌려, 넣을 때 핀과 길이 뒤 되돌리기가 된다 (#140)
+- [ ] 기준 시험 시나리오(유지 20·35·50분 장애)를 일정으로 돌려, 회차 보고서 장애 기록지에 세 장애가 들어간다 (#140)
+
+## 5. 아직 정하지 않은 값
+
+기준 시험을 돌려 본 뒤 정한다. 정해지기 전에는 저장소에 값을 두지 않는다.
+
+| 값 | 넣는 곳 | 정하기 전 동작 |
+| --- | --- | --- |
+| 합격 기준(복구 시간, 오류율, 응답 시간 p95·p99, 유실 건수) | io `/etc/orbit-loadtest/criteria.json` (`-criteria-file`) | 빠진 항목은 판정 보류 (#136) |
+| 잔잔함 기준(파드 수 최소, VIP 제자리, DB 연결 평소 수준 등) | `schedule.json`의 `settle` | 형식은 `app/internal/schedule/testdata/schedule.json`(값은 예시) (#138) |
+| 안전 한도(차량 수, 장애 길이, 펌웨어 크기, 동시 캠페인 수, `phases` 등) | `schedule.json`의 `limits` | 정하지 않은 한도는 넘은 것으로 봐서 회차를 시작하지 않음 (#122, #138) |
+| 휴지·제한 시간·묶음 전환 대기, 상시 시험 연속 상한·신규 줄이기 값 | `schedule.json`의 `restMinutes`·`roundTimeoutMinutes`·`fleetSwitchMinutes`, `standing.maxConsecutive`·`trialVehicles`·`trialFaultSeconds` | 휴지 기본 10분 (#128, #138) |
+| 차량 묶음 구성(차종 안 HW 버전·공장·시작 버전, 띄우기 설정) | io `/etc/orbit-loadtest/fleet-layout.json` (`layoutFile`), 형식은 `app/internal/fleetlayout/testdata/layout.json` | (#128) |
+| 차종 5개 묶음의 차종 이름(SONATA·AVANTE·GRANDEUR·TUCSON·CASPER 400대씩), 장애 길이 범위(60~300초) | `app/internal/catalog/seed.json` (임시값) | 정해지면 `seed.json`만 고침 (#122) |
+| fw 바깥 VIP 주소 | 앱 `설정 > 실행 환경 > 접속 주소 고정`, 실행 서버 `-pinned-address` | 비우면 io 이름 풀이 결과(rp 서비스 VIP)를 씀 (#117) |
+| Vault AppRole 출발 주소 제한, secret id 교체 주기 | orbit-infrastructure `ansible/roles/vault` | (#135) |
