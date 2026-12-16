@@ -73,10 +73,39 @@ func (f *jobFleet) Status(context.Context) (fleet.Snapshot, error) {
 
 func (f *jobFleet) BatchFlowLogs(context.Context, string) ([]fleet.LogLine, error) { return nil, nil }
 
+func (f *jobFleet) BatchSpec(context.Context, string) (fleet.Spec, error) { return fleet.Spec{}, nil }
+
+// notices는 보낸 판정 알림을 모은다.
+type notices struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (n *notices) send(_ context.Context, text string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.texts = append(n.texts, text)
+	return nil
+}
+
+func (n *notices) all() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.texts...)
+}
+
 func newExecutor(o *jobOTA, f *jobFleet) *ScenarioExecutor {
+	return newExecutorNotify(o, f, nil)
+}
+
+func newExecutorNotify(o *jobOTA, f *jobFleet, n *notices) *ScenarioExecutor {
+	r := &Reporter{Fleet: f, Stats: o, Dir: "/var/lib/orbit-runserver"}
+	if n != nil {
+		r.Notify = n.send
+	}
 	return &ScenarioExecutor{
-		Deps:  ScenarioDeps{OTA: o, Snapshot: f.Status},
-		Fleet: f, Every: 10 * time.Millisecond,
+		Deps:    ScenarioDeps{OTA: o, Snapshot: f.Status},
+		Reports: r, Every: 10 * time.Millisecond,
 	}
 }
 
@@ -116,8 +145,8 @@ func savedState(t *testing.T, q *runqueue.Queue, id int64) scenario.State {
 }
 
 func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
-	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
-	q, err := runqueue.Open(t.TempDir(), newExecutor(o, f))
+	o, f, sent := &jobOTA{}, &jobFleet{version: "1.0.0"}, &notices{}
+	q, err := runqueue.Open(t.TempDir(), newExecutorNotify(o, f, sent))
 	require.NoError(t, err)
 	stop := runQueue(q)
 	defer stop()
@@ -135,10 +164,22 @@ func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
 	assert.Contains(t, string(md), "캠페인 #1")
 	_, err = q.File(j.ID, ReportCSVFile)
 	assert.NoError(t, err)
+	verdict, err := q.File(j.ID, VerdictFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(verdict), "## 판정: 판정 보류")
+	assert.Contains(t, string(verdict), "| #1 | 0 | 0 | 0 | 0 | 0 | 0 |", "이 회차 캠페인의 유실을 통계 API와 맞춘다")
+	_, err = q.File(j.ID, VerdictJSONFile)
+	assert.NoError(t, err)
+	_, err = q.File(j.ID, RangeFile)
+	assert.ErrorIs(t, err, runqueue.ErrNotFound, "Grafana 토큰이 없으면 구간 리포트를 남기지 않는다")
 	log, err := q.Log(j.ID)
 	require.NoError(t, err)
 	assert.Contains(t, string(log), "시나리오 시작")
 	assert.Contains(t, string(log), "시나리오 완료")
+	assert.Contains(t, string(log), "보고서 저장 · 판정 판정 보류")
+	require.Len(t, sent.all(), 1)
+	assert.Contains(t, sent.all()[0], "**[판정 보류]** 회차 1 · runserver")
+	assert.Contains(t, sent.all()[0], "보고서: /var/lib/orbit-runserver/1")
 }
 
 func TestScenarioJobResumesAfterRestartWithoutRegisteringAgain(t *testing.T) {

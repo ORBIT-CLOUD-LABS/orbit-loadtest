@@ -1,0 +1,114 @@
+package runserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// reportGrafana는 지표는 이미지·요청 수만, annotation은 태그별 목록을 준다.
+type reportGrafana struct {
+	items map[string][]grafana.Item
+}
+
+func (g reportGrafana) PromInstant(_ context.Context, q string, _ time.Time) ([]grafana.PromSample, error) {
+	switch {
+	case strings.Contains(q, "kube_pod_container_info"):
+		return []grafana.PromSample{{Metric: map[string]string{"namespace": "ota", "container": "orbit-server", "image": "ghcr.io/orbit/server:1.4.0"}, Value: 1}}, nil
+	case strings.Contains(q, `status=~"5.."`):
+		return []grafana.PromSample{{Value: 50}}, nil
+	case strings.Contains(q, "sum(increase(http_server_requests_seconds_count"):
+		return []grafana.PromSample{{Value: 1000}}, nil
+	}
+	return nil, nil
+}
+
+func (g reportGrafana) Msearch(context.Context, string, []any) ([]json.RawMessage, error) {
+	return nil, errors.New("로그 없음")
+}
+
+func (g reportGrafana) List(_ context.Context, tag string, _ int) ([]grafana.Item, error) {
+	return g.items[tag], nil
+}
+
+type specFleet struct{ jobFleet }
+
+func (f *specFleet) Status(context.Context) (fleet.Snapshot, error) {
+	return fleet.Snapshot{Batches: []fleet.BatchSummary{{Name: "b1", Total: 200}, {Name: "b2", Total: 100}}}, nil
+}
+
+func (f *specFleet) BatchSpec(_ context.Context, batch string) (fleet.Spec, error) {
+	if batch == "b1" {
+		return fleet.Spec{AgentVersion: "0.9.1"}, nil
+	}
+	return fleet.Spec{}, errors.New("컨테이너 없음")
+}
+
+func TestReporterWrite(t *testing.T) {
+	start := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	g := reportGrafana{items: map[string][]grafana.Item{
+		launchTag: {
+			{Time: start.Add(-2 * time.Hour).UnixMilli(), Text: "b1 200대 · 접속 주소 192.168.100.102 (접속 주소 고정)"},
+			{Time: start.Add(-48 * time.Hour).UnixMilli(), Text: "너무 옛 띄우기"},
+		},
+		pinTag: {{Time: start.Add(time.Minute).UnixMilli(), Text: "단계 1 시작"}},
+	}}
+	errRate := 1.0
+	var sent []string
+	p := &Reporter{
+		Fleet: &specFleet{}, Grafana: g, GrafanaURL: "http://grafana", Stats: &fakeScenarioOTA{},
+		Criteria:   runreport.Criteria{ErrorRatePercent: &errRate},
+		AgentImage: "ghcr.io/orbit/agent", Access: "접속 주소 고정 192.168.100.102", Dir: "/var/lib/orbit-runserver",
+		Notify: func(_ context.Context, text string) error { sent = append(sent, text); return nil },
+		Now:    func() time.Time { return end.Add(time.Minute) },
+	}
+	st := scenario.State{File: "canary.scenario", Scenario: scenario.Scenario{Title: "카나리"}, StartedAt: start}
+	files := map[string]string{}
+	rep, err := p.Write(context.Background(), runqueue.Job{ID: 7}, st, end, func(name string, data []byte) error {
+		files[name] = string(data)
+		return nil
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{VerdictFile, VerdictJSONFile, RangeFile, ReportFile, ReportCSVFile}, rep.Files)
+	for _, name := range rep.Files {
+		assert.Contains(t, files, name)
+	}
+	assert.Equal(t, runreport.Fail, rep.Verdict.Outcome, "오류율 5%는 기준 1%를 넘는다")
+	assert.Equal(t, start, rep.Range.From)
+	assert.Equal(t, end, rep.Range.To)
+
+	v := files[VerdictFile]
+	assert.Contains(t, v, "# 회차 7 판정: 카나리")
+	assert.Contains(t, v, "| 차량 수 (io) | 300대 |")
+	assert.Contains(t, v, "| 묶음 b1 | 200대 · agent ghcr.io/orbit/agent:0.9.1 |")
+	assert.Contains(t, v, "| 묶음 b2 | 100대 · agent 읽지 못함 |")
+	assert.Contains(t, v, "| server 이미지 | orbit-server ghcr.io/orbit/server:1.4.0 |")
+	assert.Contains(t, v, "| 유실 건수 | 미정 | 재지 못함 | 재지 못함 | 등록한 캠페인 없음 |")
+	assert.NotContains(t, v, "너무 옛 띄우기")
+	assert.NotContains(t, v, "192.168.100.102", "보고서는 가림 필터를 거친다")
+	assert.Contains(t, files[RangeFile], "단계 1 시작")
+	assert.Contains(t, files[RangeFile], "## 시험 조건")
+
+	var back runreport.Report
+	require.NoError(t, json.Unmarshal([]byte(files[VerdictJSONFile]), &back))
+	assert.Equal(t, int64(7), back.RunID)
+
+	require.NoError(t, p.Send(context.Background(), rep))
+	require.Len(t, sent, 1)
+	assert.Contains(t, sent[0], "**[불합격]** 회차 7 · 카나리\n걸린 기준: 오류율 5.00% (기준 1.00%)")
+	assert.Contains(t, sent[0], "보고서: /var/lib/orbit-runserver/7")
+	assert.NotContains(t, sent[0], "192.168.100.102")
+}

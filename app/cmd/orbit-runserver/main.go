@@ -18,11 +18,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/discord"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
 )
@@ -43,6 +45,8 @@ type options struct {
 	envFile          string
 	pinnedAddress    string
 	images           fleet.Images
+	criteriaFile     string
+	discordFile      string
 	showVersion      bool
 }
 
@@ -61,6 +65,8 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.images.Agent, "agent-image", def.AgentImage, "태그 없는 차량 에이전트 이미지")
 	fs.StringVar(&o.images.DockerCLI, "docker-cli-image", def.DockerCLIImage, "볼륨 읽기·타이머에 쓰는 docker CLI 이미지")
 	fs.StringVar(&o.images.Netshoot, "netshoot-image", def.NetshootImage, "장애 주입(tc)에 쓰는 이미지")
+	fs.StringVar(&o.criteriaFile, "criteria-file", "", "합격 기준 파일(JSON). 비면 모든 항목이 기준 미정이라 판정 보류다")
+	fs.StringVar(&o.discordFile, "discord-webhook-file", "", "회차 판정 요약을 보낼 Discord 웹훅 URL 파일. 비면 보내지 않는다")
 	fs.BoolVar(&o.showVersion, "version", false, "버전을 찍고 끝낸다")
 	if err := fs.Parse(args); err != nil || o.showVersion {
 		return o, err
@@ -101,6 +107,14 @@ func readSecret(path string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
+// accessText는 보고서 시험 조건에 적는 접속 경로다. 고정 주소에 따라 fw 주소 변환을 거치는지가 달라진다.
+func accessText(pinned string) string {
+	if pinned == "" {
+		return "접속 주소 고정 안 함 (io에서 푼 주소)"
+	}
+	return "접속 주소 고정 " + pinned
+}
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("실행 서버 종료", "err", err)
@@ -132,11 +146,32 @@ func run() error {
 		return fmt.Errorf("Grafana 토큰 읽기: %w", err)
 	}
 	cfg := runserver.Config{OTAURL: o.otaURL, OTAAdminToken: otaToken, GrafanaURL: o.grafanaURL, GrafanaToken: grafanaToken}
+	criteria, err := runreport.LoadCriteria(o.criteriaFile)
+	if err != nil {
+		return err
+	}
+	webhook, err := readSecret(o.discordFile)
+	if err != nil {
+		return fmt.Errorf("Discord 웹훅 URL 읽기: %w", err)
+	}
 
 	// io 안에서 돌므로 SSH 없이 docker를 바로 부른다.
 	runner := remote.Local{}
 	m := &fleet.Manager{Runner: runner, Images: o.images, EnvFile: o.envFile, PinnedAddress: o.pinnedAddress}
-	executor := &runserver.ScenarioExecutor{Deps: runserver.NewScenarioDeps(cfg, m.Status), Fleet: m, GrafanaURL: o.grafanaURL}
+	reports := &runserver.Reporter{
+		Fleet: m, GrafanaURL: o.grafanaURL, Criteria: criteria,
+		AgentImage: o.images.Agent, Access: accessText(o.pinnedAddress), Dir: o.dataDir,
+	}
+	if g, ok := cfg.Grafana(); ok {
+		reports.Grafana = g
+	}
+	if c, err := cfg.OTA(); err == nil {
+		reports.Stats = c
+	}
+	if webhook != "" {
+		reports.Notify = discord.Webhook{URL: webhook}.Send
+	}
+	executor := &runserver.ScenarioExecutor{Deps: runserver.NewScenarioDeps(cfg, m.Status), Reports: reports}
 	q, err := runqueue.Open(o.dataDir, executor)
 	if err != nil {
 		return fmt.Errorf("작업 폴더 열기: %w", err)
@@ -157,7 +192,8 @@ func run() error {
 	go func() { served <- srv.Serve(ln) }()
 	queued := make(chan struct{})
 	go func() { q.Run(ctx); close(queued) }()
-	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "")
+	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "",
+		"criteria", o.criteriaFile, "discord", webhook != "")
 
 	select {
 	case <-ctx.Done():
