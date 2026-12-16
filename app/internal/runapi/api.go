@@ -16,6 +16,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
@@ -39,10 +40,19 @@ type FleetStatus interface {
 	StatusParts(ctx context.Context, parts []string) (fleet.Snapshot, error)
 }
 
+// ReportBuilder는 끝난 작업의 보고서를 다시 만든다. (*runserver.Reporter)가 채운다.
+type ReportBuilder interface {
+	Rebuild(ctx context.Context, q *runqueue.Queue, id int64) (runreport.Report, error)
+}
+
+// reportTimeout은 보고서 다시 만들기(지표·로그·통계 조회)에 쓰는 시간이다.
+const reportTimeout = 10 * time.Minute
+
 // Server는 API 처리기다.
 type Server struct {
 	Queue   *runqueue.Queue
 	Control Controller
+	Reports ReportBuilder
 	Fleet   FleetStatus
 	Faults  faults.Injector
 	// Version은 실행 서버 버전이다. 앱이 맞는 서버인지 볼 때 쓴다.
@@ -60,6 +70,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/jobs/{id}/log", s.jobFile(s.Queue.Log, "text/plain; charset=utf-8"))
 	mux.HandleFunc("GET /v1/jobs/{id}/report", s.jobFile(s.queueFile(runserver.ReportFile), "text/markdown; charset=utf-8"))
 	mux.HandleFunc("GET /v1/jobs/{id}/report.csv", s.jobFile(s.queueFile(runserver.ReportCSVFile), "text/csv; charset=utf-8"))
+	mux.HandleFunc("GET /v1/jobs/{id}/verdict", s.jobFile(s.queueFile(runserver.VerdictFile), "text/markdown; charset=utf-8"))
+	mux.HandleFunc("GET /v1/jobs/{id}/verdict.json", s.jobFile(s.queueFile(runserver.VerdictJSONFile), "application/json"))
+	mux.HandleFunc("GET /v1/jobs/{id}/range", s.jobFile(s.queueFile(runserver.RangeFile), "text/markdown; charset=utf-8"))
+	mux.HandleFunc("POST /v1/jobs/{id}/report", s.rebuildReport)
 	mux.HandleFunc("POST /v1/jobs/{id}/pause", s.control(func(ctx context.Context, _ *http.Request) error { return s.Control.Pause(ctx) }))
 	mux.HandleFunc("POST /v1/jobs/{id}/resume", s.control(func(ctx context.Context, _ *http.Request) error { return s.Control.Resume(ctx) }))
 	mux.HandleFunc("POST /v1/jobs/{id}/next", s.control(func(ctx context.Context, r *http.Request) error {
@@ -156,6 +170,25 @@ func (s *Server) cancelJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, j)
+}
+
+// rebuildReport는 끝난 작업의 보고서를 같은 작업 ID로 다시 만들고 판정을 돌려준다.
+func (s *Server) rebuildReport(w http.ResponseWriter, r *http.Request) {
+	id, ok := jobID(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), reportTimeout)
+	defer cancel()
+	rep, err := s.Reports.Rebuild(ctx, s.Queue, id)
+	switch {
+	case errors.Is(err, runserver.ErrJobNotFinished), errors.Is(err, runserver.ErrNoState):
+		writeError(w, http.StatusConflict, err)
+	case err != nil:
+		writeQueueError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, rep)
+	}
 }
 
 func (s *Server) queueFile(name string) func(int64) ([]byte, error) {

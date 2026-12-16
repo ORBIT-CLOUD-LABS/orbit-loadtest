@@ -14,6 +14,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 	"github.com/stretchr/testify/assert"
@@ -48,6 +49,21 @@ func (c *fakeControl) StartNext(_ context.Context, force bool) error {
 		c.calls = append(c.calls, "next")
 	}
 	return nil
+}
+
+// fakeReports는 끝난 작업이면 판정 보고서를 다시 만든 것처럼 verdict.md를 쓴다.
+type fakeReports struct{}
+
+func (fakeReports) Rebuild(_ context.Context, q *runqueue.Queue, id int64) (runreport.Report, error) {
+	j, err := q.Job(id)
+	if err != nil {
+		return runreport.Report{}, err
+	}
+	if !j.Finished() {
+		return runreport.Report{}, runserver.ErrJobNotFinished
+	}
+	rep := runreport.Report{RunID: id, Verdict: runreport.Verdict{Outcome: runreport.Hold}}
+	return rep, q.WriteFile(id, runserver.VerdictFile, []byte("# 다시 만든 판정"))
 }
 
 type fakeFleet struct{}
@@ -86,7 +102,7 @@ func newFixture(t *testing.T) *fixture {
 	done := make(chan struct{})
 	go func() { q.Run(ctx); close(done) }()
 	c, r := &fakeControl{}, &fakeRunner{}
-	s := &Server{Queue: q, Control: c, Fleet: fakeFleet{}, Faults: faults.Injector{Runner: r, Netshoot: "netshoot"}, Version: "1.2.3"}
+	s := &Server{Queue: q, Control: c, Reports: fakeReports{}, Fleet: fakeFleet{}, Faults: faults.Injector{Runner: r, Netshoot: "netshoot"}, Version: "1.2.3"}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); cancel(); <-done })
 	return &fixture{srv: srv, exec: h, queue: q, control: c, runner: r}
@@ -198,6 +214,21 @@ func TestJobLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	assert.Contains(t, string(b), "큐에 넣음")
 	assert.Contains(t, string(b), "끝 · done")
+
+	res, _ = f.do(t, "POST", "/v1/jobs/2/report", nil)
+	assert.Equal(t, http.StatusConflict, res.StatusCode, "돌고 있는 작업은 보고서를 다시 만들지 않는다")
+	res, _ = f.do(t, "POST", "/v1/jobs/99/report", nil)
+	assert.Equal(t, http.StatusNotFound, res.StatusCode)
+	res, b = f.do(t, "POST", "/v1/jobs/1/report", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	var rep runreport.Report
+	require.NoError(t, json.Unmarshal(b, &rep))
+	assert.Equal(t, runreport.Hold, rep.Verdict.Outcome)
+	res, b = f.do(t, "GET", "/v1/jobs/1/verdict", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "# 다시 만든 판정", string(b))
+	res, _ = f.do(t, "GET", "/v1/jobs/1/range", nil)
+	assert.Equal(t, http.StatusNotFound, res.StatusCode)
 
 	res, _ = f.do(t, "POST", "/v1/jobs/1/cancel", nil)
 	assert.Equal(t, http.StatusConflict, res.StatusCode, "끝난 작업은 취소할 수 없다")

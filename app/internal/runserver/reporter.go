@@ -3,6 +3,7 @@ package runserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strconv"
@@ -164,6 +165,37 @@ func (p *Reporter) Send(ctx context.Context, rep runreport.Report) error {
 		return nil
 	}
 	return p.Notify(ctx, redact.Default().String(rep.Summary()))
+}
+
+// ErrJobNotFinished는 끝나지 않은 작업의 보고서를 다시 만들려 할 때다.
+var ErrJobNotFinished = errors.New("끝나지 않은 작업은 보고서를 다시 만들 수 없습니다")
+
+// ErrNoState는 시작 전에 끝나 실행 상태가 없는 작업의 보고서를 만들려 할 때다.
+var ErrNoState = errors.New("실행 상태가 없는 작업(시작 전에 끝남)은 보고서를 만들 수 없습니다")
+
+// Rebuild는 끝난 작업의 보고서를 같은 작업 ID(RUN_ID)로 다시 만들어 덮어쓴다. 구간은 실행 시작부터
+// 작업이 끝난 시각까지라 처음 만들 때와 거의 같다. 차량 현황·업데이트 기록은 지금 io에서 다시 읽는다.
+// 알림은 보내지 않는다.
+func (p *Reporter) Rebuild(ctx context.Context, q *runqueue.Queue, id int64) (runreport.Report, error) {
+	job, err := q.Job(id)
+	if err != nil {
+		return runreport.Report{}, err
+	}
+	if !job.Finished() {
+		return runreport.Report{}, ErrJobNotFinished
+	}
+	raw, err := q.State(id)
+	if errors.Is(err, runqueue.ErrNotFound) {
+		return runreport.Report{}, ErrNoState
+	}
+	if err != nil {
+		return runreport.Report{}, err
+	}
+	var st scenario.State
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return runreport.Report{}, fmt.Errorf("실행 상태 읽기 실패: %w", err)
+	}
+	return p.Write(ctx, job, st, job.EndedAt, func(name string, data []byte) error { return q.WriteFile(id, name, data) })
 }
 
 // pinsIn은 from~to 안에 찍힌 annotation을 시각 순으로 고른다(목록은 최근 것부터다).

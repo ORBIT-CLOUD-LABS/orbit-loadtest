@@ -146,7 +146,8 @@ func savedState(t *testing.T, q *runqueue.Queue, id int64) scenario.State {
 
 func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
 	o, f, sent := &jobOTA{}, &jobFleet{version: "1.0.0"}, &notices{}
-	q, err := runqueue.Open(t.TempDir(), newExecutorNotify(o, f, sent))
+	e := newExecutorNotify(o, f, sent)
+	q, err := runqueue.Open(t.TempDir(), e)
 	require.NoError(t, err)
 	stop := runQueue(q)
 	defer stop()
@@ -180,6 +181,35 @@ func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
 	require.Len(t, sent.all(), 1)
 	assert.Contains(t, sent.all()[0], "**[판정 보류]** 회차 1 · runserver")
 	assert.Contains(t, sent.all()[0], "보고서: /var/lib/orbit-runserver/1")
+
+	// 같은 작업 ID로 다시 만든다. 구간은 처음과 같고 알림은 다시 보내지 않는다.
+	first := savedState(t, q, j.ID).StartedAt
+	done, _ := q.Job(j.ID)
+	rep, err := e.Reports.Rebuild(context.Background(), q, j.ID)
+	require.NoError(t, err)
+	assert.Equal(t, j.ID, rep.RunID)
+	assert.True(t, rep.Range.From.Equal(first))
+	assert.True(t, rep.Range.To.Equal(done.EndedAt))
+	_, err = q.File(j.ID, VerdictFile)
+	assert.NoError(t, err)
+	assert.Len(t, sent.all(), 1)
+}
+
+func TestRebuildRefusesUnfinishedJob(t *testing.T) {
+	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
+	e := newExecutor(o, f)
+	q, err := runqueue.Open(t.TempDir(), e)
+	require.NoError(t, err)
+	stop := runQueue(q)
+	defer stop()
+
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { n, _ := o.counts(); return n == 1 }, 5*time.Second, 10*time.Millisecond)
+	_, err = e.Reports.Rebuild(context.Background(), q, j.ID)
+	assert.ErrorIs(t, err, ErrJobNotFinished)
+	_, err = e.Reports.Rebuild(context.Background(), q, 99)
+	assert.ErrorIs(t, err, runqueue.ErrNotFound)
 }
 
 func TestScenarioJobResumesAfterRestartWithoutRegisteringAgain(t *testing.T) {

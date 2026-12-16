@@ -250,6 +250,21 @@ func (q *Queue) File(id int64, name string) ([]byte, error) {
 	return b, err
 }
 
+// WriteFile은 끝난 작업의 결과 파일(보고서)을 다시 쓴다. 돌고 있는 작업은 Run.WriteFile로 쓴다.
+func (q *Queue) WriteFile(id int64, name string, data []byte) error {
+	if err := checkName(name); err != nil {
+		return err
+	}
+	j, err := q.Job(id)
+	if err != nil {
+		return err
+	}
+	if !j.Finished() {
+		return fmt.Errorf("작업 %d은 아직 끝나지 않았습니다", id)
+	}
+	return q.store.writeFile(id, name, data)
+}
+
 // checkName은 작업 폴더 밖이나 작업 정보(job.json)를 가리키지 않는 파일 이름인지 본다.
 func checkName(name string) error {
 	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") || name == jobFile {
