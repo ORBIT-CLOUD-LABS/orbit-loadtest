@@ -29,6 +29,8 @@ type SteadyState struct {
 	// Campaigns는 시작한 캠페인이다. 시작 순서대로다.
 	Campaigns []SteadyCampaign `json:"campaigns"`
 	PinsSent  []bool           `json:"pinsSent"`
+	// FaultsSent는 유지 구간 장애마다 때가 되어 처리했는지(넣었거나 건너뜀)다.
+	FaultsSent []bool `json:"faultsSent,omitempty"`
 	// 켜진 대상 차량 수, 꺼진 대상 차량 수, 받는 중(다운로드·설치) 차량 수다.
 	Total    int `json:"total"`
 	Off      int `json:"off"`
@@ -57,6 +59,7 @@ func (st *SteadyState) clone() *SteadyState {
 	c.Sections = slices.Clone(st.Sections)
 	c.Campaigns = slices.Clone(st.Campaigns)
 	c.PinsSent = slices.Clone(st.PinsSent)
+	c.FaultsSent = slices.Clone(st.FaultsSent)
 	c.ByModel = slices.Clone(st.ByModel)
 	return &c
 }
@@ -90,6 +93,7 @@ func (r *Runner) startSteady(ctx context.Context, now time.Time) error {
 		},
 	}
 	st.PinsSent = make([]bool, len(st.pins()))
+	st.FaultsSent = make([]bool, len(cfg.Faults))
 	r.st.Steady = st
 	r.logf("일정 부하 · 간격 %d초 · 올리기 %d분 · 유지 %d분 · 내리기 %d분 · 캠페인 %d개 예정", cfg.IntervalSeconds, cfg.RampUpMinutes, cfg.HoldMinutes, cfg.RampDownMinutes, st.Planned)
 	return r.launchSteady(ctx, now)
