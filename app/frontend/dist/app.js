@@ -1819,8 +1819,12 @@ async function refreshInfra() {
   infraServer = v.server;
   $("#infra-recover").hidden = v.server;
   $("#infra-export").hidden = !v.server;
-  if (!v.server) { $("#infra-warn").hidden = true; return; }
-  if (v.error) { $("#infra-warn").hidden = true; return faultLog(`인프라 장애 상태: ${v.error}`, true); }
+  if (!v.server) { $("#infra-warn").hidden = true; $("#infra-apply").disabled = false; return; }
+  if (v.error) {
+    // 잠깐 못 붙은 것일 수 있다. 진행 중이던 장애의 복구 실패를 놓치지 않게 다시 읽는다.
+    if (Object.values(infraSeen).some((s) => !["done", "failed", "rejected"].includes(s.state))) infraTimer = setTimeout(refreshInfra, infraPollMs);
+    return faultLog(`인프라 장애 상태: ${v.error}`, true);
+  }
   (v.recent || []).slice().reverse().forEach(noteInfraChange);
   const b = v.blocked;
   $("#infra-warn").hidden = !b;

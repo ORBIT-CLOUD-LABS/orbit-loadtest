@@ -110,8 +110,8 @@ type InfraFaultView struct {
 	// Error는 실행 서버에 붙지 못했거나 서버가 인프라 장애를 받지 않는 이유다.
 	Error string `json:"error,omitempty"`
 	// Active는 진행 중인 장애, Blocked는 복구에 실패해 다음 장애를 막고 있는 장애다.
-	Active  *faultrun.Record `json:"active,omitempty"`
-	Blocked *faultrun.Record `json:"blocked,omitempty"`
+	Active  *faultrun.Record  `json:"active,omitempty"`
+	Blocked *faultrun.Record  `json:"blocked,omitempty"`
 	Recent  []faultrun.Record `json:"recent"`
 }
 

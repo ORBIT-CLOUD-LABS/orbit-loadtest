@@ -295,6 +295,50 @@ func TestOpenResumesUnfinishedFault(t *testing.T) {
 	assert.Equal(t, int64(4), rec.ID)
 }
 
+func TestRecoveringRejectedByScriptIsTreatedAsRecovered(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, save(dir, []Record{{
+		ID: 1, Part: "infra.vm-poweroff", Recovery: "recovery.vm-start", Kind: "VM 강제 종료", Target: "rp-cdn-1",
+		Label: "VM 강제 종료 rp-cdn-1 60초", DurationSec: 60, State: StateRecovering,
+	}}))
+	w := &world{recoverErr: exitErr(t, 2)}
+	m := &Manager{Injector: w, Dir: dir, Poll: time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, m.Open(ctx))
+
+	rec := wait(t, m, 1)
+	assert.Equal(t, StateDone, rec.State, rec.Error)
+	assert.Contains(t, rec.RecoveryOutput, "이미 되돌린 것으로 봄")
+}
+
+func TestOpenInjectingRecoversOnlyIfScriptWasCalled(t *testing.T) {
+	for _, called := range []bool{false, true} {
+		t.Run(fmt.Sprint("called=", called), func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, save(dir, []Record{{
+				ID: 1, Part: "infra.vm-poweroff", Recovery: "recovery.vm-start", Kind: "VM 강제 종료", Target: "rp-cdn-1",
+				Label: "VM 강제 종료 rp-cdn-1 60초", DurationSec: 60, State: StateInjecting, Called: called,
+			}}))
+			w := &world{}
+			m := &Manager{Injector: w, Dir: dir, Poll: time.Millisecond}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			require.NoError(t, m.Open(ctx))
+
+			rec := wait(t, m, 1)
+			if called {
+				assert.Equal(t, StateDone, rec.State, rec.Error)
+				assert.Equal(t, []string{"recovery.vm-start"}, w.Calls())
+				return
+			}
+			assert.Equal(t, StateRejected, rec.State)
+			assert.Empty(t, w.Calls(), "부르지 않은 장애는 되돌리지 않는다")
+			assert.Nil(t, m.Status().Blocked)
+		})
+	}
+}
+
 func TestWithoutSignalsRecoveredIsRecoveryEnd(t *testing.T) {
 	w, p := &world{}, &pins{}
 	m := newManager(t, w, p)

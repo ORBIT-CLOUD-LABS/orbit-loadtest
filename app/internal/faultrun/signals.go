@@ -25,8 +25,20 @@ type Snapshot struct {
 func (s Snapshot) Empty() bool { return len(s.VIP) == 0 && len(s.Pods) == 0 }
 
 // Changed는 base(넣기 전)와 비교해 장애가 보이는지다. VIP 주인이 바뀌었거나 파드가 줄었으면 참이다.
-// 부하로 파드가 늘어나는 것(HPA)은 장애로 보지 않는다.
-func (s Snapshot) Changed(base Snapshot) bool { return s.diff(base) != "" }
+// 부하로 파드가 늘어나는 것(HPA)은 장애로 보지 않는다. 지금 읽히지 않는 신호(수집 공백)는 비교하지 않는다.
+func (s Snapshot) Changed(base Snapshot) bool {
+	for pair, was := range base.VIP {
+		if now, ok := s.VIP[pair]; ok && now != was {
+			return true
+		}
+	}
+	for d, was := range base.Pods {
+		if now, ok := s.Pods[d]; ok && now < was {
+			return true
+		}
+	}
+	return false
+}
 
 // Restored는 base(넣기 전)로 돌아왔는지다. VIP 주인이 같고 파드가 넣기 전 수 이상이면 참이다.
 // 넣기 전에 있던 신호가 지금 읽히지 않으면 돌아오지 않은 것으로 본다.

@@ -31,18 +31,25 @@ func Measure(ctx context.Context, src rangereport.Source, r rangereport.Range, f
 
 // faultRecovery는 장애 기록지에서 복구 시작부터 원래대로 돌아오기까지 가장 오래 걸린 장애의 시간이다
 // (FaultRecord.RecoverSeconds, 정해 둔 장애 길이는 빠진다). 복구하지 못한 장애는 구간 끝까지 잰 Open 값이다.
+// 구간 끝에 아직 길이를 기다리던(복구 예정 시각 전) 장애는 복구할 때가 아니었으므로 재지 않는다.
 func faultRecovery(faults []FaultRecord, end time.Time) Value {
 	var worst Value
-	for i, f := range faults {
+	found := false
+	for _, f := range faults {
 		v := Value{Note: f.Name + " 복구 시작~복구 끝 (장애 기록지)"}
 		if s, ok := f.RecoverSeconds(); ok {
 			v.V = s
+		} else if f.RecoveryStarted.IsZero() && end.Before(f.RecoverAt) {
+			continue
 		} else {
 			v.V, v.Open = end.Sub(f.recoveryFrom()).Seconds(), true
 		}
-		if i == 0 || worse(v, worst) {
-			worst = v
+		if !found || worse(v, worst) {
+			worst, found = v, true
 		}
+	}
+	if !found {
+		return failed("구간 끝까지 복구할 때가 된 장애 없음 (장애 기록지)")
 	}
 	return worst
 }

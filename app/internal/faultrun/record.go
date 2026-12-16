@@ -51,6 +51,9 @@ type Record struct {
 	Label       string `json:"label"`
 	DurationSec int    `json:"durationSec"`
 	State       State  `json:"state"`
+	// Called는 장애 스크립트를 부르기 직전에 참이 된다. 넣는 중(StateInjecting)에 꺼졌을 때 이것이 거짓이면
+	// 스크립트를 부르지 않은 것이라 되돌리지 않는다(다른 호출이 넣은 장애를 되돌리지 않게).
+	Called bool `json:"called,omitempty"`
 
 	Injected        time.Time `json:"injected,omitzero"`
 	Detected        time.Time `json:"detected,omitzero"`
@@ -83,7 +86,8 @@ func (r Record) Sheet() runreport.FaultRecord {
 	return runreport.FaultRecord{
 		RunID: r.RunID, Name: r.Label, Kind: r.Kind, Target: r.Target,
 		Injected: r.Injected, Detected: r.Detected, RecoveryStarted: r.RecoveryStarted, Recovered: r.Recovered,
-		Note: note,
+		RecoverAt: r.RecoverAt,
+		Note:      note,
 	}
 }
 

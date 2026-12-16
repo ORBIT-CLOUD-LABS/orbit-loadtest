@@ -120,7 +120,7 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 	} else {
 		baseline = &s
 	}
-	m.update(id, func(r *Record) { r.Baseline, r.Note = baseline, note })
+	m.update(id, func(r *Record) { r.Baseline, r.Note, r.Called = baseline, note, true })
 
 	out, err := m.Injector.StartInfra(ctx, f)
 	now := m.now()
@@ -196,6 +196,14 @@ func (m *Manager) drive(id int64) {
 		m.fail(id, "목록에 없는 장애라 되돌리지 못함: "+err.Error())
 		return
 	}
+	if rec.State == StateInjecting && !rec.Called {
+		// 장애 스크립트를 부르기 전(넣기 전 신호 읽기 중)에 서버가 꺼졌다. 들어가지 않았으므로 되돌리지 않는다.
+		m.update(id, func(r *Record) {
+			r.State = StateRejected
+			r.Note = joinNote(r.Note, "장애 스크립트를 부르기 전에 실행 서버가 꺼져 넣지 않음")
+		})
+		return
+	}
 	if rec.State == StateInjecting {
 		// 넣는 도중 서버가 꺼졌다. 들어갔는지 몰라 바로 되돌린다(복구 짝은 여러 번 불러도 같다).
 		now := m.now()
@@ -234,6 +242,11 @@ func (m *Manager) drive(id int64) {
 		cancel()
 		if ctx.Err() != nil {
 			return // 서버가 끝나는 중이다. 다시 뜨면 복구 짝을 다시 부른다.
+		}
+		if err != nil && faults.IsRejected(err) {
+			// 장애 스크립트에 이 장애의 상태가 없다(이미 되돌렸음: 다시 복구·복구 뒤 재시작). 원래대로 돌아오기를 기다린다.
+			out = joinNote(out, "장애 스크립트가 거부함(이미 되돌린 것으로 봄): "+err.Error())
+			err = nil
 		}
 		if err != nil {
 			m.update(id, func(r *Record) { r.RecoveryOutput = out })
@@ -297,6 +310,9 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 			return
 		default:
 			last = s.diff(*rec.Baseline)
+		}
+		if ctx.Err() != nil {
+			return // 서버가 끝나는 중이다. 다시 뜨면 다시 기다린다.
 		}
 		if !at.Before(deadline) {
 			m.fail(id, fmt.Sprintf("%s 뒤 %s 안에 원래대로 돌아오지 않음: %s", f.Recovery.Name, settle, last))

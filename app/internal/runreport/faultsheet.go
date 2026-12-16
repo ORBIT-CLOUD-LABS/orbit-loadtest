@@ -24,6 +24,8 @@ type FaultRecord struct {
 	// RecoveryStarted는 복구 짝을 부른 시각, Recovered는 감지 신호가 넣기 전으로 돌아온 시각이다.
 	RecoveryStarted time.Time `json:"recoveryStarted,omitzero"`
 	Recovered       time.Time `json:"recovered,omitzero"`
+	// RecoverAt은 복구 짝을 부를 예정 시각(넣은 시각 + 길이)이다. 표에는 적지 않고 복구 시간 판정에만 쓴다.
+	RecoverAt time.Time `json:"recoverAt,omitzero"`
 	// Note는 감지 신호를 읽지 못했거나 복구가 실패한 이유다.
 	Note string `json:"note,omitempty"`
 }
@@ -46,10 +48,13 @@ func (f FaultRecord) RecoverSeconds() (float64, bool) {
 }
 
 func (f FaultRecord) recoveryFrom() time.Time {
-	if f.RecoveryStarted.IsZero() {
-		return f.Injected
+	switch {
+	case !f.RecoveryStarted.IsZero():
+		return f.RecoveryStarted
+	case !f.RecoverAt.IsZero():
+		return f.RecoverAt
 	}
-	return f.RecoveryStarted
+	return f.Injected
 }
 
 // faultSheetHeader는 기록지 표의 열이다. CSV와 Markdown이 같다.

@@ -142,4 +142,11 @@ func TestMeasureFaultRecovery(t *testing.T) {
 	v = Measure(context.Background(), src, r, faults)[MetricRecovery]
 	assert.True(t, v.Open, "복구하지 못한 장애가 있으면 그것을 쓴다")
 	assert.Equal(t, 60.0, v.V)
+
+	// 구간 끝에 아직 길이를 기다리던 장애는 재지 않는다
+	waiting := []FaultRecord{{Name: "VM 강제 종료", Injected: r.To.Add(-time.Minute), RecoverAt: r.To.Add(4 * time.Minute)}}
+	v = Measure(context.Background(), src, r, waiting)[MetricRecovery]
+	assert.NotEmpty(t, v.Err)
+	v = Measure(context.Background(), src, r, append(waiting, faults[0]))[MetricRecovery]
+	assert.Equal(t, Value{V: 180, Note: "서버 파드 종료 복구 시작~복구 끝 (장애 기록지)"}, v)
 }
