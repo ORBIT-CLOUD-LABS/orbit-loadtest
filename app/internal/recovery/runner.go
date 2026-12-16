@@ -91,7 +91,8 @@ type Outcome struct {
 	Err error
 }
 
-// Run은 회차 하나의 복구 흐름이다. ctx가 끝나면 그 오류를 돌려주고, 그 밖의 결과는 Outcome으로 돌려준다.
+// Run은 회차 하나의 복구 흐름이다. ctx가 끝나면 그 오류를 돌려주고(일정은 멈추지 않는다. 복구를 실행한 뒤라면
+// 보고서·개선 대상 줄은 남긴 Outcome도 함께 돌려준다), 그 밖의 결과는 Outcome으로 돌려준다.
 func (r Runner) Run(ctx context.Context, round Round) (Outcome, error) {
 	if r.Config.Wait <= 0 || r.Config.Poll <= 0 {
 		return Outcome{}, errors.New("기다릴 시간과 확인 간격이 정해지지 않았습니다")
@@ -108,6 +109,9 @@ func (r Runner) Run(ctx context.Context, round Round) (Outcome, error) {
 
 	open, err := r.Cluster.OpenCampaigns(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return Outcome{}, ctx.Err()
+		}
 		return r.stop(ctx, out, fmt.Sprintf("%s 안에 돌아오지 않았고(%s), 남은 캠페인을 읽지 못했습니다: %v", r.Config.Wait, unsettled, err)), nil
 	}
 	cands := Candidates(round, open)
@@ -130,10 +134,17 @@ func (r Runner) Run(ctx context.Context, round Round) (Outcome, error) {
 	recovered, result := false, ""
 	if err := r.execute(ctx, round, d, &out); err != nil {
 		result = fmt.Sprintf("실행 실패: %v", err)
+		if ctx.Err() != nil {
+			// 복구가 반쯤 실행됐을 수 있으니 흔적은 남기고, 일정은 멈추지 않는다.
+			r.record(context.WithoutCancel(ctx), round, d, result, &out)
+			return out, ctx.Err()
+		}
 	} else {
 		after, err := r.waitSettled(ctx)
 		if err != nil {
-			return Outcome{}, err
+			// 복구는 실행했으니 보고서·개선 대상 줄은 남긴다.
+			r.record(context.WithoutCancel(ctx), round, d, fmt.Sprintf("복구 뒤 확인 중 멈춤: %v", err), &out)
+			return out, err
 		}
 		recovered, result = after == "", "돌아옴"
 		if !recovered {
