@@ -36,6 +36,8 @@ type InfraKind struct {
 	Name         string `json:"name"`
 	Targets      string `json:"targets"`
 	RecoveryName string `json:"recoveryName"`
+	// Recovery는 복구 짝 부품 ID다. 시나리오 장애 항목(catalog.Step.Recovery)을 화면에서 만들 때 쓴다.
+	Recovery string `json:"recovery"`
 	// Timed는 길이를 받는지다. 받지 않으면(파드 강제 삭제) 넣자마자 복구(준비 기다리기)를 부른다.
 	Timed bool `json:"timed"`
 }
@@ -62,7 +64,7 @@ func Options() InfraOptions {
 		rec, _ := catalog.FindPart(p.Recovery)
 		o.Kinds = append(o.Kinds, InfraKind{
 			ID: p.ID, Name: p.Name, Targets: string(p.Targets),
-			RecoveryName: rec.Name, Timed: timed(p),
+			RecoveryName: rec.Name, Recovery: p.Recovery, Timed: timed(p),
 		})
 	}
 	for _, t := range catalog.Targets() {

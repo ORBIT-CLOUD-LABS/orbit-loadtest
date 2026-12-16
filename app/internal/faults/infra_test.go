@@ -40,6 +40,7 @@ func TestOptionsComeFromCatalog(t *testing.T) {
 		assert.Equal(t, catalog.PartInfraFault, p.Kind)
 		rec, _ := catalog.FindPart(p.Recovery)
 		assert.Equal(t, rec.Name, k.RecoveryName)
+		assert.Equal(t, p.Recovery, k.Recovery)
 	}
 	assert.Contains(t, ids, "infra.vm-poweroff")
 	assert.Len(t, o.Targets, len(catalog.Targets()))
