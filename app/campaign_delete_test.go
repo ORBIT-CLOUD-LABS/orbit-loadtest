@@ -113,6 +113,17 @@ func TestCleanupCampaignsReportsConflict(t *testing.T) {
 	assert.Contains(t, res[0].Error, "진행 중인 캠페인")
 }
 
+func TestCleanupCampaignsKeepsDeactivationWhenInFlightFails(t *testing.T) {
+	f := &fakeCampaigns{list: []ota.Campaign{{CampaignID: 1, Status: ota.StatusActive}}}
+	failing := func() (map[int64]InFlight, error) { return nil, errors.New("ssh") }
+	res, err := cleanupCampaigns(context.Background(), f, []int64{1}, failing, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"status 1 INACTIVE"}, f.calls)
+	assert.True(t, res[0].Deactivated)
+	assert.False(t, res[0].Deleted)
+	assert.Contains(t, res[0].Error, "io 차량 현황")
+}
+
 func TestCleanupCampaignsMissingCampaign(t *testing.T) {
 	f := &fakeCampaigns{}
 	res, err := cleanupCampaigns(context.Background(), f, []int64{9}, noInFlight, false)

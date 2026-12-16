@@ -113,6 +113,11 @@ func (a *App) DeleteServerCampaigns(ids []int64, force bool) (CampaignCleanup, e
 	if err != nil {
 		return CampaignCleanup{}, err
 	}
+	// 집계 CSV는 지운 뒤에 쓰므로, 쓸 폴더를 먼저 확인해 지우고 나서 집계를 잃지 않게 한다.
+	dir := expandHome(a.config().ReportDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return CampaignCleanup{}, fmt.Errorf("결과 저장 폴더를 쓸 수 없어 지우지 않았습니다: %w", err)
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	res, err := cleanupCampaigns(ctx, c, ids, a.campaignInFlight, force)
@@ -120,7 +125,7 @@ func (a *App) DeleteServerCampaigns(ids []int64, force bool) (CampaignCleanup, e
 		return CampaignCleanup{}, err
 	}
 	out := CampaignCleanup{Results: res}
-	if out.StatsFile, err = writeCampaignStats(expandHome(a.config().ReportDir), res, time.Now()); err != nil {
+	if out.StatsFile, err = writeCampaignStats(dir, res, time.Now()); err != nil {
 		out.StatsError = fmt.Sprint(err)
 	}
 	return out, nil
@@ -178,7 +183,13 @@ func cleanupCampaigns(ctx context.Context, c campaignAdmin, ids []int64, inFligh
 	}
 	flights, err := inFlight()
 	if err != nil {
-		return nil, err
+		// 이미 비활성으로 바꾼 캠페인이 있을 수 있으므로 결과를 버리지 않고 지우지 않은 이유만 남긴다.
+		for i := range out {
+			if out[i].Error == "" {
+				out[i].Error = "io 차량 현황을 읽지 못해 지우지 않았습니다: " + fmt.Sprint(err)
+			}
+		}
+		return out, nil
 	}
 	for i := range out {
 		d := &out[i]
@@ -221,7 +232,7 @@ func deleteCampaignError(err error) string {
 	return fmt.Sprint(err)
 }
 
-// writeCampaignStats는 지운 캠페인의 지우기 직전 서버 집계를 dir/campaigns-deleted-<시각>.csv에 쓴다.
+// writeCampaignStats는 지운 캠페인의 지우기 직전 서버 집계를 dir/campaigns-deleted-<시각>.csv에 쓴다. dir은 있어야 한다.
 // 지운 것이 없으면 쓰지 않고 빈 경로를 돌려준다.
 func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (string, error) {
 	rows := [][]string{{"campaign_id", "name", "status_before", "target_vehicles", "succeeded", "failed", "in_progress", "downloading", "installing", "failure_reasons", "deleted_at"}}
@@ -244,9 +255,6 @@ func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (strin
 	}
 	if len(rows) == 1 {
 		return "", nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
 	}
 	path := filepath.Join(dir, "campaigns-deleted-"+now.Format("20060102-150405")+".csv")
 	f, err := os.Create(path)
