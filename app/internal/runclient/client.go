@@ -17,6 +17,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
 // RemoteAddr는 io에서 본 실행 서버 주소다(orbit-runserver -listen 기본값).
@@ -149,11 +150,11 @@ func (c *Client) DismissInfra(ctx context.Context) (faultrun.Record, error) {
 	return r, err
 }
 
-// InfraSheet는 장애 기록지 표 전체다. ext는 "csv" 또는 "md"다.
-func (c *Client) InfraSheet(ctx context.Context, ext string) ([]byte, error) {
-	var b bytes.Buffer
-	err := c.do(ctx, http.MethodGet, "/v1/infra-faults/sheet."+ext, nil, &b)
-	return b.Bytes(), err
+// InfraSheet는 장애 기록지 전체(넣은 순서)다. 표는 runreport.FaultSheetCSV·FaultSheetMarkdown으로 만든다.
+func (c *Client) InfraSheet(ctx context.Context) ([]runreport.FaultRecord, error) {
+	var recs []runreport.FaultRecord
+	err := c.do(ctx, http.MethodGet, "/v1/infra-faults/sheet", nil, &recs)
+	return recs, err
 }
 
 func jobPath(id int64, suffix string) string {
@@ -191,13 +192,6 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, res.Body)
-		return nil
-	}
-	if w, ok := out.(io.Writer); ok {
-		// 표·보고서 파일은 JSON이 아니라 본문 그대로 받는다.
-		if _, err := io.Copy(w, res.Body); err != nil {
-			return fmt.Errorf("실행 서버 응답 읽기 실패: %w", err)
-		}
 		return nil
 	}
 	if err := json.NewDecoder(res.Body).Decode(out); err != nil {

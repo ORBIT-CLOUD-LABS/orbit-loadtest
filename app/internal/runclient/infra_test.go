@@ -44,9 +44,11 @@ func TestInjectInfraRecoversOnServer(t *testing.T) {
 	assert.Nil(t, st.Active)
 	require.Len(t, st.Recent, 1)
 
-	csv, err := c.InfraSheet(ctx, "csv")
+	sheet, err := c.InfraSheet(ctx)
 	require.NoError(t, err)
-	assert.Contains(t, string(csv), "-,서비스 멈춤,rp-cdn-2:nginx,")
+	require.Len(t, sheet, 1)
+	assert.Equal(t, "rp-cdn-2:nginx", sheet[0].Target)
+	assert.False(t, sheet[0].Recovered.IsZero())
 
 	_, err = c.RetryInfra(ctx)
 	var apiErr *APIError

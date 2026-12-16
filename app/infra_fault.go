@@ -15,6 +15,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runclient"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
 // ---- 인프라 장애 ----
@@ -109,22 +110,22 @@ type InfraFaultView struct {
 	Server bool `json:"server"`
 	// Error는 실행 서버에 붙지 못했거나 서버가 인프라 장애를 받지 않는 이유다.
 	Error string `json:"error,omitempty"`
-	// Active는 진행 중인 장애, Blocked는 복구에 실패해 다음 장애를 막고 있는 장애다.
-	Active  *faultrun.Record  `json:"active,omitempty"`
-	Blocked *faultrun.Record  `json:"blocked,omitempty"`
-	Recent  []faultrun.Record `json:"recent"`
+	// Status는 진행 중인 장애(active), 복구에 실패해 다음 장애를 막고 있는 장애(blocked), 최근 기록이다.
+	faultrun.Status
 }
 
 // InfraFaultView는 실행 서버의 인프라 장애 진행과 막힘을 읽는다. 화면이 주기적으로 불러 단계 변화와
 // 복구 실패를 기록·경고한다.
 func (a *App) InfraFaultView() InfraFaultView {
-	v := InfraFaultView{Server: a.config().UseRunServer, Recent: []faultrun.Record{}}
+	v := InfraFaultView{Server: a.config().UseRunServer, Status: faultrun.Status{Recent: []faultrun.Record{}}}
 	if !v.Server {
 		return v
 	}
 	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
 		st, err := cl.InfraStatus(ctx)
-		v.Active, v.Blocked, v.Recent = st.Active, st.Blocked, st.Recent
+		if err == nil {
+			v.Status = st
+		}
 		return err
 	})
 	if err != nil {
@@ -207,18 +208,6 @@ func (a *App) ExportInfraSheet() (string, error) {
 	if !a.config().UseRunServer {
 		return "", errors.New("장애 기록지는 실행 서버 모드에서만 남습니다. 설정에서 '실행 서버 사용'을 켜 주십시오")
 	}
-	var csv, md []byte
-	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
-		var err error
-		if csv, err = cl.InfraSheet(ctx, "csv"); err != nil {
-			return err
-		}
-		md, err = cl.InfraSheet(ctx, "md")
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
 	dst, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:           "장애 기록지 저장",
 		DefaultFilename: "infra-faults-" + time.Now().Format("0102-1504") + ".csv",
@@ -227,11 +216,25 @@ func (a *App) ExportInfraSheet() (string, error) {
 	if err != nil || dst == "" {
 		return "", err
 	}
-	dst = strings.TrimSuffix(dst, ".csv")
-	if err := os.WriteFile(dst+".csv", csv, 0o644); err != nil {
+	var sheet []runreport.FaultRecord
+	err = a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
+		var err error
+		sheet, err = cl.InfraSheet(ctx)
+		return err
+	})
+	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(dst+".md", append([]byte("# 장애 기록지\n\n"), md...), 0o644); err != nil {
+	csv, err := runreport.FaultSheetCSV(sheet, time.Local)
+	if err != nil {
+		return "", err
+	}
+	dst = strings.TrimSuffix(dst, ".csv")
+	if err := os.WriteFile(dst+".csv", []byte(csv), 0o644); err != nil {
+		return "", err
+	}
+	md := "# 장애 기록지\n\n" + runreport.FaultSheetMarkdown(sheet, time.Local)
+	if err := os.WriteFile(dst+".md", []byte(md), 0o644); err != nil {
 		return "", err
 	}
 	return dst + ".csv", nil

@@ -1797,7 +1797,7 @@ async function loadInfraOptions() {
 
 // 실행 서버의 인프라 장애 진행을 읽는다. 진행 중이면 infraPollMs마다 다시 읽고, 단계가 바뀌면 기록에 남긴다.
 const infraPollMs = 5000;
-var infraSeen = {}, infraTimer = null, infraServer = false;
+var infraSeen = {}, infraTimer = null, infraServer = false, infraActive = false;
 const infraStepText = { injected: "넣음 · 길이 기다림", recovering: "복구 시작", settling: "복구 짝 끝 · 원래대로 돌아오기 기다림" };
 function infraTime(t) { return t ? new Date(t).toLocaleTimeString() : "-"; }
 function infraSecs(from, to) { return from && to ? `${Math.round((new Date(to) - new Date(from)) / 1000)}초` : "-"; }
@@ -1822,15 +1822,16 @@ async function refreshInfra() {
   if (!v.server) { $("#infra-warn").hidden = true; $("#infra-apply").disabled = false; return; }
   if (v.error) {
     // 잠깐 못 붙은 것일 수 있다. 진행 중이던 장애의 복구 실패를 놓치지 않게 다시 읽는다.
-    if (Object.values(infraSeen).some((s) => !["done", "failed", "rejected"].includes(s.state))) infraTimer = setTimeout(refreshInfra, infraPollMs);
+    if (infraActive) infraTimer = setTimeout(refreshInfra, infraPollMs);
     return faultLog(`인프라 장애 상태: ${v.error}`, true);
   }
   (v.recent || []).slice().reverse().forEach(noteInfraChange);
   const b = v.blocked;
   $("#infra-warn").hidden = !b;
   if (b) $("#infra-warn-text").textContent = `${b.label}: ${b.error}`;
-  $("#infra-apply").disabled = !!(b || v.active);
-  if (v.active) infraTimer = setTimeout(refreshInfra, infraPollMs);
+  infraActive = !!v.active;
+  $("#infra-apply").disabled = !!(b || infraActive);
+  if (infraActive) infraTimer = setTimeout(refreshInfra, infraPollMs);
 }
 function infraKind() { return infraOpts.kinds.find((k) => k.id === $("#infra-kind").value); }
 function renderInfraTargets() {

@@ -250,7 +250,7 @@ ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
 | `POST /v1/infra-faults` | 인프라 장애 넣기. 본문 `{"owner": "<이름>", "part": "infra.vm-poweroff", "target": "rp-cdn-1", "durationSec": 60}`. 넣기만 기다리고 202로 기록을 돌려준다. 길이 뒤 복구·감지·핀은 서버가 이어 간다. 앞 장애가 끝나지 않았거나 복구 실패로 막혀 있으면 409 |
 | `GET /v1/infra-faults` | 진행 중인 장애(`active`), 복구 실패로 다음 장애를 막고 있는 장애(`blocked`), 최근 기록 20개 |
 | `POST /v1/infra-faults/retry`, `/dismiss` | 복구 실패한 장애의 복구 짝 다시 부르기, 손으로 되돌린 뒤 막힘 풀기 |
-| `GET /v1/infra-faults/sheet.csv`, `/sheet.md` | 장애 기록지 전체(회차 밖에서 넣은 장애 포함) |
+| `GET /v1/infra-faults/sheet`, `/sheet.csv`, `/sheet.md` | 장애 기록지 전체(회차 밖에서 넣은 장애 포함). JSON, CSV, Markdown 표 |
 | `GET /v1/jobs/{id}/faults.csv`, `/faults.md` | 그 회차의 장애 기록지 |
 
 ```bash

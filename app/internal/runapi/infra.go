@@ -43,6 +43,9 @@ func (s *Server) infraRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/infra-faults/dismiss", s.withInfra(func(w http.ResponseWriter, _ *http.Request) {
 		writeResolve(w, http.StatusOK)(s.Infra.Dismiss())
 	}))
+	mux.HandleFunc("GET /v1/infra-faults/sheet", s.withInfra(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, s.Infra.Sheet(time.Time{}, time.Time{}))
+	}))
 	mux.HandleFunc("GET /v1/infra-faults/sheet.csv", s.withInfra(func(w http.ResponseWriter, _ *http.Request) {
 		out, err := runreport.FaultSheetCSV(s.Infra.Sheet(time.Time{}, time.Time{}), time.Local)
 		if err != nil {

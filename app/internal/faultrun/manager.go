@@ -196,15 +196,15 @@ func (m *Manager) drive(id int64) {
 		m.fail(id, "목록에 없는 장애라 되돌리지 못함: "+err.Error())
 		return
 	}
-	if rec.State == StateInjecting && !rec.Called {
-		// 장애 스크립트를 부르기 전(넣기 전 신호 읽기 중)에 서버가 꺼졌다. 들어가지 않았으므로 되돌리지 않는다.
-		m.update(id, func(r *Record) {
-			r.State = StateRejected
-			r.Note = joinNote(r.Note, "장애 스크립트를 부르기 전에 실행 서버가 꺼져 넣지 않음")
-		})
-		return
-	}
 	if rec.State == StateInjecting {
+		if !rec.Called {
+			// 장애 스크립트를 부르기 전(넣기 전 신호 읽기 중)에 서버가 꺼졌다. 들어가지 않았으므로 되돌리지 않는다.
+			m.update(id, func(r *Record) {
+				r.State = StateRejected
+				r.Note = joinNote(r.Note, "장애 스크립트를 부르기 전에 실행 서버가 꺼져 넣지 않음")
+			})
+			return
+		}
 		// 넣는 도중 서버가 꺼졌다. 들어갔는지 몰라 바로 되돌린다(복구 짝은 여러 번 불러도 같다).
 		now := m.now()
 		rec = m.update(id, func(r *Record) {
@@ -216,7 +216,8 @@ func (m *Manager) drive(id int64) {
 		})
 	}
 
-	// 감지는 복구가 끝날 때까지 따로 본다. 파드 강제 삭제처럼 바로 복구를 부르는 장애도 감지를 놓치지 않게 한다.
+	// 감지는 복구 짝이 끝날 때까지 따로 본다. 파드 강제 삭제처럼 바로 복구를 부르는 장애도 감지를 놓치지 않게
+	// 한다. 그 뒤로는 settle이 같은 조회로 감지도 본다.
 	dctx, stopDetect := context.WithCancel(ctx)
 	defer stopDetect()
 	if rec.Baseline != nil && rec.Detected.IsZero() {
@@ -256,6 +257,7 @@ func (m *Manager) drive(id int64) {
 		rec = m.update(id, func(r *Record) { r.State, r.RecoveryOutput = StateSettling, out })
 	}
 	if rec.State == StateSettling {
+		stopDetect()
 		m.settle(ctx, id, f)
 	}
 }
@@ -264,15 +266,7 @@ func (m *Manager) drive(id int64) {
 func (m *Manager) watchDetect(ctx context.Context, id int64, f faults.InfraFault, base Snapshot) {
 	for {
 		at := m.now()
-		if s, err := m.read(ctx, f); err == nil && s.Changed(base) {
-			rec := m.update(id, func(r *Record) {
-				if r.Detected.IsZero() {
-					r.Detected = at
-				}
-			})
-			if rec.Detected.Equal(at) {
-				m.pin(rec, f, "장애 감지됨", at)
-			}
+		if s, err := m.read(ctx, f); err == nil && m.markDetected(id, f, s, base, at) {
 			return
 		}
 		if !m.sleep(ctx, m.poll()) {
@@ -281,15 +275,34 @@ func (m *Manager) watchDetect(ctx context.Context, id int64, f faults.InfraFault
 	}
 }
 
+// markDetected는 s가 base와 달라졌으면 처음 한 번만 at을 감지로 적고 핀을 남긴다. 달라졌으면 참이다.
+func (m *Manager) markDetected(id int64, f faults.InfraFault, s, base Snapshot, at time.Time) bool {
+	if !s.Changed(base) {
+		return false
+	}
+	first := false
+	rec := m.update(id, func(r *Record) {
+		if r.Detected.IsZero() {
+			r.Detected, first = at, true
+		}
+	})
+	if first {
+		m.pin(rec, f, "장애 감지됨", at)
+	}
+	return true
+}
+
 // settle은 복구 짝이 끝난 뒤 감지 신호가 넣기 전으로 돌아오기를 기다린다. 돌아온 시각을 복구 끝으로
 // 적는다. 넣기 전 신호가 없으면 복구 짝이 끝난 시각을 복구 끝으로 적는다.
 func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	rec, _ := m.get(id)
-	// 끝 단계는 핀을 먼저 남긴다. 기록이 끝나면 기다리던 쪽(Wait)이 바로 다음으로 넘어가기 때문이다.
+	// 핀을 먼저 남긴다. 기록이 끝나면 기다리던 쪽(Wait)이 바로 다음으로 넘어가기 때문이다.
+	finish := func(at time.Time) {
+		m.pin(rec, f, "복구 끝", at)
+		m.update(id, func(r *Record) { r.State, r.Recovered = StateDone, at })
+	}
 	if rec.Baseline == nil {
-		now := m.now()
-		m.pin(rec, f, "복구 끝", now)
-		m.update(id, func(r *Record) { r.State, r.Recovered = StateDone, now })
+		finish(m.now())
 		return
 	}
 	settle := m.Settle
@@ -305,11 +318,11 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 		case err != nil:
 			last = "감지 신호를 읽지 못함: " + err.Error()
 		case s.Restored(*rec.Baseline):
-			m.pin(rec, f, "복구 끝", at)
-			m.update(id, func(r *Record) { r.State, r.Recovered = StateDone, at })
+			finish(at)
 			return
 		default:
 			last = s.diff(*rec.Baseline)
+			m.markDetected(id, f, s, *rec.Baseline, at)
 		}
 		if ctx.Err() != nil {
 			return // 서버가 끝나는 중이다. 다시 뜨면 다시 기다린다.
