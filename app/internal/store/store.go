@@ -37,6 +37,9 @@ type Config struct {
 	ScenarioDir string `json:"scenarioDir,omitempty"`
 	// DefaultMix는 띄우기 화면의 차량 분포 기본값이다.
 	DefaultMix []fleet.MixEntry `json:"defaultMix"`
+	// UseRunServer면 시나리오 실행·조작과 지연·손실 장애를 io 실행 서버(orbit-runserver)에 맡긴다.
+	// 끄면 예전처럼 앱 안에서 실행한다. 실행 서버로 옮겨 가는 동안 둘 다 쓸 수 있게 둔 설정이다.
+	UseRunServer bool `json:"useRunServer"`
 }
 
 // DefaultConfig는 처음 실행할 때 쓰는 값이다.

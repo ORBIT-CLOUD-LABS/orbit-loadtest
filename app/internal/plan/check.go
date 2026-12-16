@@ -227,11 +227,12 @@ func checkFaultChoice(st catalog.Step, fc FaultChoice) []string {
 			p = append(p, "대상을 받지 않습니다. 차량 장애는 값 vehicles로 차량 수를 고릅니다")
 		}
 	} else {
-		switch n := len(fc.Targets); {
+		// 목록 검사를 거치지 않은 항목이 와도 장애 스크립트가 받는 수(catalog.MaxInfraFaultTargets)를 넘지 않게 한다
+		switch n, limit := len(fc.Targets), min(st.MaxTargets, catalog.MaxInfraFaultTargets); {
 		case n == 0:
 			p = append(p, "대상을 고르지 않았습니다")
-		case n > st.MaxTargets:
-			p = append(p, fmt.Sprintf("대상은 %d개까지 고릅니다(%d개)", st.MaxTargets, n))
+		case n > limit:
+			p = append(p, fmt.Sprintf("대상은 %d개까지 고릅니다(%d개)", limit, n))
 		}
 		seen := map[string]bool{}
 		for _, t := range fc.Targets {
@@ -242,9 +243,6 @@ func checkFaultChoice(st catalog.Step, fc FaultChoice) []string {
 			if !slices.Contains(st.Targets, t) {
 				p = append(p, fmt.Sprintf("항목에 없는 대상 %s", t))
 			}
-		}
-		for _, pair := range catalog.PairConflicts(fc.Targets) {
-			p = append(p, fmt.Sprintf("같은 쌍(%s)의 Main과 Sub를 함께 내립니다", pair))
 		}
 	}
 	ranges := map[string][]catalog.Range{}

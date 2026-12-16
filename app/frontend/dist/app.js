@@ -25,7 +25,7 @@ osTextTree(document.body);
 
 // ---- 누른 버튼 처리 중 표시 ----
 // 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
-const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "ReportScopes", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
+const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "ReportScopes", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner", "RunServerView",
   "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "CheckClients", "ListPresets", "LastSpec", "LatestAgentVersion"]);
 // 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
 // 원래 버튼의 연장으로 보고 시각만 늦춘다.
@@ -134,7 +134,7 @@ function showTab(name) {
   $("#page-title").textContent = t.title;
   $("#campaign-seg").hidden = name !== "campaign";
   $("#head-launch").hidden = name !== "vehicles";
-  if (name === "faults") { updateFaultTarget(); if (!(vfCamps && vfCamps.length)) loadVerifyCampaigns(); }
+  if (name === "faults") { updateFaultTarget(); if (!(vfCamps && vfCamps.length)) loadVerifyCampaigns(); if (!infraOpts.kinds.length) loadInfraOptions(); }
   updatePageSub();
   hideHeatTip();
   $("main").scrollTop = 0;
@@ -1784,6 +1784,49 @@ $("#vf-apply").addEventListener("click", () => {
   });
 });
 
+// 인프라 장애: 종류·대상은 앱(catalog)이 준 목록만 고른다. 길이 뒤 복구까지 앱이 기다리고,
+// 진행 줄(넣음·핀·되돌림)은 이벤트로 받아 기록에 남긴다.
+var infraOpts = { kinds: [], targets: [] };
+async function loadInfraOptions() {
+  try { infraOpts = await api().InfraFaultOptions(); } catch (e) { faultLog(`인프라 장애 목록: ${errText(e)}`, true); return; }
+  $("#infra-kind").innerHTML = infraOpts.kinds.map((k) => `<option value="${esc(k.id)}">${esc(k.name)}</option>`).join("");
+  renderInfraTargets();
+}
+function infraKind() { return infraOpts.kinds.find((k) => k.id === $("#infra-kind").value); }
+function renderInfraTargets() {
+  const k = infraKind();
+  if (!k) return;
+  const keep = $("#infra-target").value;
+  $("#infra-target").innerHTML = infraOpts.targets.filter((t) => t.class === k.targets)
+    .map((t) => `<option value="${esc(t.name)}"${t.name === keep ? " selected" : ""}>${esc(t.name)}</option>`).join("");
+  $("#infra-duration").disabled = !k.timed;
+}
+$("#infra-kind").addEventListener("change", renderInfraTargets);
+$("#infra-apply").addEventListener("click", async () => {
+  const k = infraKind(), target = $("#infra-target").value;
+  if (!k || !target) return faultLog("인프라 장애: 종류와 대상을 골라 주십시오", true);
+  const sec = k.timed ? num("#infra-duration") : 0;
+  const label = `${k.name} ${target}${sec ? ` ${sec}초` : ""}`;
+  let impact;
+  try { impact = await api().InfraFaultImpact(k.id, target, sec); } catch (e) { return faultLog(`인프라 장애: ${errText(e)}`, true); }
+  if (!(await ask(`${impact}\n\n${label}를 넣을까요?`, "넣기"))) return;
+  const btn = $("#infra-apply");
+  btn.disabled = true;
+  faultLog(`인프라 장애 ${label}: 진행 중…`);
+  try { await api().InjectInfraFault(k.id, target, sec); } catch (e) { /* 오류 줄은 이벤트로 남는다 */ }
+  finally { btn.disabled = false; }
+});
+$("#infra-recover").addEventListener("click", async () => {
+  const k = infraKind(), target = $("#infra-target").value;
+  if (!k || !target) return;
+  if (!(await ask(`${target}에 ${k.recoveryName}을(를) 부를까요? 지금 장애의 복구 짝·대상이 아니면 스크립트가 거부합니다.`, "되돌리기"))) return;
+  try { faultLog(`인프라 ${k.recoveryName} ${target}: ${await api().RecoverInfraFault(k.id, target)}`); } catch (e) { faultLog(`인프라 ${k.recoveryName} ${target}: ${errText(e)}`, true); }
+});
+$("#infra-status").addEventListener("click", async () => {
+  try { faultLog(`인프라 지금 장애: ${(await api().InfraFaultStatus()).replace(/\n/g, " · ")}`); } catch (e) { faultLog(`인프라 지금 장애: ${errText(e)}`, true); }
+});
+window.runtime.EventsOn("infra-fault:log", (l) => faultLog(l.text, l.err));
+
 // 시나리오: 대상과 장애를 한 번에 정한다. 고르면 아래 칸에도 값이 채워져 손으로 바꿔 쓸 수 있다.
 const SCENARIOS = [
   { name: "불안정한 모바일망", desc: "무작위 30%에 지연 300±150ms, 손실 3%를 5분 동안 겁니다.",
@@ -2203,6 +2246,8 @@ async function loadSettings() {
   const m = c.defaultMix?.[0] || {};
   $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
   $("#fw-dir").value = c.firmwareDir || "";
+  $("#use-run-server").checked = !!c.useRunServer;
+  window.refreshRunServer?.();
   await showTokenState();
   await showAdminTokenState();
 }
@@ -2213,9 +2258,11 @@ $("#settings-save").addEventListener("click", async () => {
   const m = { percent: 100 };
   $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
   c.defaultMix = [m];
+  c.useRunServer = $("#use-run-server").checked;
   try {
     await api().SaveConfig(c);
     state.config = c;
+    window.refreshRunServer?.();
     startTimer();
     alertMsg("#settings-msg", "저장되었습니다");
   } catch (e) { alertMsg("#settings-msg", errText(e), true); }

@@ -236,7 +236,7 @@ func TestFleetAndHealth(t *testing.T) {
 	f := newFixture(t)
 	res, b := f.do(t, "GET", "/v1/health", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)
-	assert.JSONEq(t, `{"version":"1.2.3"}`, string(b))
+	assert.JSONEq(t, `{"version":"1.2.3","api":1}`, string(b))
 
 	res, b = f.do(t, "GET", "/v1/fleet", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)

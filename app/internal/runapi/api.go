@@ -23,8 +23,12 @@ import (
 // maxBody는 요청 본문 상한이다. 시나리오 파일 하나면 충분하다.
 const maxBody = 1 << 20
 
-// requestTimeout은 OTA 서버·io를 부르는 요청(일시 중지, 현황, 장애 주입)에 쓰는 시간이다.
+// requestTimeout은 OTA 서버·io를 부르는 요청(일시 중지, 현황)에 쓰는 시간이다.
 const requestTimeout = 2 * time.Minute
+
+// FaultTimeout은 장애 주입 요청에 쓰는 시간이다. 차량 수천 대에 스크립트를 돌리므로 관리 앱이
+// 직접 걸 때와 같게 둔다.
+const FaultTimeout = 10 * time.Minute
 
 // Controller는 돌고 있는 시나리오 작업을 다룬다. runserver.ScenarioExecutor가 채운다.
 type Controller interface {
@@ -70,8 +74,20 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+// APIVersion은 이 API의 판 번호다. 요청·응답 모양을 앱이 못 읽게 바꾸면 올린다.
+// 앱(internal/runclient)은 이 번호가 자기와 같은 서버에만 붙는다.
+const APIVersion = 1
+
+// Health는 GET /v1/health 응답이다.
+type Health struct {
+	// Version은 실행 서버 빌드 버전이다.
+	Version string `json:"version"`
+	// API는 APIVersion이다. 이 필드가 생기기 전 서버는 0이다.
+	API int `json:"api"`
+}
+
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"version": s.Version})
+	writeJSON(w, http.StatusOK, Health{Version: s.Version, API: APIVersion})
 }
 
 func (s *Server) listJobs(w http.ResponseWriter, _ *http.Request) {
@@ -262,7 +278,7 @@ func (s *Server) injectFault(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("모르는 장애 종류입니다: %q (%s, %s)", req.Action, FaultNetem, FaultClearNetem))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), FaultTimeout)
 	defer cancel()
 	// 차량 이름만 보면 되므로 볼륨 상태 파일까지 읽는 전체 현황 대신 컨테이너 목록만 읽는다.
 	snap, err := s.Fleet.StatusParts(ctx, []string{fleet.PartVehicles})

@@ -27,11 +27,12 @@ io에서 `ssh orbit-fault <명령>`으로 부른다. 스크립트는 `SSH_ORIGIN
 - VM은 [orbit-infrastructure docs/vms.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/vms.md)의 물리 호스트에 있다. fw·rp는 astra에서 `qemu:///system`으로, 클러스터 VM은 `qemu+ssh://orbit-fault@<sol|mercury|vesper|terra>/system`으로 다룬다.
 - 워크로드는 `orbit-server`(namespace `ota`), `edge`(`cdn`, `edge-seoul`·`edge-daejeon`·`edge-busan`), `traefik`(`kube-system`)이다. kubeconfig는 `/etc/orbit-fault/kube/orbit-<클러스터>.yaml`.
 - 대상은 목록에 있는 것만 받는다. vault·log·metric·secure·astra·io는 목록에 없다.
-- 장애 길이는 스크립트가 재지 않는다. 부른 쪽(실행 서버)이 시간이 되면 복구 부품을 부른다.
+- 장애 길이는 스크립트가 재지 않는다. 부른 쪽(실행 서버, 관리 앱의 인프라 카드)이 시간이 되면 복구 부품을 부른다.
 
 ## 한 번에 장애 하나
 
 장애를 넣으면 `/var/lib/orbit-fault/active`에 장애·대상·복구 짝·부른 쪽·시각(NIC 끊기는 MAC, Deployment 0개는 원래 개수)을 적고, 복구가 끝나면 지운다. 이 파일이 있으면 다음 장애를 거부한다.
+장애 하나에 대상도 하나만 받는다. 그래서 상시 시험 목록의 인프라 장애 항목은 `maxTargets`가 1이어야 하고(`catalog.MaxInfraFaultTargets`), 목록 검사와 계획 검사가 이를 넘는 항목·계획을 거부한다. `catalog/faultscript_test.go`가 이 규칙과 스크립트를 대조한다.
 장애 명령이 실패해도 반쯤 들어갔을 수 있어 파일을 남긴다. 복구 부품은 여러 번 불러도 같은 결과가 되므로 그대로 복구를 부르면 풀린다.
 
 ## 기록
