@@ -3,6 +3,7 @@ package fleetlayout
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
@@ -64,4 +65,22 @@ func (f Fleet) Specs(cf catalog.Fleet) ([]fleet.Spec, error) {
 		specs = append(specs, s)
 	}
 	return specs, nil
+}
+
+// FleetOf는 io 묶음 이름(mmdd-차수-제목, fleet.BatchName)에서 그 묶음을 띄운 차량 묶음 항목 ID를 찾는다.
+// 제목이 구성의 Title 뒤에 번호만 붙은 것일 때만 그 묶음으로 본다(Specs가 그렇게 짓는다).
+// 구성으로 띄우지 않은 묶음(관리 앱에서 손으로 띄운 것 등)이면 거짓이다.
+func (l *Layout) FleetOf(batch string) (string, bool) {
+	parts := strings.SplitN(batch, "-", 3)
+	if len(parts) < 3 {
+		return "", false
+	}
+	title := parts[2]
+	for _, f := range l.Fleets {
+		n, ok := strings.CutPrefix(title, f.Title)
+		if ok && f.Title != "" && n != "" && strings.Trim(n, "0123456789") == "" {
+			return f.ID, true
+		}
+	}
+	return "", false
 }
