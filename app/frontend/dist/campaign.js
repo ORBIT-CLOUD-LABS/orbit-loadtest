@@ -69,7 +69,8 @@ function phaseHTML(p, i) {
          <button type="button" data-v="overlap" class="${mode === "overlap" ? "on" : ""}">진행 중에 겹쳐</button>
        </div>
        ${mode === "overlap" ? `<label class="inline">앞 단계 <input type="number" min="1" max="99" data-k="phases.${i}.start.overlapPercent" value="${p.start.overlapPercent || 50}"> % 진행 때</label>` : ""}
-       <label class="inline" title="앞 단계 차량 가운데 다운로드·설치 중인 차량이 이 수 이하일 때만 시작합니다. 0이면 하나도 없어야 합니다">받는 중 차량 <input type="number" min="0" data-k="phases.${i}.start.maxUpdating" value="${p.start?.maxUpdating || 0}"> 대 이하</label>`;
+       <label class="inline" title="시나리오 대상 차량 가운데 다운로드·설치 중인 차량이 이 수 이하일 때만 시작합니다. 0이면 하나도 없어야 합니다">받는 중 차량 <input type="number" min="0" data-k="phases.${i}.start.maxUpdating" value="${p.start?.maxUpdating || 0}"> 대 이하</label>
+       ${mode === "overlap" && !p.start?.maxUpdating ? '<p class="muted small">받는 중 차량 기준이 0이면 대상 차량이 모두 받기를 마칠 때까지 기다려 겹치지 않습니다. 겹쳐 시작하려면 허용할 대수를 넣습니다</p>' : ""}`;
   return `<div class="phase" data-i="${i}">
     <div class="phase-num">${i + 1}</div>
     <div class="phase-body">
