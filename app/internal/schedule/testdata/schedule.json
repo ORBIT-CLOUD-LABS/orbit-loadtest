@@ -1,0 +1,30 @@
+{
+  "restMinutes": 10,
+  "roundTimeoutMinutes": 180,
+  "stopFile": "/var/lib/orbit-runserver/schedule/STOP",
+  "fleetSwitchMinutes": 30,
+  "layoutFile": "/etc/orbit-loadtest/fleet-layout.json",
+  "settle": [
+    {"name": "ota 파드 수", "query": "sum(kube_deployment_status_replicas_available{namespace=\"ota\"})", "min": 3},
+    {"name": "fw VIP 주인", "query": "orbit_vip_owner{pair=\"fw\",side=\"main\"}", "min": 1, "max": 1},
+    {"name": "DB 연결", "query": "sum(hikaricp_connections_active)", "max": 40}
+  ],
+  "limits": {
+    "values": {"vehicles": 2000, "firmwareSizeMb": 100, "durationSec": 300, "maxTargets": 1, "phases": 4},
+    "campaignsAtOnce": 10
+  },
+  "baseline": {
+    "dir": "/var/lib/orbit-runserver/baseline",
+    "rounds": [
+      {"file": "constant-load.scenario", "fleet": "fleet-five-models", "firmwareSizeMb": 50}
+    ]
+  },
+  "standing": {
+    "humanDir": "/var/lib/orbit-runserver/plans/human",
+    "claudeDir": "/var/lib/orbit-runserver/plans/claude",
+    "scenarioDir": "/var/lib/orbit-runserver/plans/scenarios",
+    "maxConsecutive": 2,
+    "trialVehicles": 200,
+    "trialFaultSeconds": 60
+  }
+}
