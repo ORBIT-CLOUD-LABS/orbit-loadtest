@@ -20,7 +20,8 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 - io 준비는 [../docs/io-setup.md](../docs/io-setup.md).
 - io 실행 서버용 흐름(펌웨어 만들기·서명·등록, 서버 펌웨어·캠페인 삭제, 서버 차량 기록 지우기, 시나리오 실행기 연결)은 `internal/runserver`에 앱과 따로 있다. Wails·키체인을 쓰지 않고 자격증명을 `runserver.Config`로 받는다. 앱의 같은 흐름(`app.go`, `firmware_register.go`, `firmware_delete.go`, `campaign_delete.go`, `scenario.go`)을 고치면 이쪽도 함께 본다.
 - io 실행 서버(`cmd/orbit-runserver`)는 io에 상주하며 시나리오 작업을 큐(`internal/runqueue`)로 받아 하나씩 끝까지 돌린다. API(`internal/runapi`)는 io의 `127.0.0.1:8740`에만 열고, 명령은 SSH 대신 `remote.Local`로 io에서 바로 실행한다. 앱은 아직 이 서버를 쓰지 않는다(#103). 설치·갱신은 [../docs/io-setup.md](../docs/io-setup.md) "실행 서버".
-- io 분석 계정(Claude Code)의 조회 래퍼 `orbit-query`는 `cmd/orbit-query`(허용 목록·조회는 `internal/query`)다. 출력은 `internal/redact` 필터로 비밀값을 가리고 사설 IP를 VM 이름으로 바꾼다. 실행 서버(#102)는 회차 보고서(`report.md`, `report.csv`)를 저장할 때 같은 필터(`redact.Default().String`)를 거친다. 설치는 [../docs/io-setup.md](../docs/io-setup.md#조회-래퍼-orbit-query-분석-계정).
+- io 분석 계정(Claude Code)의 조회 래퍼 `orbit-query`는 `cmd/orbit-query`(허용 목록·조회는 `internal/query`)다. 출력은 `internal/redact` 필터로 비밀값을 가리고 사설 IP를 VM 이름으로 바꾼다. 실행 서버(#102)는 회차 보고서(`report.md`, `report.csv`, `range.md`, `verdict.md`, `verdict.json`)와 Discord 판정 요약을 같은 필터(`redact.Default().String`)를 거쳐 남긴다. 설치는 [../docs/io-setup.md](../docs/io-setup.md#조회-래퍼-orbit-query-분석-계정).
+- 회차 판정(#106)은 `internal/runreport`(합격 기준 파일, 측정, 유실 대조, 보고서 본문)이고, 실행 서버의 `runserver.Reporter`가 회차 끝에 부른다. Discord 웹훅 보내기는 `internal/discord`다. 보고서 파일·판정 기준·설정은 [../docs/io-setup.md](../docs/io-setup.md) "실행 서버".
 
 ## 차량 ID
 

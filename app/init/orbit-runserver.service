@@ -14,12 +14,15 @@ SupplementaryGroups=docker
 # 토큰은 root만 읽는 파일에 두고, systemd가 이 서비스에만 넘긴다($CREDENTIALS_DIRECTORY).
 LoadCredential=ota-admin-token:/etc/orbit-loadtest/ota-admin-token
 LoadCredential=grafana-token:/etc/orbit-loadtest/grafana-token
-# 기본값을 바꿀 플래그(예: ORBIT_RUNSERVER_ARGS=-pinned-address 10.0.0.1)를 둔다. 없어도 된다.
+# 회차 판정 요약을 보낼 Discord 웹훅 URL. 보내지 않으려면 빈 파일로 둔다.
+LoadCredential=discord-webhook-url:/etc/orbit-loadtest/discord-webhook-url
+# 기본값을 바꿀 플래그(예: ORBIT_RUNSERVER_ARGS=-pinned-address 10.0.0.1 -criteria-file /etc/orbit-loadtest/criteria.json)를 둔다. 없어도 된다.
 EnvironmentFile=-/etc/orbit-loadtest/runserver.env
 ExecStart=/usr/local/bin/orbit-runserver \
   -data /var/lib/orbit-runserver \
   -ota-token-file ${CREDENTIALS_DIRECTORY}/ota-admin-token \
   -grafana-token-file ${CREDENTIALS_DIRECTORY}/grafana-token \
+  -discord-webhook-file ${CREDENTIALS_DIRECTORY}/discord-webhook-url \
   $ORBIT_RUNSERVER_ARGS
 # 작업·실행 상태·보고서를 /var/lib/orbit-runserver에 남긴다. 다시 떠도 이어 간다.
 StateDirectory=orbit-runserver

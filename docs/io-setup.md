@@ -107,7 +107,7 @@ docker network ls -q --filter label=orbit.loadtest=1 | xargs -r docker network r
 
 ## 실행 서버 (orbit-runserver)
 
-io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌린다(`app/cmd/orbit-runserver`). 노트북을 닫아도 단계 진행·자동 일시 중지·핀이 이어지고, 끝나면 보고서를 남긴다. 위 1~3·5를 먼저 해 둔다.
+io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌린다(`app/cmd/orbit-runserver`). 노트북을 닫아도 단계 진행·자동 일시 중지·핀이 이어지고, 끝나면 보고서를 남기고 합격 기준과 맞춘 판정 요약을 Discord로 보낸다. 위 1~3·5를 먼저 해 둔다.
 
 | 항목 | 값 |
 | --- | --- |
@@ -115,8 +115,39 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 서비스 | `orbit-runserver` (systemd, 비정상 종료 시 5초 뒤 다시 시작) |
 | 계정 | `orbit-runserver` (시스템 계정, `docker` 그룹은 unit의 `SupplementaryGroups`로 받음) |
 | API | `127.0.0.1:8740` (io 로컬 주소에만 엶, 인증 없음. 바깥에서는 SSH 터널) |
-| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, `report.md`, `report.csv`). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다 |
-| 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token` (root 0600, systemd가 서비스에만 넘김) |
+| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, 보고서). 작업 ID가 회차의 RUN_ID다. 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다 |
+| 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/discord-webhook-url` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음) |
+| 합격 기준 | `/etc/orbit-loadtest/criteria.json` (`-criteria-file`로 넘김. 없으면 모든 항목이 기준 미정이라 판정 보류) |
+
+회차가 끝나면(취소 포함) 작업 폴더에 아래 보고서를 남기고, 판정 요약(합격·불합격·판정 보류, 걸린 기준, 보고서 위치)을 Discord로 보낸다. 알림이 실패해도 보고서는 남고 작업 로그에 `판정 알림 실패`가 붙는다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `verdict.md`, `verdict.json` | 합격 기준 판정(복구 시간, 오류율, 응답 시간 p95·p99, 유실 건수), 시험 조건(시나리오 파일, 차량 수, 묶음별 agent 이미지, server·Edge 이미지, 접속 경로, 띄우기 기록), 장애 기록지, 캠페인별 유실 대조 |
+| `range.md` | 실행 시작~끝 구간 리포트(관리 앱 구간 리포트와 같음). Grafana 토큰이 없으면 남기지 않는다 |
+| `report.md`, `report.csv` | io 차량 기준 결과 요약과 차량별 기록 |
+
+판정은 항목마다 기준(이하)과 맞춘다. 넘은 항목이 하나라도 있으면 **불합격**이고 어느 기준인지 적는다. 넘은 항목 없이 기준이 비었거나 재지 못한 항목이 있으면 **판정 보류**다.
+
+| 항목 | 재는 법 |
+| --- | --- |
+| 복구 시간 | 장애 기록지(#98)가 있으면 주입~복구 중 가장 긴 것. 그 전까지는 구간에 울린 알림(Watchdog, 구간 전부터 울리던 알림 제외)의 감지~해제 중 가장 긴 것. 구간 끝까지 울리면 복구 안 됨으로 넘은 것으로 본다 |
+| 오류율 | 차량 API(`/api/v1/vehicles/{vehicleId}/...`) 5xx ÷ 전체 요청, 구간 전체 |
+| 응답 시간 p95·p99 | 차량 API `http_server_requests_seconds_bucket`의 구간 전체 분위수 |
+| 유실 건수 | 차량·캠페인마다 마지막 결과를 센 차량 보고와 캠페인 통계 API 총계 대조(`ha/update_loss.py --api-url`과 같은 기준, 추정값) |
+| server·Edge 이미지 | `kube_pod_container_info`(namespace `ota`·`cdn`)의 `image` label |
+
+합격 기준 파일은 항목별 상한이다. 값은 기준 시험(#105)을 돌려 본 뒤 정하므로 저장소에 두지 않는다. 빠진 항목은 기준 미정이고, 모르는 키는 거부한다.
+
+```json
+{
+  "recoverySeconds": <초>,
+  "errorRatePercent": <%>,
+  "latencyP95Seconds": <초>,
+  "latencyP99Seconds": <초>,
+  "lostUpdates": <건>
+}
+```
 
 ### 설치
 
@@ -129,7 +160,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
 scp orbit-runserver init/orbit-runserver.service <계정>@io.orbit-labs.space:/tmp/
 ```
 
-io에서 설치한다. 토큰은 저장소·문서에 적지 않고 io에서 직접 넣는다. OTA 관리자 토큰과, annotation 쓰기 권한이 있는 Grafana 서비스 계정 토큰이다.
+io에서 설치한다. 토큰은 저장소·문서에 적지 않고 io에서 직접 넣는다. OTA 관리자 토큰, annotation 쓰기·데이터 소스 조회 권한이 있는 Grafana 서비스 계정 토큰, 판정 요약을 받을 Discord 채널의 웹훅 URL이다.
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin orbit-runserver
@@ -137,8 +168,10 @@ sudo install -m 0755 /tmp/orbit-runserver /usr/local/bin/orbit-runserver
 sudo install -m 0644 /tmp/orbit-runserver.service /etc/systemd/system/orbit-runserver.service
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/ota-admin-token
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/grafana-token
+sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/discord-webhook-url
 sudo editor /etc/orbit-loadtest/ota-admin-token
 sudo editor /etc/orbit-loadtest/grafana-token
+sudo editor /etc/orbit-loadtest/discord-webhook-url   # 보내지 않으려면 비워 둔다
 sudo systemctl daemon-reload
 sudo systemctl enable --now orbit-runserver
 ```
@@ -148,12 +181,12 @@ sudo systemctl enable --now orbit-runserver
 기본값(OTA·Grafana 주소, 이미지, env 파일)은 관리 앱 기본값과 같다. 바꿀 때는 `/etc/orbit-loadtest/runserver.env`에 플래그를 적고 다시 시작한다. 플래그 목록은 `orbit-runserver -h`.
 
 ```
-ORBIT_RUNSERVER_ARGS=-pinned-address <fw 바깥 VIP>
+ORBIT_RUNSERVER_ARGS=-pinned-address <fw 바깥 VIP> -criteria-file /etc/orbit-loadtest/criteria.json
 ```
 
 ### 갱신
 
-설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다.
+설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. #106 전 설치본에서 올릴 때는 unit 파일이 웹훅 파일을 읽으므로 위 설치처럼 `/etc/orbit-loadtest/discord-webhook-url`을 먼저 만든다(없으면 서비스가 뜨지 않는다).
 
 ```bash
 sudo install -m 0755 /tmp/orbit-runserver /usr/local/bin/orbit-runserver
@@ -178,6 +211,8 @@ ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
 | `POST /v1/jobs/{id}/cancel` | 기다리는 작업은 빼고, 돌고 있는 작업은 캠페인을 INACTIVE로 바꾸고 보고서를 남긴 뒤 끝냄 |
 | `POST /v1/jobs/{id}/pause`, `/resume`, `/next?force=true` | 돌고 있는 작업의 일시 중지, 다시 시작, 사람 확인이 필요한 다음 단계 시작 |
 | `GET /v1/jobs/{id}/log`, `/report`, `/report.csv` | 작업 로그, 결과 요약(Markdown), 차량별 기록(CSV) |
+| `GET /v1/jobs/{id}/verdict`, `/verdict.json`, `/range` | 판정 보고서(Markdown·JSON), 구간 리포트 |
+| `POST /v1/jobs/{id}/report` | 끝난 작업의 보고서를 같은 작업 ID로 다시 만든다(구간은 처음과 같음, 알림은 보내지 않음). 판정을 JSON으로 돌려준다 |
 | `GET /v1/fleet` | io 차량 현황 |
 | `POST /v1/faults` | 장애 걸기·풀기. 본문 `{"action": "netem" 또는 "clear-netem", "ids": [...], "netem": {"delayMs": 200}, "clearAfterSec": 300}` |
 
