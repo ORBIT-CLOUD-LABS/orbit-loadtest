@@ -1,6 +1,8 @@
-// Package scenario는 단계별 일괄 배포 시나리오(.scenario 파일, 옛 .campaign)를 읽고 쓰고, 실행한다.
-// 시나리오는 차종 여러 개를 버전 단계마다 OTA 캠페인으로 등록하고, 앞 단계가 끝나거나
+// Package scenario는 배포 시나리오(.scenario 파일, 옛 .campaign)를 읽고 쓰고, 실행한다.
+// 단계별 배포는 차종 여러 개를 버전 단계마다 OTA 캠페인으로 등록하고, 앞 단계가 끝나거나
 // 정한 비율만큼 진행되면 다음 단계를 등록한다. 진행률은 io 차량의 현재 버전으로 센다.
+// 일정 부하는 차종 묶음마다 정한 간격으로 새 버전 캠페인을 돌아가며 시작한다(steady.go).
+// 실행기는 화면과 떨어져 있어 Deps만 채우면 다른 곳(실행 서버)에서도 그대로 돌릴 수 있다.
 package scenario
 
 import (
@@ -33,8 +35,10 @@ const (
 
 // Scenario는 시나리오 파일 하나다.
 type Scenario struct {
-	Version     int           `json:"version"`
-	Title       string        `json:"title"`
+	Version int    `json:"version"`
+	Title   string `json:"title"`
+	// Kind는 시나리오 종류다(KindPhased, KindSteady).
+	Kind        string        `json:"kind,omitempty"`
 	BaseVersion string        `json:"baseVersion"`
 	Models      []ModelTarget `json:"models"`
 	NamePattern string        `json:"namePattern"`
@@ -45,9 +49,11 @@ type Scenario struct {
 	// PhaseTimeoutMinutes는 단계 제한 시간이다. 캠페인 시작에서 이만큼 지나도 끝나지 않으면 단계를 끝낸다.
 	// 옛 파일은 0이라 Load·실행 시작이 DefaultPhaseTimeoutMinutes로 채운다. 실행 상태에 0이 남아 있으면
 	// (이 설정 전에 시작한 실행) 제한 시간을 두지 않는다.
-	PhaseTimeoutMinutes int       `json:"phaseTimeoutMinutes"`
-	Phases              []Phase   `json:"phases"`
-	AutoPause           AutoPause `json:"autoPause"`
+	PhaseTimeoutMinutes int     `json:"phaseTimeoutMinutes"`
+	Phases              []Phase `json:"phases"`
+	// Steady는 일정 부하 설정이다. Kind가 KindSteady일 때만 쓴다.
+	Steady    Steady    `json:"steady,omitzero"`
+	AutoPause AutoPause `json:"autoPause"`
 }
 
 // ModelTarget은 대상 차종과 조건이다. 빈 목록은 전체다.
@@ -155,6 +161,9 @@ func Load(path string) (Scenario, error) {
 	if s.PhaseTimeoutMinutes == 0 {
 		s.PhaseTimeoutMinutes = DefaultPhaseTimeoutMinutes
 	}
+	if s.Kind == KindSteady && s.Steady.Versions == nil {
+		s.Steady.Versions = []string{}
+	}
 	return s, nil
 }
 
@@ -184,9 +193,6 @@ func (s Scenario) Validate() []string {
 		}
 		seen[name] = true
 	}
-	if len(s.Phases) == 0 {
-		p = append(p, "단계가 없습니다")
-	}
 	if s.DurationMinutes <= 0 {
 		p = append(p, "진행 시간은 1분 이상이어야 합니다")
 	}
@@ -195,6 +201,23 @@ func (s Scenario) Validate() []string {
 	}
 	if s.StartDelayMinutes < 0 {
 		p = append(p, "시작 지연은 0분 이상이어야 합니다")
+	}
+	switch s.Kind {
+	case KindPhased:
+		p = append(p, s.validatePhases()...)
+	case KindSteady:
+		p = append(p, s.Steady.validate(s.BaseVersion, len(s.Models))...)
+	default:
+		p = append(p, fmt.Sprintf("시나리오 종류 %q를 모릅니다", s.Kind))
+	}
+	return p
+}
+
+// validatePhases는 단계별 배포의 단계를 본다.
+func (s Scenario) validatePhases() []string {
+	var p []string
+	if len(s.Phases) == 0 {
+		p = append(p, "단계가 없습니다")
 	}
 	prev := s.BaseVersion
 	for i, ph := range s.Phases {
@@ -235,6 +258,26 @@ func (s Scenario) Validate() []string {
 		}
 	}
 	return p
+}
+
+// TargetVersions는 실행하며 캠페인에 쓸 버전이다. 실행 전 펌웨어 확인에 쓴다.
+func (s Scenario) TargetVersions() []string {
+	if s.Kind == KindSteady {
+		return s.Steady.Versions
+	}
+	out := make([]string, 0, len(s.Phases))
+	for _, ph := range s.Phases {
+		out = append(out, ph.Version)
+	}
+	return out
+}
+
+// PlannedCampaigns는 실행하면 등록할 캠페인 수다. 일정 부하는 늦어지지 않았을 때의 수다.
+func (s Scenario) PlannedCampaigns() int {
+	if s.Kind == KindSteady {
+		return len(s.Steady.Plan())
+	}
+	return len(s.Models) * len(s.Phases)
 }
 
 // CampaignName은 이름 규칙에 단계·차종·버전을 넣는다.
