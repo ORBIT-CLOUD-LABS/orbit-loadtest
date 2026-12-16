@@ -16,6 +16,8 @@
 - [ ] Vault 서명 전용 AppRole `loadtest-runserver` (`ansible/roles/vault`의 `hvault_cfg`, 스냅샷 AppRole과 같은 방식) (#135)
   - 정책은 기존 `firmware-sign`(서명 update + 키 read)을 그대로 쓴다.
   - `token_ttl: 15m`, `token_max_ttl: 1h`, `secret_id_bound_cidrs`·`token_bound_cidrs`는 io가 Vault에 닿는 출발 주소(인벤토리에 io가 없어 확인 필요), `secret_id_ttl`은 교체 주기에 맞춘다.
+- [ ] astra `orbit-query` 계정(`systemd-journal` 그룹), 강제 명령 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query/kubeconfig`, `/var/log/orbit-query`. role이 생기기 전에는 [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령)의 손 절차 (#107)
+- [ ] 조회 래퍼용 Grafana 보기 전용(Viewer) 서비스 계정 토큰, Elasticsearch 읽기 전용 계정(`orbit-*` `read`) 발급. 값은 `install.sh --analysis`가 숨긴 입력으로 받는다 (#107)
 - [ ] 인프라 장애 스크립트가 VM·클러스터에 닿기 위한 준비 ([astra: 계정·스크립트·키 등록](io-setup.md#astra-계정스크립트키-등록)의 표) (#127)
   - [ ] astra `orbit-fault` 시스템 계정, `libvirt` 그룹, 스크립트 `/usr/local/sbin/orbit-fault.sh`·디렉터리 배포 (role이 생기기 전에는 io-setup의 손 절차)
   - [ ] astra `orbit-fault`의 VM·호스트 접속 키 `/etc/orbit-fault/id_ed25519`
@@ -32,13 +34,14 @@
 
 ### orbit-gitops
 
+- [ ] 조회 래퍼용 읽기 전용 RBAC와 ServiceAccount(클러스터마다 `get`·`list`·`watch`, `pods/log`, secret 없음). 그 토큰으로 만든 kubeconfig(context `ota-main`·`ota-sub`·`cdn-main`·`cdn-sub`)를 astra `/etc/orbit-query/kubeconfig`에 둔다(orbit-infrastructure) ([자격증명 위치와 다시 발급](io-setup.md#자격증명-위치와-다시-발급)) (#107)
+
 - [ ] 장애 스크립트용 kubeconfig에 맞는 RBAC(파드 삭제, Deployment scale, namespace `ota`·`cdn`·`kube-system`) (#127)
 - [ ] cdn-sub overlay. 배포되면 워크로드 `cdn-sub/edge` 대상이 맞는지 확인한다 (#127)
 - [ ] kube-state-metrics가 `kube_pod_container_info`(`image` label)와 `kube_deployment_status_replicas_available`(`cluster` label이 `ota-main` 같은 이름)를 Prometheus까지 보내는지. 판정 보고서의 server·Edge 이미지와 자동 복구 감지가 쓴다 (#136, #137)
 
 ### 이 저장소의 열린 이슈
 
-- [ ] #107 분석 계정 읽기 전용 자격증명(Grafana Viewer 토큰, Elasticsearch 읽기 계정, astra 강제 명령 키 `orbit-query-astra`, 읽기 전용 kubeconfig). 조회 래퍼 확인 전에 필요하다 (#129)
 - [ ] #108 Claude 분석 호출. 연결 전에는 상시 회차가 휴지 안에 잔잔해지지 않으면 복구를 고르지 못해 상시 시험이 멈춘다 (#132, #138)
 
 ## 2. io·astra 계정과 자격증명 파일
@@ -62,16 +65,19 @@
 | 앱 직접 실행용 인프라 장애 키 | 앱이 SSH로 들어가는 io 계정의 `~/.ssh/orbit-fault`, `~/.ssh/config`의 `Host orbit-fault` | 계정마다 따로 만들어 astra에 각각 등록 | [io: 전용 키](io-setup.md#io-전용-키) |
 | astra `orbit-fault` 계정과 `authorized_keys` | astra `/var/lib/orbit-fault/.ssh/authorized_keys` | `restrict,from=,command=` (끝은 `io`·`runserver`) | [astra 등록](io-setup.md#astra-계정스크립트키-등록) |
 | 알림 감시 env | `/etc/orbit-loadtest/alert-watchdog.env` (root 0600) | 장애 채널 웹훅(끝에 `/slack` 없음) | [watchdog 환경 파일](../watchdog/README.md#환경-파일-비밀값) |
-| `orbit-query` 시스템 계정·설정 | `/etc/orbit-query/config.json` (orbit-query 0600, 같은 폴더에 astra 키·호스트 키·ES CA) | #107 자격증명 | [래퍼 계정과 설치](io-setup.md#래퍼-계정과-설치) |
-| 분석 계정 sudoers | `/etc/sudoers.d/orbit-query` (0440) | 래퍼 명령 하나만 | [래퍼 계정과 설치](io-setup.md#래퍼-계정과-설치) |
+| 분석 계정 `orbit-analysis` | io, 홈 `/home/orbit-analysis`, `orbit-runserver` 그룹 | `docker` 그룹 아님. 쓰기는 분석 결과·계획·목록 추가 요청·복구 요청 폴더(`/var/lib/orbit-runserver/{analysis,plans/claude,requests/catalog,requests/recovery}`, 2770)만 | [분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query) |
+| `orbit-query` 시스템 계정·설정 | `/etc/orbit-query/config.json` (orbit-query 0600, 같은 폴더에 astra 키·호스트 키·ES CA) | Grafana Viewer 토큰, ES 읽기 계정 | [자격증명 위치와 다시 발급](io-setup.md#자격증명-위치와-다시-발급) |
+| 분석 계정 sudoers | `/etc/sudoers.d/orbit-query` (0440) | 래퍼 명령 하나만 | [분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query) |
+| astra `orbit-query` 계정과 `authorized_keys` | astra `/var/lib/orbit-query/.ssh/authorized_keys` | `restrict,from=,command="/usr/local/sbin/orbit-query-astra.sh io"` | [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령) |
 
 ## 3. 설치 순서
 
-1·3·4·5·6·8번의 io 쪽은 Mac에서 [`deploy/io/install.sh <io>`](../deploy/io/README.md)를 실행하면 한다(#144). 먼저 `--dry-run`으로 바꿀 것을 보고, 끝의 요약에서 단계별 설치됨·건너뜀·이유와 [다른 저장소 약속 점검](../deploy/io/README.md#다른-저장소-약속-점검) 결과를 본다. 조건이 맞지 않아 건너뛴 단계는 1절 선행 작업이 끝난 뒤 다시 실행하면 붙는다. 아래 링크한 손 절차는 참고로 남긴다. 각 단계의 → 기대 확인은 링크한 절에 있다.
+1·3·4·5·6·8·9번의 io 쪽은 Mac에서 [`deploy/io/install.sh <io>`](../deploy/io/README.md)를 실행하면 한다(#144). 먼저 `--dry-run`으로 바꿀 것을 보고, 끝의 요약에서 단계별 설치됨·건너뜀·이유와 [다른 저장소 약속 점검](../deploy/io/README.md#다른-저장소-약속-점검) 결과를 본다. 조건이 맞지 않아 건너뛴 단계는 1절 선행 작업이 끝난 뒤 다시 실행하면 붙는다. 아래 링크한 손 절차는 참고로 남긴다. 각 단계의 → 기대 확인은 링크한 절에 있다.
 
 - [ ] `./deploy/io/install.sh <io> --dry-run`
 - [ ] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력)
-- [ ] `./deploy/io/install.sh <io> status`의 약속 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
+- [ ] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 astra에 등록한 뒤 다시 실행)
+- [ ] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
 
 1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
 2. [ ] 인프라 장애 키와 astra 스크립트: astra 계정·스크립트·`authorized_keys`, 앱 계정 키 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다
@@ -79,9 +85,9 @@
 4. [ ] 실행 서버 자동 회차 자격증명: Vault CA, secret id, Edge 토큰, `-vault-role-id` ([자동 회차 자격증명](io-setup.md#자동-회차-자격증명)). 로그에 `auto_round=true`
 5. [ ] 실행 서버 인프라 장애 키: 키 만들기 → astra에 `command=".../orbit-fault.sh runserver"`로 등록 → `-fault-host` ([실행 서버 키](io-setup.md#실행-서버-키)). 로그에 `infra_faults=true`
 6. [ ] 합격 기준 파일 `criteria.json`과 `-criteria-file` ([실행 서버](io-setup.md#실행-서버-orbit-runserver)). 값은 [기준 시험](#기준선-순서) 뒤에 정하므로 처음에는 두지 않아도 된다(모든 항목 판정 보류)
-7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드")
+7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드"). API 판 2(소켓) 실행 서버에는 #107 뒤 앱만 붙는다. 앱이 SSH로 들어가는 계정은 `docker` 그룹이어야 한다
 8. [ ] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io))
-9. [ ] 조회 래퍼: #107 자격증명 발급 뒤 계정·설정·sudoers, astra 강제 명령 ([조회 래퍼](io-setup.md#조회-래퍼-orbit-query-분석-계정))
+9. [ ] 분석 계정·조회 래퍼: 1절 자격증명 발급 → `install.sh --analysis` → astra 강제 명령 등록 → 다시 실행 ([분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query))
 10. [ ] 일정: `schedule.json`·`fleet-layout.json`·기준 시험·계획 폴더 → `-schedule-file` ([일정](io-setup.md#일정)). 잔잔함 기준·안전 한도는 기준 시험 뒤 정하므로 마지막에 한다
 
 `runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 한 줄에 이어 적는다. 같은 변수가 두 번 있으면 마지막 줄만 쓰인다.
@@ -144,11 +150,18 @@
 
 ### 조회 래퍼 (#115)
 
-#107 자격증명 발급 뒤 [확인](io-setup.md#확인-1) 절차로 본다.
+1절 자격증명 발급 뒤 [확인](io-setup.md#확인-1) 절차로 본다.
 
-- [ ] 분석 계정에서 Grafana·로그 검색·`kubectl get pods`가 되고, IP는 VM 이름으로, 토큰은 가려져 나온다 (#129)
+- [ ] 분석 계정에서 Grafana·로그 검색·`kubectl get pods --context <클러스터>`가 되고, IP는 VM 이름으로, 토큰은 가려져 나온다 (#129, #107)
 - [ ] 분석 계정으로 `/etc/orbit-query/config.json`을 읽거나 `sudo -u orbit-query`로 다른 명령을 부르면 거부되고, `curl`·`kubectl`을 직접 불러도 조회되지 않는다 (#129)
-- [ ] astra 강제 명령(`orbit-query-astra`) 등록 (#107) (#129)
+- [ ] astra 강제 명령으로 `kubectl delete`·`get secrets`·`virsh`를 보내면 거부되고 `/var/log/orbit-query/query.log`에 `result=rejected`가 남는다 (#107)
+
+### 분석 계정 (#107)
+
+- [ ] `install.sh <io> status`의 분석 계정 권한 점검이 모두 `[ok]`다 (#107)
+- [ ] 분석 계정으로 파드 삭제(`kubectl delete`, 래퍼 거부), VM 종료(장애 키 읽기 거부), Vault 서명(secret id 읽기 거부), 실행 서버에 작업 넣기(소켓 거부)가 모두 거부된다 ([확인](io-setup.md#확인-1)) (#107)
+- [ ] 실행 서버가 남긴 회차 보고서를 분석 계정이 읽고, 분석 쓰기 폴더 4개에만 쓸 수 있다 (#107)
+- [ ] 반납(12/28) 때 [폐기](io-setup.md#폐기-반납-1228) 절차로 자격증명을 모두 지운다 (#107)
 
 ### 실행 서버 (#102, #113)
 
@@ -161,6 +174,7 @@
 ### 관리 앱 실행 서버 모드 (#103)
 
 - [ ] health에 `api` 필드가 있는 실행 서버에 실제 터널로 붙는다 (#134)
+- [ ] 소켓 전달 터널(`ssh -L <포트>:/run/orbit-runserver/api.sock`)이 Mac·Windows OpenSSH 모두에서 열리고, docker 그룹이 아닌 계정으로 붙으면 이유가 보인다 (#107)
 - [ ] 두 노트북에서 같은 실행의 진행이 보이고, 한쪽에서 일시 중지하면 다른 쪽에도 반영된다(최대 5초 + 서버 15초) (#134)
 - [ ] 앱을 닫아도 실행이 멈추지 않는다 (#134)
 - [ ] Windows OpenSSH에서 `ssh -N -L` 터널이 열린다 (#134)

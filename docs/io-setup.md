@@ -6,7 +6,7 @@ io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 �
 
 ## 스크립트로 설치
 
-아래 1~3·5절, 실행 서버 설치·갱신·자동 회차 플래그, 실행 서버 인프라 장애 키, 알림 경로 감시 설치는 Mac에서 [`deploy/io/install.sh`](../deploy/io/README.md) 한 번으로 한다. 다시 실행하면 갱신하고, 조건이 맞지 않아 건너뛴 단계는 조건이 맞은 뒤 다시 실행하면 붙는다. 아래 손 절차는 스크립트가 하는 일을 이해하거나 스크립트 없이 고칠 때 참고로 남긴다.
+아래 1~3·5절, 실행 서버 설치·갱신·자동 회차 플래그, 실행 서버 인프라 장애 키, 알림 경로 감시, 분석 계정·조회 래퍼(`--analysis`) 설치는 Mac에서 [`deploy/io/install.sh`](../deploy/io/README.md) 한 번으로 한다. 다시 실행하면 갱신하고, 조건이 맞지 않아 건너뛴 단계는 조건이 맞은 뒤 다시 실행하면 붙는다. 아래 손 절차는 스크립트가 하는 일을 이해하거나 스크립트 없이 고칠 때 참고로 남긴다.
 
 ```bash
 ./deploy/io/install.sh <io SSH 호스트> --dry-run   # 바꿀 것만 보기
@@ -16,7 +16,7 @@ io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 �
 
 → 기대: 요약에 `2 실행 서버: 설치됨`과 `/v1/health` 응답이 나온다. 건너뛴 단계는 이유와 어느 저장소를 기다리는지가 나온다.
 
-스크립트가 하지 않는 것: 이미지 미리 받기(4절), astra 쪽 계정·`authorized_keys`([astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), 조회 래퍼(#107 뒤), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
+스크립트가 하지 않는 것: 이미지 미리 받기(4절), astra 쪽 계정·`authorized_keys`([astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), astra 쪽 조회 강제 명령 등록([astra 조회 강제 명령](#astra-조회-강제-명령)), 조회 래퍼 자격증명 발급([자격증명 위치와 다시 발급](#자격증명-위치와-다시-발급)), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
 
 | 항목 | 값 |
 | --- | --- |
@@ -129,8 +129,8 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 실행 파일 | `/usr/local/bin/orbit-runserver` |
 | 서비스 | `orbit-runserver` (systemd, 비정상 종료 시 5초 뒤 다시 시작) |
 | 계정 | `orbit-runserver` (시스템 계정, `docker` 그룹은 unit의 `SupplementaryGroups`로 받음) |
-| API | `127.0.0.1:8740` (io 로컬 주소에만 엶, 인증 없음. 바깥에서는 SSH 터널) |
-| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, 아래 보고서). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다 |
+| API | 유닉스 소켓 `/run/orbit-runserver/api.sock` (`docker` 그룹 0660, 인증 없음. 팀 계정만 붙고 분석 계정은 못 붙음. TCP로는 열지 않음. 바깥에서는 SSH 터널로 소켓 전달) |
+| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, 아래 보고서). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다. 파일은 그룹 읽기(0640)라 분석 계정(`orbit-runserver` 그룹)이 읽는다 |
 | 자동 회차 폴더 | `/var/lib/orbit-runserver/rounds/<RUN_ID>/round.json`(회차가 만든 펌웨어·대상 차량), `rounds/pending`(정리가 끝나지 않은 회차) |
 | 인프라 장애 기록 | `/var/lib/orbit-runserver/infra-faults.json`(넣은 인프라 장애의 단계·시각·감지 신호. 다시 떠도 복구 타이머를 이어 감), `orbit-fault-known_hosts`(astra 호스트 키) |
 | 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/vault-secret-id`, `/etc/orbit-loadtest/cdn-edge-token`, `/etc/orbit-loadtest/discord-webhook-url`, `/etc/orbit-loadtest/orbit-fault-key` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음, 인프라 장애 키는 빈 파일이면 인프라 장애를 받지 않음) |
@@ -199,7 +199,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now orbit-runserver
 ```
 
-→ 기대: `systemctl status orbit-runserver`가 `active (running)`이고, `curl -s 127.0.0.1:8740/v1/health`에 버전이 나온다.
+→ 기대: `systemctl status orbit-runserver`가 `active (running)`이고, `curl -s --unix-socket /run/orbit-runserver/api.sock http://localhost/v1/health`(docker 그룹 계정 또는 sudo)에 버전과 `"api": 2`가 나온다.
 
 기본값(OTA·Grafana 주소, 이미지, env 파일)은 관리 앱 기본값과 같다. 바꿀 때는 `/etc/orbit-loadtest/runserver.env`에 플래그를 적고 다시 시작한다. 플래그 목록은 `orbit-runserver -h`.
 
@@ -245,16 +245,18 @@ journalctl -u orbit-runserver -n 20
 
 ### 쓰기
 
-관리 앱은 설정 → 연결 `실행 서버 사용`을 켜면 아래 터널을 스스로 열고 이 API를 부른다(`app/README.md` "실행 서버 모드"). 앱 없이 직접 부를 때는 Mac에서 터널을 열고 로컬 주소로 부른다. 터널은 노트북을 닫으면 끊기지만 작업은 io에서 계속 돈다.
+관리 앱은 설정 → 연결 `실행 서버 사용`을 켜면 아래 터널을 스스로 열고 이 API를 부른다(`app/README.md` "실행 서버 모드"). 앱 없이 직접 부를 때는 Mac에서 터널을 열고 로컬 주소로 부른다. 소켓은 io에 들어간 계정의 권한으로 붙으므로 그 계정이 `docker` 그룹이어야 한다. 터널은 노트북을 닫으면 끊기지만 작업은 io에서 계속 돈다. io 안에서는 `curl --unix-socket /run/orbit-runserver/api.sock http://localhost/v1/...`로 부른다.
 
 ```bash
-ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
+ssh -N -L 8740:/run/orbit-runserver/api.sock <계정>@io.orbit-labs.space
 ```
+
+API 판 2(#107)부터 소켓으로 바뀌었다. 판 1 실행 서버(`127.0.0.1:8740` TCP)에는 새 앱이 붙지 못하고 "io의 … 에 붙지 못함"을 보인다. `deploy/io/install.sh <io>`로 실행 서버를 갱신한다. 옛 앱은 새 서버에 붙지 못하므로 앱도 함께 올린다.
 
 | 요청 | 하는 일 |
 | --- | --- |
 | `POST /v1/jobs` | 시나리오 작업 넣기. 본문 `{"owner": "<이름>", "file": "<파일 이름>", "scenario": <.scenario 파일 내용>}`. 돌고 있는 작업이 있으면 기다린다 |
-| `GET /v1/health` | 서버 버전과 API 판(`{"version": "...", "api": 1}`). 앱은 API 판이 자기와 같은 서버에만 붙는다 |
+| `GET /v1/health` | 서버 버전과 API 판(`{"version": "...", "api": 2}`). 앱은 API 판이 자기와 같은 서버에만 붙는다 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | 작업 목록, 작업 하나와 마지막 실행 상태 |
 | `POST /v1/jobs/{id}/cancel` | 기다리는 작업은 빼고, 돌고 있는 작업은 캠페인을 INACTIVE로 바꾸고 보고서를 남긴 뒤 끝냄 |
 | `POST /v1/jobs/{id}/pause`, `/resume`, `/next?force=true` | 돌고 있는 작업의 일시 중지, 다시 시작, 사람 확인이 필요한 다음 단계 시작 |
@@ -317,71 +319,172 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 ```bash
 sudo install -m 0644 schedule.json /etc/orbit-loadtest/schedule.json
 sudo install -m 0644 fleet-layout.json /etc/orbit-loadtest/fleet-layout.json     # layoutFile
-sudo install -d -o orbit-runserver -g orbit-runserver -m 0750 /var/lib/orbit-runserver/baseline /var/lib/orbit-runserver/plans
+sudo install -d -o orbit-runserver -g orbit-runserver -m 0750 /var/lib/orbit-runserver/baseline /var/lib/orbit-runserver/plans /var/lib/orbit-runserver/plans/human
+# Claude 계획 폴더(standing.claudeDir = /var/lib/orbit-runserver/plans/claude)는 분석 계정이 쓰므로 install.sh --analysis가 2770으로 만든다
 # ORBIT_RUNSERVER_ARGS에 -schedule-file /etc/orbit-loadtest/schedule.json을 더한다
 sudo editor /etc/orbit-loadtest/runserver.env
 sudo systemctl restart orbit-runserver
-curl -sS -X POST -d '{"baseline": true}' 127.0.0.1:8740/v1/schedule/on
+curl -sS --unix-socket /run/orbit-runserver/api.sock -X POST -d '{"baseline": true}' http://localhost/v1/schedule/on
 ```
 
 → 기대: `실행 서버 시작` 줄에 `schedule=/etc/orbit-loadtest/schedule.json`이 나오고, `GET /v1/schedule`의 `nextRun`이 지금 시각이다. 멈추려면 `sudo -u orbit-runserver touch <stopFile>`(돌던 회차만 끝냄) 또는 `POST /v1/schedule/off`.
 
-## 조회 래퍼 orbit-query (분석 계정)
+## 분석 계정과 조회 래퍼 (orbit-analysis, orbit-query)
 
-io의 분석 계정(Claude Code)은 지표·로그를 `orbit-query`로만 읽는다. 래퍼는 별도 계정 `orbit-query`로 돌고, 읽기 전용 자격증명은 그 계정만 읽는다. 분석 계정이 `curl`·`kubectl`을 직접 불러도 자격증명이 없어 조회되지 않는다. 결과는 토큰·서명·비밀번호를 가리고 사설 IP를 VM 이름(표에 없으면 `10.10.20.x` 같은 대역)으로 바꿔 내보낸다. 코드는 `app/cmd/orbit-query`(명령), `app/internal/query`(허용 목록·조회), `app/internal/redact`(가림 필터).
+io에서 시험 결과를 분석하는 계정(Claude Code, #108)은 지표·로그·보고서를 읽기만 한다(#107). 시험을 실행하는 계정(실행 서버: 장애 키, 서명 AppRole)과 나누고, 바꾸는 권한은 하나도 주지 않는다. 지표·로그는 조회 래퍼 `orbit-query`로만 읽는다. 래퍼는 별도 계정 `orbit-query`로 돌고, 읽기 전용 자격증명은 그 계정만 읽는다. 분석 계정이 `curl`·`kubectl`을 직접 불러도 자격증명이 없어 조회되지 않는다. 결과는 토큰·서명·비밀번호를 가리고 사설 IP를 VM 이름(표에 없으면 `10.10.20.x` 같은 대역)으로 바꿔 내보낸다. 코드는 `app/cmd/orbit-query`(명령), `app/internal/query`(허용 목록·조회), `app/internal/redact`(가림 필터), astra 쪽은 [`infra-query/`](../infra-query/README.md).
+
+### 계정
+
+| 계정 | 하는 일 | 권한 |
+| --- | --- | --- |
+| `orbit-analysis` | Claude Code(`claude -p`, 사람이 볼 때는 tmux). 홈 `/home/orbit-analysis`(Claude 설정) | 그룹 `orbit-runserver`(보고서 읽기, 분석 쓰기 폴더 쓰기). `docker` 그룹 아님. sudo는 아래 한 줄뿐. 비밀번호 없음(`sudo -iu orbit-analysis`로 들어감) |
+| `orbit-query` | 조회 래퍼 실행 (시스템 계정, 셸 없음) | `/etc/orbit-query/`(0700)만 읽음 |
+| `orbit-runserver` | 실행 서버 | 자격증명은 systemd가 서비스에만 넘김. API 소켓 주인 |
+
+### 분석 계정이 읽고 쓰는 폴더
+
+실행 서버 작업 폴더 `/var/lib/orbit-runserver`(0750 `orbit-runserver:orbit-runserver`) 아래다. 실행 서버는 파일을 그룹 읽기(0640, 폴더 0750)로 남기므로(unit `UMask=0027`) 분석 계정은 보고서를 그룹으로 읽기만 한다. 쓰는 폴더는 아래 4개뿐이고, 실행 서버가 읽고 옮기므로 실행 서버 소유·그룹 쓰기·setgid(2770)다. #108(Claude 호출)은 이 경로를 그대로 쓴다.
+
+| 폴더 | 분석 계정 | 읽는 쪽 |
+| --- | --- | --- |
+| `/var/lib/orbit-runserver/<작업 ID>/` (`verdict.md`·`verdict.json`·`range.md`·`faults.*`·`report.*`·`log.txt`) | 읽기 | 회차 보고서(가림 필터를 거침) |
+| `/var/lib/orbit-runserver/analysis/<RUN_ID>/` | 쓰기 | 분석 결과(#108) |
+| `/var/lib/orbit-runserver/plans/claude/` | 쓰기 | 상시 시험 계획(#109). `schedule.json`의 `standing.claudeDir`를 이 경로로 둔다. 실행 서버가 `done/`·`rejected/`로 옮긴다 |
+| `/var/lib/orbit-runserver/requests/catalog/` | 쓰기 | 목록 추가 요청(#114, `catalog.LoadRequest`) |
+| `/var/lib/orbit-runserver/requests/recovery/` | 쓰기 | 복구 요청(#110, `recovery.Load`) |
+
+사람이 쓰는 계획 폴더(`plans/human`)와 기준 시험 폴더(`baseline`)는 실행 서버 계정만 쓴다(0750).
+
+### 분석 계정이 하지 못하는 것
+
+| 시도 | 막는 것 |
+| --- | --- |
+| 실행 서버에 작업 넣기·장애 넣기·일정 켜기 | API는 유닉스 소켓 `/run/orbit-runserver/api.sock`(`docker` 그룹 0660)에만 열린다. TCP로는 열지 않는다 |
+| 파드 삭제·VM 종료(인프라 장애) | 장애 키 `/etc/orbit-loadtest/orbit-fault-key`(root 0600). 래퍼의 astra 키는 읽기 강제 명령(`orbit-query-astra.sh`)만 되고, 그 뒤 kubeconfig도 읽기 전용 |
+| Vault 서명 | AppRole secret id `/etc/orbit-loadtest/vault-secret-id`(root 0600) |
+| 차량 컨테이너 조작 | `docker` 그룹 아님. `/etc/orbit-loadtest`(root:docker 0750)도 열지 못함 |
+| 래퍼 자격증명 읽기, 래퍼 계정으로 다른 명령 | `/etc/orbit-query`(orbit-query 0700), sudoers는 `/usr/local/bin/orbit-query` 하나 |
+
+`deploy/io/install.sh <io> status`의 "분석 계정 권한 점검"이 위를 분석 계정으로 실제로 해 보고 `[ok]`·`[다름]`으로 보인다(읽기·연결만 함).
+
+### 조회
 
 | 조회 | 경로 |
 | --- | --- |
 | `prom query`·`prom range` | Grafana 데이터 소스 프록시(`uid prometheus`). metric VM 방화벽은 열지 않는다 |
 | `grafana <경로>` | Grafana API GET. 검색·대시보드·annotation, Prometheus·Loki 프록시 읽기 경로만 |
 | `search <인덱스> <쿼리>` | Elasticsearch `_search` GET, 읽기 전용 계정 |
-| `kubectl get`·`logs` | astra SSH(강제 명령 키), 읽기 전용 kubeconfig. secret 조회, `--kubeconfig`·`--as`·`-f` 같은 플래그는 거부 |
+| `kubectl get`·`logs` | astra SSH(강제 명령 키), 읽기 전용 kubeconfig. 클러스터는 `--context ota-main\|ota-sub\|cdn-main\|cdn-sub`. secret 조회, `--kubeconfig`·`--as`·`-f` 같은 플래그는 거부 |
 | `journal <유닛>` | astra SSH(강제 명령 키), `journalctl -u` |
 
-자격증명 발급(Grafana Viewer 토큰, Elasticsearch 읽기 계정, astra 강제 명령 키, 읽기 전용 kubeconfig)은 #107에서 한다. 여기에는 값을 적지 않는다.
+### 설치
 
-### 래퍼 계정과 설치
+[스크립트로 설치](#스크립트로-설치)에 `--analysis`를 주면 6 분석 단계가 계정·래퍼·sudoers·쓰기 폴더를 만들고, Grafana Viewer 토큰(과 `--es-user`를 주면 ES 비밀번호)을 숨긴 입력으로 받아 설정에 넣는다. 래퍼 astra 키가 비었으면 만들고 astra에 넣을 `authorized_keys` 줄을 보인다. 등록한 뒤 다시 실행하면 `kubectl get namespaces`로 붙는지 본다.
 
-Mac에서 빌드해 올린다.
+```bash
+./deploy/io/install.sh <io> --analysis --es-url https://<ES 주소>:9200 --es-user <읽기 계정> --query-host <io에서 닿는 astra 주소>
+./deploy/io/install.sh <io> status   # 6 분석과 분석 계정 권한 점검
+```
+
+→ 기대: 요약에 `6 분석(orbit-query): 설치됨`, 권한 점검이 모두 `[ok]`.
+
+손으로 할 때는 Mac에서 빌드해 올린 뒤 io에서 아래를 한다.
 
 ```bash
 cd app && GOOS=linux GOARCH=amd64 go build -trimpath -o orbit-query ./cmd/orbit-query
 scp orbit-query <io>:/tmp/
 ```
 
-io에서:
-
 ```bash
+sudo useradd --create-home --shell /bin/bash --groups orbit-runserver orbit-analysis
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin orbit-query
 sudo install -m 0755 -o root -g root /tmp/orbit-query /usr/local/bin/orbit-query
 sudo install -d -m 0700 -o orbit-query -g orbit-query /etc/orbit-query
 sudo install -m 0600 -o orbit-query -g orbit-query /dev/null /etc/orbit-query/config.json
 sudo editor /etc/orbit-query/config.json
+for d in analysis plans/claude requests/catalog requests/recovery; do
+  sudo install -d -m 2770 -o orbit-runserver -g orbit-runserver /var/lib/orbit-runserver/$d
+done
 ```
 
 ```json
 {
-  "grafana": { "url": "http://<Grafana 주소>:3000", "token": "<Viewer 서비스 계정 토큰>" },
+  "grafana": { "url": "https://grafana.orbit-labs.space", "token": "<Viewer 서비스 계정 토큰>" },
   "elasticsearch": { "url": "https://<ES 주소>:9200", "username": "<읽기 계정>", "password": "<비밀번호>", "caCert": "/etc/orbit-query/es-ca.crt" },
-  "astra": { "host": "<astra 주소>", "user": "<강제 명령 키 계정>", "identityFile": "/etc/orbit-query/astra_ed25519", "knownHostsFile": "/etc/orbit-query/known_hosts" }
+  "astra": { "host": "<astra 주소>", "user": "orbit-query", "identityFile": "/etc/orbit-query/astra_ed25519", "knownHostsFile": "/etc/orbit-query/known_hosts" }
 }
 ```
 
-astra 키·호스트 키·ES CA도 같은 폴더에 `orbit-query` 소유 `0600`으로 둔다. 설정 파일이 그룹·다른 사용자에게 읽히는 권한이면 래퍼가 실행을 거부한다. 설정 경로는 `/etc/orbit-query/config.json`으로 고정이고 인자·환경 변수로 바꿀 수 없다.
+astra 키·호스트 키·ES CA도 같은 폴더에 `orbit-query` 소유 `0600`으로 둔다(`caCert`가 비면 시스템 CA). 설정 파일이 그룹·다른 사용자에게 읽히는 권한이면 래퍼가 실행을 거부한다. 설정 경로는 `/etc/orbit-query/config.json`으로 고정이고 인자·환경 변수로 바꿀 수 없다.
 
 분석 계정이 래퍼만 `orbit-query` 계정으로 부를 수 있게 sudoers에 그 명령 하나만 연다.
 
 ```bash
-echo '<분석 계정> ALL=(orbit-query) NOPASSWD: /usr/local/bin/orbit-query' | sudo tee /etc/sudoers.d/orbit-query >/dev/null
+echo 'orbit-analysis ALL=(orbit-query) NOPASSWD: /usr/local/bin/orbit-query' | sudo tee /etc/sudoers.d/orbit-query >/dev/null
 sudo chmod 0440 /etc/sudoers.d/orbit-query
 sudo visudo -cf /etc/sudoers.d/orbit-query
 ```
 
-분석 계정은 `sudo -u orbit-query /usr/local/bin/orbit-query <조회>`로 부른다. sudo 기본값(`env_reset`)이 환경 변수를 비우므로 `SETENV`를 주지 않는다. Claude Code 권한(`settings.json`)에는 이 명령만 허용한다(#108).
+분석 계정은 `sudo -u orbit-query /usr/local/bin/orbit-query <조회>`로 부른다. sudo 기본값(`env_reset`)이 환경 변수를 비우므로 `SETENV`를 주지 않는다. Claude Code 권한(`settings.json`)에는 이 명령과 분석 쓰기 폴더 쓰기만 허용한다(#108).
 
-### astra 강제 명령
+### 실행 서버가 분석 계정을 부르는 길 (#108)
 
-래퍼는 astra에 `ssh -F none -i <키> ... <계정>@<astra> -- <명령>`으로 붙고, 명령은 `kubectl get|logs <인자>` 또는 `journalctl -u <유닛> --no-pager -o short-iso -n <줄 수> --since @<유닉스 초> [--until @<유닉스 초>]`다. 인자에는 공백·따옴표·셸 특수 문자가 없다(래퍼가 막음). astra의 `authorized_keys`에는 그 키를 강제 명령으로 등록하고(`command="/usr/local/bin/orbit-query-astra",restrict ssh-ed25519 ...`), 강제 명령은 `SSH_ORIGINAL_COMMAND`의 첫 낱말이 `kubectl get`·`kubectl logs`·`journalctl -u`일 때만 읽기 전용 kubeconfig(`KUBECONFIG`)로 실행한다. astra 쪽 등록은 #107에서 한다.
+실행 서버는 `NoNewPrivileges=true`라 sudo로 분석 계정이 될 수 없고, 분석 계정도 실행 서버 API에 붙지 못한다. 그래서 #108은 회차 끝의 `claude -p`를 `User=orbit-analysis`인 systemd 유닛(예: `orbit-analysis@<RUN_ID>.service`, 정한 명령·제한 시간만)으로 돌리고, 실행 서버에는 그 유닛 시작만 허용한다(polkit 규칙으로 그 유닛 이름만, 또는 소켓 활성화). 유닛은 분석 계정 권한 그대로 돌아 위 경계가 바뀌지 않는다. 결과는 분석 쓰기 폴더에 쓰고, 실행 서버는 그 폴더를 읽어 검사한다.
+
+### 자격증명 위치와 다시 발급
+
+값은 저장소·문서·로그에 적지 않는다. 모두 반납(12/28) 때 폐기한다.
+
+| 자격증명 | io 위치 | 발급하는 곳 | 다시 발급 |
+| --- | --- | --- | --- |
+| Grafana 보기 전용 서비스 계정 토큰 | `/etc/orbit-query/config.json` `grafana.token` | Grafana Administration → Service accounts, 역할 Viewer(데이터 소스 조회) | 새 토큰을 만들고 설정 값을 바꾼 뒤 옛 토큰을 지운다. 래퍼는 부를 때마다 읽으므로 다시 시작할 것이 없다 |
+| Elasticsearch 읽기 전용 계정 | 같은 파일 `elasticsearch.username`·`password` | Elasticsearch 역할(`orbit-*` 인덱스 `read`·`view_index_metadata`만) | 비밀번호를 바꾸고(`_security/user/<계정>/_password`) 설정 값을 바꾼다 |
+| astra 조회 강제 명령 키 | `/etc/orbit-query/astra_ed25519`(+`.pub`), 호스트 키 `/etc/orbit-query/known_hosts` | io에서 만듦(`install.sh --analysis`). astra `orbit-query` 계정 `authorized_keys`에 공개키 | io의 키 파일을 지우고 `install.sh --analysis`로 다시 만든 뒤 astra의 옛 줄을 새 공개키로 바꾼다 |
+| 읽기 전용 kubeconfig | astra `/etc/orbit-query/kubeconfig`(`root:orbit-query` 0640) | orbit-gitops RBAC(클러스터마다 `get`·`list`·`watch`, `pods/log`. secret 없음) + 그 ServiceAccount 토큰, orbit-infrastructure가 astra에 둠 | ServiceAccount 토큰을 다시 만들고 파일을 바꾼다 |
+| Claude 무인 실행 토큰 | #108이 정함(`claude setup-token`) | claude.ai 구독 계정 | #108 |
+
+### 폐기 (반납 12/28)
+
+위에서 아래로 한다. 끝나면 분석 계정으로 [확인](#확인-1)의 조회가 모두 실패해야 한다.
+
+1. Grafana: 조회 래퍼 서비스 계정을 지운다(토큰도 함께 지워짐).
+2. Elasticsearch: 읽기 전용 계정과 역할을 지운다.
+3. astra: `orbit-query` 계정의 `authorized_keys`를 비우고 계정·`/etc/orbit-query`·`/var/log/orbit-query`·`/usr/local/sbin/orbit-query-astra.sh`를 지운다(orbit-infrastructure).
+4. 클러스터: 읽기 전용 ServiceAccount·RoleBinding·토큰을 지운다(orbit-gitops).
+5. claude.ai: #108의 무인 실행 토큰을 폐기한다.
+6. io: 아래를 지운다.
+
+```bash
+sudo rm -f /etc/sudoers.d/orbit-query /usr/local/bin/orbit-query
+sudo rm -rf /etc/orbit-query
+sudo userdel -r orbit-analysis
+sudo userdel orbit-query
+```
+
+### astra 조회 강제 명령
+
+래퍼는 astra에 `ssh -F none -i <키> ... orbit-query@<astra> -- <명령>`으로 붙고, 명령은 `kubectl get|logs <인자>` 또는 `journalctl -u <유닛> --no-pager -o short-iso -n <줄 수> --since @<유닉스 초> [--until @<유닉스 초>]`다. 인자에는 공백·따옴표·셸 특수 문자가 없다(래퍼가 막음). astra에서는 그 키를 강제 명령으로 등록하고, 강제 명령 스크립트([infra-query](../infra-query/README.md))가 래퍼와 같은 목록으로 한 번 더 본 뒤 읽기 전용 kubeconfig(`KUBECONFIG`)로 실행하고 기록한다. astra 쪽 계정·kubeconfig는 orbit-infrastructure 관례(스크립트 `/usr/local/sbin/orbit-*.sh`, 설정 `/etc/orbit-*`, 기록 `/var/log/orbit-*`)를 따른다. 아래는 손으로 하는 순서이고, orbit-infrastructure에 role이 생기면 그것으로 바꾼다.
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/orbit-query --shell /bin/bash orbit-query
+sudo usermod -aG systemd-journal orbit-query                 # 서비스 로그 읽기
+sudo install -m 0755 -o root -g root infra-query/orbit-query-astra.sh /usr/local/sbin/orbit-query-astra.sh
+sudo install -d -m 0750 -o root -g orbit-query /etc/orbit-query
+sudo install -m 0640 -o root -g orbit-query <읽기 전용 kubeconfig> /etc/orbit-query/kubeconfig
+sudo install -d -m 0750 -o orbit-query -g orbit-query /var/log/orbit-query
+sudo install -d -m 0700 -o orbit-query -g orbit-query /var/lib/orbit-query/.ssh
+sudo install -m 0600 -o orbit-query -g orbit-query /dev/null /var/lib/orbit-query/.ssh/authorized_keys
+sudo editor /var/lib/orbit-query/.ssh/authorized_keys
+```
+
+```text
+restrict,from="<io 주소>",command="/usr/local/sbin/orbit-query-astra.sh io" ssh-ed25519 AAAA... orbit-query@io
+```
+
+- kubeconfig에는 context를 클러스터마다 하나씩 `ota-main`·`ota-sub`·`cdn-main`·`cdn-sub`로 두고, `current-context`는 그중 하나로 둔다. 권한은 RBAC로 읽기만(secret 없음) 준다. 스크립트의 secret 거부는 한 번 더 막는 것이다.
+- `restrict`·`command=`·`/bin/bash` 셸의 뜻은 [인프라 장애 키 astra 등록](#astra-계정스크립트키-등록)과 같다.
+
+→ 기대: io에서 `sudo -u orbit-query /usr/local/bin/orbit-query kubectl get pods -A`가 되고, astra `/var/log/orbit-query/query.log`에 `result=ok` 줄이 남는다.
 
 ### IP → VM 이름 대응표
 
@@ -395,21 +498,28 @@ go run gen_hosts.go -inventory <hosts.yml 경로>  # 다른 곳에 있을 때
 
 ### 확인
 
-분석 계정으로:
+분석 계정으로(`sudo -iu orbit-analysis`):
 
 ```bash
 sudo -u orbit-query /usr/local/bin/orbit-query prom query up
-sudo -u orbit-query /usr/local/bin/orbit-query kubectl get pods -A
+sudo -u orbit-query /usr/local/bin/orbit-query kubectl get pods -A --context ota-main
 sudo -u orbit-query /usr/local/bin/orbit-query search 'orbit-k8s-*' 'level:ERROR'
+ls /var/lib/orbit-runserver/<작업 ID>/                              # 보고서 읽기
+touch /var/lib/orbit-runserver/plans/claude/.check && rm /var/lib/orbit-runserver/plans/claude/.check
 ```
 
 → 기대: 결과가 나오고, 사설 IP는 `rp-ota-1`처럼 이름으로, 토큰·서명은 `[REDACTED]`로 나온다.
 
 ```bash
 cat /etc/orbit-query/config.json                                      # Permission denied
+cat /etc/orbit-loadtest/orbit-fault-key                               # Permission denied (장애 키: VM 종료·파드 삭제)
+cat /etc/orbit-loadtest/vault-secret-id                               # Permission denied (Vault 서명)
+curl --unix-socket /run/orbit-runserver/api.sock -X POST http://localhost/v1/jobs   # Permission denied (작업 넣기)
+docker ps                                                             # permission denied (docker 그룹 아님)
 sudo -u orbit-query /bin/cat /etc/orbit-query/config.json             # sudoers에 없어 거부
 sudo -u orbit-query /usr/local/bin/orbit-query kubectl delete pod x   # 허용하지 않는 조회(종료 코드 2)
 sudo -u orbit-query /usr/local/bin/orbit-query kubectl get secrets -A # 허용하지 않는 조회
+touch /var/lib/orbit-runserver/1/x                                    # Permission denied (보고서는 읽기만)
 ```
 
 → 기대: 모두 거부된다.
