@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/vaultsign"
 )
 
 // version은 빌드할 때 -ldflags "-X main.version=..."로 넣는다.
@@ -40,6 +42,11 @@ type options struct {
 	otaTokenFile     string
 	grafanaURL       string
 	grafanaTokenFile string
+	edgeTokenFile    string
+	vaultAddr        string
+	vaultCACert      string
+	vaultRoleID      string
+	vaultSecretFile  string
 	envFile          string
 	pinnedAddress    string
 	images           fleet.Images
@@ -56,6 +63,11 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.otaTokenFile, "ota-token-file", "", "OTA 관리자 토큰 파일 (필수)")
 	fs.StringVar(&o.grafanaURL, "grafana-url", def.GrafanaURL, "Grafana 주소")
 	fs.StringVar(&o.grafanaTokenFile, "grafana-token-file", "", "Grafana 서비스 계정 토큰 파일. 비면 핀을 남기지 않는다")
+	fs.StringVar(&o.edgeTokenFile, "cdn-edge-token-file", "", "CDN Edge 토큰 파일(퍼지 목록 조회). 비면 자동 회차를 돌리지 않는다")
+	fs.StringVar(&o.vaultAddr, "vault-addr", vaultsign.DefaultAddr, "Vault 주소")
+	fs.StringVar(&o.vaultCACert, "vault-ca-cert", "/etc/orbit-loadtest/vault-ca.crt", "Vault 내부 CA 인증서")
+	fs.StringVar(&o.vaultRoleID, "vault-role-id", "", "펌웨어 서명 전용 Vault AppRole의 role id. 비면 자동 회차를 돌리지 않는다")
+	fs.StringVar(&o.vaultSecretFile, "vault-secret-id-file", "", "AppRole secret id 파일. 서명할 때마다 읽고 값은 남기지 않는다")
 	fs.StringVar(&o.envFile, "env-file", def.EnvFile, "차량 컨테이너 env 파일")
 	fs.StringVar(&o.pinnedAddress, "pinned-address", "", "OTA 서버·CDN 이름에 고정할 주소(앱의 접속 주소 고정). 비면 io에서 푼 주소")
 	fs.StringVar(&o.images.Agent, "agent-image", def.AgentImage, "태그 없는 차량 에이전트 이미지")
@@ -70,6 +82,9 @@ func parseFlags(args []string) (options, error) {
 	}
 	if o.otaTokenFile == "" {
 		return o, errors.New("-ota-token-file이 필요합니다")
+	}
+	if o.vaultRoleID != "" && o.vaultSecretFile == "" {
+		return o, errors.New("-vault-role-id에는 -vault-secret-id-file이 필요합니다")
 	}
 	return o, nil
 }
@@ -131,12 +146,22 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("Grafana 토큰 읽기: %w", err)
 	}
-	cfg := runserver.Config{OTAURL: o.otaURL, OTAAdminToken: otaToken, GrafanaURL: o.grafanaURL, GrafanaToken: grafanaToken}
+	edgeToken, err := readSecret(o.edgeTokenFile)
+	if err != nil {
+		return fmt.Errorf("CDN Edge 토큰 읽기: %w", err)
+	}
+	cfg := runserver.Config{
+		OTAURL: o.otaURL, OTAAdminToken: otaToken, GrafanaURL: o.grafanaURL, GrafanaToken: grafanaToken, CDNEdgeToken: edgeToken,
+		Vault: runserver.Vault{Addr: o.vaultAddr, CACert: o.vaultCACert, RoleID: o.vaultRoleID, SecretIDFile: o.vaultSecretFile},
+	}
 
 	// io 안에서 돌므로 SSH 없이 docker를 바로 부른다.
 	runner := remote.Local{}
 	m := &fleet.Manager{Runner: runner, Images: o.images, EnvFile: o.envFile, PinnedAddress: o.pinnedAddress}
-	executor := &runserver.ScenarioExecutor{Deps: runserver.NewScenarioDeps(cfg, m.Status), Fleet: m, GrafanaURL: o.grafanaURL}
+	rounds := runserver.NewRounds(cfg, filepath.Join(o.dataDir, "rounds"), m)
+	executor := &runserver.ScenarioExecutor{
+		Deps: runserver.NewScenarioDeps(cfg, m.Status), Fleet: m, GrafanaURL: o.grafanaURL, Rounds: rounds,
+	}
 	q, err := runqueue.Open(o.dataDir, executor)
 	if err != nil {
 		return fmt.Errorf("작업 폴더 열기: %w", err)
@@ -157,7 +182,8 @@ func run() error {
 	go func() { served <- srv.Serve(ln) }()
 	queued := make(chan struct{})
 	go func() { q.Run(ctx); close(queued) }()
-	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "")
+	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "",
+		"auto_round", rounds.Ready())
 
 	select {
 	case <-ctx.Done():

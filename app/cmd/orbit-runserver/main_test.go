@@ -25,6 +25,10 @@ func TestParseFlags(t *testing.T) {
 	assert.Equal(t, "/etc/orbit-loadtest/agent.env", o.envFile)
 	assert.NotEmpty(t, o.images.Agent)
 
+	assert.Empty(t, o.vaultRoleID, "AppRole이 없으면 자동 회차만 돌리지 않는다")
+
+	_, err = parseFlags([]string{"-ota-token-file", "t", "-vault-role-id", "r"})
+	assert.ErrorContains(t, err, "-vault-secret-id-file")
 	_, err = parseFlags(nil)
 	assert.ErrorContains(t, err, "-ota-token-file")
 	_, err = parseFlags([]string{"-ota-token-file", "t", "-listen", "0.0.0.0:8740"})

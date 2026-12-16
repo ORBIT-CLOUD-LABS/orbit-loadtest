@@ -116,7 +116,9 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 계정 | `orbit-runserver` (시스템 계정, `docker` 그룹은 unit의 `SupplementaryGroups`로 받음) |
 | API | `127.0.0.1:8740` (io 로컬 주소에만 엶, 인증 없음. 바깥에서는 SSH 터널) |
 | 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, `report.md`, `report.csv`). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다 |
-| 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token` (root 0600, systemd가 서비스에만 넘김) |
+| 자동 회차 폴더 | `/var/lib/orbit-runserver/rounds/<RUN_ID>/round.json`(회차가 만든 펌웨어·대상 차량), `rounds/pending`(정리가 끝나지 않은 회차) |
+| 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/vault-secret-id`, `/etc/orbit-loadtest/cdn-edge-token` (root 0600, systemd가 서비스에만 넘김) |
+| Vault CA | `/etc/orbit-loadtest/vault-ca.crt` (0644, 공개 인증서) |
 
 ### 설치
 
@@ -137,6 +139,8 @@ sudo install -m 0755 /tmp/orbit-runserver /usr/local/bin/orbit-runserver
 sudo install -m 0644 /tmp/orbit-runserver.service /etc/systemd/system/orbit-runserver.service
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/ota-admin-token
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/grafana-token
+sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/vault-secret-id
+sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/cdn-edge-token
 sudo editor /etc/orbit-loadtest/ota-admin-token
 sudo editor /etc/orbit-loadtest/grafana-token
 sudo systemctl daemon-reload
@@ -151,9 +155,33 @@ sudo systemctl enable --now orbit-runserver
 ORBIT_RUNSERVER_ARGS=-pinned-address <fw 바깥 VIP>
 ```
 
+#### 자동 회차 자격증명
+
+자동 회차(아래 "자동 회차")는 사람 로그인 없이 펌웨어를 서명하고, 지운 펌웨어가 Edge 캐시에서 지워졌는지 확인한다. 두 값이 없으면 실행 서버는 뜨지만 자동 회차 작업만 실패한다. `vault-secret-id`·`cdn-edge-token` 파일은 비어 있어도 만들어 둔다(unit이 읽는다).
+
+- Vault: orbit-infrastructure가 만든 서명 전용 AppRole(서명·공개 키 조회만, io 주소에서만 로그인)을 쓴다. role id는 `runserver.env`에, secret id는 파일에 넣는다. secret id는 저장소·로그·보고서에 남기지 않는다.
+- CDN Edge 토큰: Edge가 쓰는 것과 같은 값(Vault `secret/orbit/k3s/cdn-edge`의 `CDN_EDGE_TOKEN`). 서버 퍼지 목록(`GET /api/v1/internal/cdn/purges`)만 읽는다.
+
+```bash
+sudo install -m 0644 vault-ca.crt /etc/orbit-loadtest/vault-ca.crt     # ~/.orbit/vault-ca.crt와 같은 파일
+sudo editor /etc/orbit-loadtest/vault-secret-id
+sudo editor /etc/orbit-loadtest/cdn-edge-token
+echo 'ORBIT_RUNSERVER_ARGS=-vault-role-id <role id>' | sudo tee -a /etc/orbit-loadtest/runserver.env
+sudo systemctl restart orbit-runserver
+```
+
+→ 기대: `journalctl -u orbit-runserver -n 5`의 `실행 서버 시작` 줄에 `auto_round=true`가 나온다.
+
 ### 갱신
 
-설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다.
+설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. unit이 `LoadCredential`로 읽는 파일이 없으면 systemd가 서비스를 띄우지 않으므로, 자동 회차(#104) 전에 설치한 io는 unit을 바꾸기 전에 빈 파일이라도 만들어 둔다.
+
+```bash
+# 자동 회차(#104) 전에 설치한 io에서 unit을 바꿀 때만
+for f in vault-secret-id cdn-edge-token; do
+  sudo test -e /etc/orbit-loadtest/$f || sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/$f
+done
+```
 
 ```bash
 sudo install -m 0755 /tmp/orbit-runserver /usr/local/bin/orbit-runserver
@@ -189,6 +217,18 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 ```
 
 `clearAfterSec` 풀기 예약은 서비스의 자식 프로세스라, 그 사이에 서비스를 다시 시작하면 사라진다. 다시 시작한 뒤에는 `clear-netem`으로 푼다.
+
+#### 자동 회차
+
+작업 본문에 `"auto": {"sizeMb": <펌웨어 크기>}`를 더하면 서버가 회차를 직접 준비하고 정리한다. RUN_ID는 `<넣은 UTC 시각>-job<작업 번호>`(예: `20261216T0730Z-job12`)다.
+
+1. 시나리오 대상 차종의 켜진 차량에서 대수와 지금 버전을 읽고, 가장 높은 버전의 패치 자리를 올려 단계(일정 부하는 버전 목록) 수만큼 다음 버전을 정한다. 시나리오에 적은 기준 버전·단계 버전은 쓰지 않는다.
+2. 차종×버전 펌웨어를 만들어 AppRole로 서명하고 등록한다. 같은 차종·버전이 이미 서버에 있으면 앞 회차가 남긴 것이라 회차를 시작하지 않는다.
+3. 캠페인 이름 끝에 RUN_ID를 붙여(`P1-<차종>-<버전>-<RUN_ID>`) 시나리오를 돌린다. 서버 펌웨어에는 이름 칸이 없어 회차 기록(`round.json`)으로 RUN_ID와 묶는다.
+4. 끝나면(취소 포함) 이 순서로 정리한다: 캠페인 비활성 → 휴지·잔잔함 확인(#105) → 보고서 → 유실 집계(#106) → io에 남은 차량을 시작 버전으로 되돌리기 → io에 없는 차량(지운 컨테이너)만 서버 차량 기록 지우기 → 그 회차 캠페인 삭제 → 그 회차 펌웨어 삭제 → Edge 캐시 확인.
+5. Edge 캐시 확인은 지운 펌웨어 경로(`/firmware/<차종>/<버전>/firmware.bin`)가 서버 퍼지 목록에 실린 것을 본 뒤 Edge가 두 번 읽을 시간(15초)을 더 기다린다. Edge Pod는 캐시를 지웠는지 바깥에 알리지 않아 Pod마다 확인하지는 못한다.
+
+한 단계라도 실패하면 거기서 멈추고 `rounds/pending`이 남아 다음 자동 회차가 시작하지 않는다. 작업 로그에서 멈춘 단계를 보고 OTA 서버에 남은 그 RUN_ID의 캠페인·펌웨어를 정리한 뒤 `sudo rm /var/lib/orbit-runserver/rounds/pending`으로 푼다.
 
 시작 중(캠페인 등록 도중)에 서버가 죽어 실행 상태가 남지 않은 작업은 캠페인을 두 번 등록하지 않도록 이어 가지 않고 실패로 끝낸다. 그때는 OTA 서버에 그 작업의 캠페인이 남았는지 확인한다.
 

@@ -30,6 +30,8 @@ type ScenarioJob struct {
 	// File은 시나리오 파일 이름이다. 보고서 제목과 앱의 실행 목록에 쓴다.
 	File     string            `json:"file,omitempty"`
 	Scenario scenario.Scenario `json:"scenario"`
+	// Auto가 있으면 자동 회차다. 서버가 차량 버전에 맞춰 펌웨어를 만들어 등록하고, 끝나면 회차를 정리한다(round.go).
+	Auto *AutoRound `json:"auto,omitempty"`
 }
 
 // ScenarioExecutor는 큐의 시나리오 작업을 돌리는 runqueue.Executor다. 시나리오를 시작해 끝날 때까지
@@ -43,6 +45,8 @@ type ScenarioExecutor struct {
 	GrafanaURL string
 	// Every는 진행을 읽는 주기다. 0이면 ScenarioTick이다.
 	Every time.Duration
+	// Rounds는 자동 회차(ScenarioJob.Auto)의 준비·정리다. nil이면 자동 회차 작업은 실패한다.
+	Rounds *Rounds
 
 	mu  sync.Mutex
 	cur *scenario.Runner
@@ -69,6 +73,11 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 		}
 	}
 
+	round, err := e.round(ctx, run, &job)
+	if err != nil {
+		return err
+	}
+
 	d := e.Deps
 	d.Save = func(s scenario.State) error { return run.SaveState(s) }
 	d.Log = func(l scenario.LogEntry) { run.Log(l.At, l.Text) }
@@ -82,11 +91,14 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 		err := r.Start(sctx, job.File, job.Scenario)
 		cancel()
 		if err != nil {
-			return err
+			return errors.Join(err, e.finishRound(ctx, run, round, r))
 		}
 	}
 	if err := e.wait(ctx, r); err != nil {
 		return err
+	}
+	if round != nil {
+		return e.finishRound(ctx, run, round, r)
 	}
 	return e.writeReport(context.WithoutCancel(ctx), run, r.State())
 }

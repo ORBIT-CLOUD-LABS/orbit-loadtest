@@ -21,16 +21,22 @@ type Config struct {
 	// GrafanaToken은 annotation 쓰기 권한이 있는 Grafana 서비스 계정 토큰이다. 시나리오 핀에 쓴다.
 	GrafanaToken string
 	Vault        Vault
+	// CDNEdgeToken은 Edge 전용 내부 API(퍼지 목록) 토큰이다. 자동 회차가 Edge 캐시가 지워졌는지 보는 데 쓴다.
+	CDNEdgeToken string
 }
 
 // Vault는 펌웨어 서명에 쓰는 Vault 주소와 로그인 수단이다.
-// TokenFile의 토큰이 살아 있으면 그것을 쓰고, 없거나 만료됐으면 GitHubPAT로 새로 받는다.
+// RoleID가 있으면 서명 전용 AppRole로 로그인한다. 없으면 TokenFile의 토큰이 살아 있을 때 그것을 쓰고,
+// 없거나 만료됐으면 GitHubPAT로 새로 받는다.
 type Vault struct {
 	Addr   string
 	CACert string
 	// TokenFile은 Vault 토큰을 읽고 새로 받은 토큰을 저장하는 파일이다. 비면 GitHubPAT로만 로그인한다.
 	TokenFile string
 	GitHubPAT string
+	// RoleID와 SecretIDFile은 io 실행 서버의 서명 전용 AppRole이다. secret id는 파일 경로로만 받는다.
+	RoleID       string
+	SecretIDFile string
 }
 
 // ErrNoOTAToken은 OTA 관리자 토큰이 비어 있을 때다.
@@ -54,8 +60,28 @@ func (c Config) Grafana() (grafana.Client, bool) {
 
 // Signer는 Vault 서명 클라이언트다. 처음 서명할 때 로그인한다.
 func (v Vault) Signer() *vaultsign.Client {
-	return &vaultsign.Client{
+	c := &vaultsign.Client{
 		Addr: v.Addr, CACert: v.CACert, TokenFile: v.TokenFile,
 		PAT: func() (string, error) { return v.GitHubPAT, nil },
 	}
+	if v.RoleID != "" {
+		c.AppRole = &vaultsign.AppRole{RoleID: v.RoleID, SecretIDFile: v.SecretIDFile}
+	}
+	return c
+}
+
+// NewRounds는 c의 자격증명으로 자동 회차를 채운다. 회차 기록은 dir에 둔다.
+// AppRole이나 Edge 토큰이 없으면 그쪽을 비워 두고, 자동 회차 작업은 시작할 때 실패한다.
+func NewRounds(c Config, dir string, f RoundFleet) *Rounds {
+	rs := &Rounds{Dir: dir, Fleet: f}
+	if o, err := c.OTA(); err == nil {
+		rs.OTA = o
+	}
+	if c.Vault.RoleID != "" {
+		rs.Signer = c.Vault.Signer()
+	}
+	if c.CDNEdgeToken != "" {
+		rs.Edge = PurgeWatch{Purges: ota.EdgeClient{BaseURL: c.OTAURL, Token: c.CDNEdgeToken}}
+	}
+	return rs
 }
