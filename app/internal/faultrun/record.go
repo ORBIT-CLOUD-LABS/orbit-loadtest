@@ -98,11 +98,14 @@ func joinNote(a, b string) string {
 	return a + "; " + b
 }
 
-// pinText는 핀 글이다. 회차 안이면 회차 번호를 붙인다.
-func (r Record) pinText(step string) string {
+// pinText는 핀 글이다. 회차 안이면 회차 번호를, note가 있으면 그 말을 붙인다.
+func (r Record) pinText(step, note string) string {
 	s := fmt.Sprintf("인프라 %s %s", step, r.Label)
 	if r.RunID > 0 {
 		s += fmt.Sprintf(" (회차 %d)", r.RunID)
+	}
+	if note != "" {
+		s += " · " + note
 	}
 	return s
 }
