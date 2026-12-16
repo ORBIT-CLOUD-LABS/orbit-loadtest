@@ -19,7 +19,7 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 - 앱이 만든 Docker 객체에는 `orbit.loadtest=1` 라벨이 붙고, 앱은 이 라벨이 붙은 것만 다룬다.
 - io 준비는 [../docs/io-setup.md](../docs/io-setup.md).
 - io 실행 서버용 흐름(펌웨어 만들기·서명·등록, 서버 펌웨어·캠페인 삭제, 서버 차량 기록 지우기, 시나리오 실행기 연결)은 `internal/runserver`에 앱과 따로 있다. Wails·키체인을 쓰지 않고 자격증명을 `runserver.Config`로 받는다. 앱의 같은 흐름(`app.go`, `firmware_register.go`, `firmware_delete.go`, `campaign_delete.go`, `scenario.go`)을 고치면 이쪽도 함께 본다.
-- io 실행 서버(`cmd/orbit-runserver`)는 io에 상주하며 시나리오 작업을 큐(`internal/runqueue`)로 받아 하나씩 끝까지 돌린다. API(`internal/runapi`)는 io의 `127.0.0.1:8740`에만 열고, 명령은 SSH 대신 `remote.Local`로 io에서 바로 실행한다. 앱은 아직 이 서버를 쓰지 않는다(#103). 설치·갱신은 [../docs/io-setup.md](../docs/io-setup.md) "실행 서버".
+- io 실행 서버(`cmd/orbit-runserver`)는 io에 상주하며 시나리오 작업을 큐(`internal/runqueue`)로 받아 하나씩 끝까지 돌린다. API(`internal/runapi`)는 io의 `127.0.0.1:8740`에만 열고, 명령은 SSH 대신 `remote.Local`로 io에서 바로 실행한다. 앱은 아직 이 서버를 쓰지 않는다(#103). 설치·갱신은 [../docs/io-setup.md](../docs/io-setup.md) "실행 서버". 자동 회차(`ScenarioJob.Auto`, #104)는 `internal/runserver`의 `round.go`(준비: 회차 버전 정하기·서명·등록)와 `round_cleanup.go`(정리 순서)이고, 서명은 `internal/vaultsign`의 AppRole 로그인(`approle.go`)을 쓴다.
 - io 분석 계정(Claude Code)의 조회 래퍼 `orbit-query`는 `cmd/orbit-query`(허용 목록·조회는 `internal/query`)다. 출력은 `internal/redact` 필터로 비밀값을 가리고 사설 IP를 VM 이름으로 바꾼다. 실행 서버(#102)는 회차 보고서(`report.md`, `report.csv`)를 저장할 때 같은 필터(`redact.Default().String`)를 거친다. 설치는 [../docs/io-setup.md](../docs/io-setup.md#조회-래퍼-orbit-query-분석-계정).
 
 ## 차량 ID
