@@ -1,0 +1,22 @@
+# 실행 서버가 회차 끝에 분석 계정의 Claude Code를 부르는 길(#108). 설치·갱신 절차는 docs/io-setup.md
+# "실행 서버가 분석 계정을 부르는 길".
+#
+# 실행 서버는 NoNewPrivileges라 sudo로 분석 계정이 될 수 없다. 그래서 실행 서버 계정만 붙는 소켓을 열고,
+# 붙을 때마다 systemd가 orbit-analysis@.service(분석 계정, 정한 명령·제한 시간)를 하나 띄운다.
+# 실행 서버가 할 수 있는 것은 이 소켓에 요청 한 줄을 쓰는 것뿐이다.
+[Unit]
+Description=orbit-loadtest analysis call socket
+Documentation=https://github.com/ORBIT-CLOUD-LABS/orbit-loadtest/blob/develop/docs/io-setup.md
+
+[Socket]
+ListenStream=/run/orbit-analysis.sock
+# 실행 서버 계정만 붙는다. 분석 계정(orbit-runserver 그룹)도 붙지 못하게 그룹 권한은 주지 않는다.
+SocketUser=orbit-runserver
+SocketGroup=orbit-runserver
+SocketMode=0600
+Accept=yes
+# 한 번에 하나만 돈다. 회차 분석과 복구 고르기는 겹치지 않는다.
+MaxConnections=1
+
+[Install]
+WantedBy=sockets.target

@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/analysis"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/discord"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
@@ -59,6 +60,7 @@ type options struct {
 	scheduleFile     string
 	faultHost        string
 	faultKeyFile     string
+	analysisSocket   string
 	showVersion      bool
 }
 
@@ -88,6 +90,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.scheduleFile, "schedule-file", "", "일정 설정 파일(JSON: 휴지, 회차 제한 시간, 중지 파일, 잔잔함 규칙, 안전 한도, 기준·상시 시험). 비면 일정을 켤 수 없다")
 	fs.StringVar(&o.faultHost, "fault-host", "", "io에서 닿는 astra 주소(인프라 장애 스크립트). 비면 인프라 장애를 받지 않는다")
 	fs.StringVar(&o.faultKeyFile, "fault-key-file", "", "astra 장애 스크립트 전용 개인키 파일. 비었거나 빈 파일이면 인프라 장애를 받지 않는다")
+	fs.StringVar(&o.analysisSocket, "analysis-socket", "", "분석 계정의 Claude를 부르는 소켓(orbit-analysis.socket, "+analysis.SocketPath+"). 비면 상시 시험 회차 끝에 Claude를 부르지 않는다")
 	fs.BoolVar(&o.showVersion, "version", false, "버전을 찍고 끝낸다")
 	if err := fs.Parse(args); err != nil || o.showVersion {
 		return o, err
@@ -220,7 +223,8 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	deps := scheduleDeps{cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, infra: infra}
+	deps := scheduleDeps{cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, infra: infra,
+		analysisSocket: o.analysisSocket}
 	if infraOK {
 		fr := newFaultRun(cfg, injector, q, o.dataDir)
 		// 다시 떴으면 끝나지 않은 장애의 복구 타이머를 이어 간다.
@@ -254,7 +258,7 @@ func run() error {
 	go sched.Run(ctx)
 	slog.Info("실행 서버 시작", "version", version, "socket", o.socket, "socket_group", o.socketGroup, "data", o.dataDir, "grafana_pins", grafanaToken != "",
 		"auto_round", rounds.Ready(), "criteria", o.criteriaFile, "discord", webhook != "", "infra_faults", infraOK,
-		"schedule", o.scheduleFile)
+		"schedule", o.scheduleFile, "analysis", o.analysisSocket)
 
 	select {
 	case <-ctx.Done():

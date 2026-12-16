@@ -36,11 +36,13 @@ type scheduleDeps struct {
 	infra faults.InfraSSH
 	// faults는 인프라 장애 자동 복구다. nil이면(장애 스크립트 키 없음) 장애가 있는 계획은 rejected로 옮긴다.
 	faults *faultrun.Manager
+	// analysisSocket은 분석 계정의 Claude를 부르는 소켓(#108)이다. 비면 Claude를 부르지 않는다.
+	analysisSocket string
 }
 
 // newScheduler는 서버 안 일정을 만든다. 설정 파일이 없으면 상태 조회만 되고 켤 수 없는 일정이다.
-// Claude 호출(#108)은 아직 연결하지 않는다. 그때까지 휴지 동안 잔잔해지지 않은 상시 시험 회차는
-// 복구를 고르지 못해 상시 시험을 멈춘다.
+// 분석 소켓이 있으면 상시 시험 회차 끝의 분석과 복구 고르기에 분석 계정의 Claude를 부른다(#108). 없으면
+// 휴지 동안 잔잔해지지 않은 상시 시험 회차는 복구를 고르지 못해 상시 시험을 멈춘다.
 func newScheduler(path, dataDir string, d scheduleDeps) (*schedule.Scheduler, error) {
 	s := &schedule.Scheduler{Queue: d.queue, Notify: d.notify}
 	if d.faults != nil {
@@ -54,6 +56,7 @@ func newScheduler(path, dataDir string, d scheduleDeps) (*schedule.Scheduler, er
 		if err := wireSchedule(s, c, d); err != nil {
 			return nil, err
 		}
+		wireAnalysis(s, d.analysisSocket, dataDir)
 	}
 	if err := s.Open(filepath.Join(dataDir, "schedule")); err != nil {
 		return nil, err

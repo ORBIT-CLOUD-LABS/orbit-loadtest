@@ -1,0 +1,31 @@
+# 분석 계정(orbit-analysis)으로 Claude Code를 한 번 부른다(#108). orbit-analysis.socket이 붙을 때마다 띄운다.
+# 요청은 소켓에서 한 줄 읽고(analysis.Request), Claude 기록(stream-json)과 끝 줄을 소켓으로 돌려준다.
+# 명령·인자·제한 시간은 여기와 cmd/orbit-analysis에 고정이다. 설치는 docs/io-setup.md.
+[Unit]
+Description=orbit-loadtest Claude analysis (%i)
+Documentation=https://github.com/ORBIT-CLOUD-LABS/orbit-loadtest/blob/develop/docs/io-setup.md
+
+[Service]
+Type=simple
+User=orbit-analysis
+Group=orbit-analysis
+# 보고서 읽기와 분석 쓰기 폴더(실행 서버 그룹 2770) 쓰기. docker 그룹은 주지 않는다.
+SupplementaryGroups=orbit-runserver
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# 무인 실행 토큰(`claude setup-token`). root 0600 파일을 systemd가 이 서비스에만 넘긴다. 빈 파일이면
+# 분석 계정의 로그인(~/.claude)을 쓴다.
+LoadCredential=claude-token:/etc/orbit-analysis/claude-token
+ExecStart=/usr/local/bin/orbit-analysis -claude /home/orbit-analysis/.local/bin/claude -data /var/lib/orbit-runserver
+# Claude 제한 시간(회차 분석 30분, 복구 고르기 10분)은 orbit-analysis가 지키고, 여기서 한 번 더 끊는다.
+RuntimeMaxSec=40min
+# 쓴 파일은 실행 서버 그룹이 읽기만 한다.
+UMask=0027
+# 조회 래퍼를 sudo로 부르므로 NoNewPrivileges는 켜지 않는다(sudo가 setuid로 orbit-query가 된다).
+# 홈 폴더(Claude Code 설정·기록)는 써야 하므로 ProtectHome도 켜지 않는다.
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
