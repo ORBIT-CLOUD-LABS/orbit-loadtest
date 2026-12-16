@@ -146,6 +146,14 @@ func TestEnsureLaunchesFromLayoutWhenFleetNeverLaunched(t *testing.T) {
 	assert.Empty(t, f.overlap)
 }
 
+func TestEnsureLaunchesOnlyMissingBatchesAfterPartialLaunch(t *testing.T) {
+	f := &fakeFleet{}
+	addBatch(f, "1216-1-Porter1", 1000, "exited", "")
+
+	require.NoError(t, newSwitcher(t, f).Ensure(context.Background(), "fleet-porter", nolog))
+	assert.Equal(t, []string{"launch 1216-9-Porter2", "start 1216-1-Porter1"}, f.calls)
+}
+
 func TestEnsureFailsWhenVehiclesDoNotBecomeIdle(t *testing.T) {
 	f := &fakeFleet{startStatus: "DOWNLOADING"}
 	addBatch(f, "1216-1-Porter1", 1000, "exited", "")

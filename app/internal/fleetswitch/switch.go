@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
@@ -105,8 +106,8 @@ func (s Switcher) Ensure(ctx context.Context, fleetID string, logf func(string, 
 		return nil // 같은 묶음이 이미 켜져 대기 중이면 바꾸지 않는다
 	}
 
-	bs := s.batches(snap)
-	for _, b := range bs {
+	stopped := false
+	for _, b := range s.batches(snap) {
 		if b.fleetID == fleetID || b.running == 0 {
 			continue
 		}
@@ -114,20 +115,28 @@ func (s Switcher) Ensure(ctx context.Context, fleetID string, logf func(string, 
 		if err := s.Fleet.StopBatch(ctx, b.name); err != nil {
 			return fmt.Errorf("묶음 %s 끄기: %w", b.name, err)
 		}
+		stopped = true
 	}
-	// 다른 묶음이 모두 꺼진 것을 확인한 뒤에 켠다. 두 묶음이 함께 켜진 순간이 없어야 한다.
-	if snap, err = s.Fleet.Status(ctx); err != nil {
-		return fmt.Errorf("io 차량 현황: %w", err)
-	}
-	if _, _, others := s.readiness(snap, fleetID); others > 0 {
-		return fmt.Errorf("다른 묶음의 차량 %d대가 아직 켜져 있어 %s를 켜지 않습니다", others, fleetID)
+	// 끈 묶음이 있으면 모두 꺼진 것을 확인한 뒤에 켠다. 두 묶음이 함께 켜진 순간이 없어야 한다.
+	if stopped {
+		if snap, err = s.Fleet.Status(ctx); err != nil {
+			return fmt.Errorf("io 차량 현황: %w", err)
+		}
+		if _, _, others := s.readiness(snap, fleetID); others > 0 {
+			return fmt.Errorf("다른 묶음의 차량 %d대가 아직 켜져 있어 %s를 켜지 않습니다", others, fleetID)
+		}
 	}
 
 	mine := slices.DeleteFunc(s.batches(snap), func(b batchState) bool { return b.fleetID != fleetID })
-	if len(mine) == 0 {
-		if err := s.launch(ctx, lf, *it.Fleet, logf); err != nil {
-			return err
+	// 앞서 띄우다 중간에 멈췄으면 일부 시작 버전 묶음만 있으므로, 없는 묶음만 마저 띄운다.
+	launched := make(map[string]bool, len(mine))
+	for _, b := range mine {
+		if parts := strings.SplitN(b.name, "-", 3); len(parts) == 3 {
+			launched[parts[2]] = true
 		}
+	}
+	if err := s.launch(ctx, lf, *it.Fleet, launched, logf); err != nil {
+		return err
 	}
 	for _, b := range mine {
 		if b.stopped == 0 {
@@ -141,13 +150,16 @@ func (s Switcher) Ensure(ctx context.Context, fleetID string, logf func(string, 
 	return s.waitIdle(ctx, fleetID, total, logf)
 }
 
-// launch는 구성 파일대로 묶음을 처음 띄운다.
-func (s Switcher) launch(ctx context.Context, lf fleetlayout.Fleet, cf catalog.Fleet, logf func(string, ...any)) error {
+// launch는 구성 파일대로 묶음을 띄운다. launched에 제목이 있는(이미 띄운) 묶음은 건너뛴다.
+func (s Switcher) launch(ctx context.Context, lf fleetlayout.Fleet, cf catalog.Fleet, launched map[string]bool, logf func(string, ...any)) error {
 	specs, err := lf.Specs(cf)
 	if err != nil {
 		return err
 	}
 	for _, spec := range specs {
+		if launched[spec.Title] {
+			continue
+		}
 		p, err := s.Fleet.Prepare(ctx, spec)
 		if err != nil {
 			return fmt.Errorf("묶음 %s 띄우기 준비: %w", spec.Title, err)
