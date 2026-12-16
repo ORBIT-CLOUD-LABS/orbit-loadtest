@@ -285,8 +285,19 @@ func (a *App) Launch(spec fleet.Spec) (string, error) {
 	a.mu.Unlock()
 	go func() {
 		defer a.CancelLaunch(p.Batch)
+		started := time.Now()
+		recorded := false
 		err := m.Launch(lctx, p, spec, "", func(pr fleet.Progress) {
 			runtime.EventsEmit(a.ctx, eventLaunch, pr)
+			// 접속 주소는 첫 진행에 정해져 있다. 시험 조건으로 Grafana에 한 번 남긴다.
+			if !recorded {
+				recorded = true
+				go func() {
+					if err := a.recordLaunch(pr, started); err != nil {
+						runtime.LogWarningf(a.ctx, "record launch: %v", err)
+					}
+				}()
+			}
 		})
 		// 중단은 Launch가 Canceled로 이미 알렸다.
 		if err != nil && !errors.Is(err, context.Canceled) {

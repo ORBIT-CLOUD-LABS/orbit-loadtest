@@ -42,7 +42,8 @@ const step = "30s"
 const server = `job="orbit-server"`
 
 // Build는 구간 요약 Markdown을 만든다. 조회 하나가 실패해도 그 칸에 이유를 적고 나머지를 이어서 만든다.
-func Build(ctx context.Context, src Source, r Range, pins []Pin, grafanaURL string, now time.Time) string {
+// launches는 이 구간에 돌던 차량 띄우기 기록(묶음·실제로 넣은 접속 주소)이고 시험 조건에 적는다.
+func Build(ctx context.Context, src Source, r Range, pins, launches []Pin, grafanaURL string, now time.Time) string {
 	b := &builder{ctx: ctx, src: src, at: r.To, dur: promDuration(r.To.Sub(r.From))}
 	loc := now.Location()
 	tf := func(t time.Time) string { return t.In(loc).Format("2006-01-02 15:04:05") }
@@ -57,6 +58,13 @@ func Build(ctx context.Context, src Source, r Range, pins []Pin, grafanaURL stri
 		}
 	}
 	verdictAt := b.out.Len()
+
+	if len(launches) > 0 {
+		b.out.WriteString("\n## 시험 조건\n\n| 띄운 시각 | 차량 띄우기 |\n| --- | --- |\n")
+		for _, l := range launches {
+			b.row(tf(l.At), l.Text)
+		}
+	}
 
 	if len(pins) > 0 {
 		b.out.WriteString("\n## 핀\n\n| 시각 | 메모 |\n| --- | --- |\n")
