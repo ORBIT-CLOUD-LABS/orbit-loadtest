@@ -17,7 +17,10 @@ type Manager struct {
 	Runner  remote.Runner
 	Images  Images
 	EnvFile string
-	Now     func() time.Time
+	// PinnedAddress는 OTA 서버·CDN 이름에 넣을 주소(접속 주소 고정)다. 비어 있으면
+	// io에서 이름을 풀어 나온 주소를 넣는다.
+	PinnedAddress string
+	Now           func() time.Time
 	// SettleDelay는 단계를 띄운 뒤 부하를 처음 보기까지 기다리는 시간이다.
 	// 방금 뜬 차량의 등록·첫 체크인이 부하에 잡히도록 둔다. 0이면 기본값이다.
 	SettleDelay time.Duration
@@ -54,6 +57,8 @@ type Progress struct {
 	// PinnedHost는 컨테이너 /etc/hosts에 고정한 OTA 서버·CDN "이름:IP"를 ", "로 이은 것이다.
 	// 비었으면 io에서 이름을 못 풀어 차량이 Docker 내장 DNS로 조회한다.
 	PinnedHost string `json:"pinnedHost"`
+	// PinnedFixed면 PinnedHost의 주소가 이름 풀이 결과가 아니라 설정의 접속 주소 고정 값이다.
+	PinnedFixed bool `json:"pinnedFixed"`
 	// Canceled면 띄우기를 중단해 남은 차량을 띄우지 않았다.
 	Canceled bool `json:"canceled"`
 }
@@ -96,13 +101,16 @@ func (m *Manager) Prepare(ctx context.Context, spec Spec) (Prepared, error) {
 // 컨테이너를 만든다. 유지 시간이 있으면 io에 타이머를 띄운다. onProgress는
 // 초마다 불린다.
 func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationID string, onProgress func(Progress)) error {
+	if err := ValidatePinnedAddress(m.PinnedAddress); err != nil {
+		return err
+	}
 	image := m.Images.Agent + ":" + spec.AgentVersion
 	var setup strings.Builder
 	setup.WriteString(PullScript(image))
 	for _, n := range p.networks {
 		setup.WriteString(CreateNetworkScript(n))
 	}
-	setup.WriteString(OTAHostScript(m.EnvFile))
+	setup.WriteString(OTAHostScript(m.EnvFile, m.PinnedAddress))
 	setupOut, err := m.Runner.Run(ctx, setup.String())
 	if err != nil {
 		return fmt.Errorf("이미지·네트워크 준비: %w", err)
@@ -125,6 +133,7 @@ func (m *Manager) Launch(ctx context.Context, p Prepared, spec Spec, annotationI
 	if hosts := parsePinnedHosts(setupOut); len(hosts) > 0 {
 		opts.AddHosts = hosts
 		prog.PinnedHost = strings.Join(hosts, ", ")
+		prog.PinnedFixed = m.PinnedAddress != ""
 	}
 	canceled := func() error {
 		prog.Canceled = true
