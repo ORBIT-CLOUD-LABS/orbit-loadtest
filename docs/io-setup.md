@@ -117,7 +117,8 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | API | `127.0.0.1:8740` (io 로컬 주소에만 엶, 인증 없음. 바깥에서는 SSH 터널) |
 | 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, 아래 보고서). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다 |
 | 자동 회차 폴더 | `/var/lib/orbit-runserver/rounds/<RUN_ID>/round.json`(회차가 만든 펌웨어·대상 차량), `rounds/pending`(정리가 끝나지 않은 회차) |
-| 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/vault-secret-id`, `/etc/orbit-loadtest/cdn-edge-token`, `/etc/orbit-loadtest/discord-webhook-url` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음) |
+| 인프라 장애 기록 | `/var/lib/orbit-runserver/infra-faults.json`(넣은 인프라 장애의 단계·시각·감지 신호. 다시 떠도 복구 타이머를 이어 감), `orbit-fault-known_hosts`(astra 호스트 키) |
+| 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/vault-secret-id`, `/etc/orbit-loadtest/cdn-edge-token`, `/etc/orbit-loadtest/discord-webhook-url`, `/etc/orbit-loadtest/orbit-fault-key` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음, 인프라 장애 키는 빈 파일이면 인프라 장애를 받지 않음) |
 | Vault CA | `/etc/orbit-loadtest/vault-ca.crt` (0644, 공개 인증서) |
 | 합격 기준 | `/etc/orbit-loadtest/criteria.json` (`-criteria-file`로 넘김. 없으면 모든 항목이 기준 미정이라 판정 보류) |
 
@@ -127,13 +128,14 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | --- | --- |
 | `verdict.md`, `verdict.json` | 합격 기준 판정(복구 시간, 오류율, 응답 시간 p95·p99, 유실 건수), 시험 조건(시나리오 파일, 차량 수, 묶음별 agent 이미지, server·Edge 이미지, 접속 경로, 띄우기 기록), 장애 기록지, 캠페인별 유실 대조 |
 | `range.md` | 실행 시작~끝 구간 리포트(관리 앱 구간 리포트와 같음). Grafana 토큰이 없으면 남기지 않는다 |
+| `faults.md`, `faults.csv` | 장애 기록지 표: 실행 시작~끝에 실행 서버가 넣은 인프라 장애(RUN_ID, 유형, 대상, 주입·감지·복구 시작·복구 끝 시각, 감지까지·복구까지 초, 비고). 넣은 장애가 없으면 남기지 않는다 |
 | `report.md`, `report.csv` | io 차량 기준 결과 요약과 차량별 기록 |
 
 판정은 항목마다 기준(이하)과 맞춘다. 넘은 항목이 하나라도 있으면 **불합격**이고 어느 기준인지 적는다. 넘은 항목 없이 기준이 비었거나 재지 못한 항목이 있으면 **판정 보류**다.
 
 | 항목 | 재는 법 |
 | --- | --- |
-| 복구 시간 | 장애 기록지(#98)가 있으면 주입~복구 중 가장 긴 것. 그 전까지는 구간에 울린 알림(Watchdog, 구간 전부터 울리던 알림 제외)의 감지~해제 중 가장 긴 것. 구간 끝까지 울리면 복구 안 됨으로 넘은 것으로 본다. 구간 안에서 꺼졌다 다시 울린 알림은 첫 감지~마지막 울림으로 묶여 길게 잡힌다 |
+| 복구 시간 | 구간에 장애 기록지(실행 서버가 넣은 인프라 장애)가 있으면 복구 시작~복구 끝(복구 짝을 부른 뒤 VIP 주인·파드 수가 넣기 전으로 돌아오기까지, 정해 둔 장애 길이는 빠짐) 중 가장 긴 것. 돌아오지 않은 장애가 있으면 구간 끝까지 잰 값으로 넘은 것으로 본다. 장애 기록지가 없으면 구간에 울린 알림(Watchdog, 구간 전부터 울리던 알림 제외)의 감지~해제 중 가장 긴 것. 구간 끝까지 울리면 복구 안 됨으로 넘은 것으로 본다. 구간 안에서 꺼졌다 다시 울린 알림은 첫 감지~마지막 울림으로 묶여 길게 잡힌다 |
 | 오류율 | 차량 API(`/api/v1/vehicles/{vehicleId}/...`) 5xx ÷ 전체 요청, 구간 전체 |
 | 응답 시간 p95·p99 | 차량 API `http_server_requests_seconds_bucket`의 구간 전체 분위수. 가장 큰 bucket을 넘으면 측정 범위 넘음으로 넘은 것으로 본다 |
 | 유실 건수 | 차량·캠페인마다 마지막 결과를 센 차량 보고와 캠페인 통계 API 총계 대조(`ha/update_loss.py --api-url`과 같은 기준, 추정값) |
@@ -173,6 +175,7 @@ sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/grafana-token
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/vault-secret-id
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/cdn-edge-token
 sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/discord-webhook-url
+sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/orbit-fault-key   # 인프라 장애는 아래 "인프라 장애 키 > 실행 서버 키"
 sudo editor /etc/orbit-loadtest/ota-admin-token
 sudo editor /etc/orbit-loadtest/grafana-token
 sudo editor /etc/orbit-loadtest/discord-webhook-url   # 보내지 않으려면 비워 둔다
@@ -207,11 +210,11 @@ sudo systemctl restart orbit-runserver
 
 ### 갱신
 
-설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. unit이 `LoadCredential`로 읽는 파일이 없으면 systemd가 서비스를 띄우지 않으므로, 자동 회차(#104)·판정 알림(#106) 전에 설치한 io는 unit을 바꾸기 전에 빈 파일이라도 만들어 둔다.
+설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. unit이 `LoadCredential`로 읽는 파일이 없으면 systemd가 서비스를 띄우지 않으므로, 자동 회차(#104)·판정 알림(#106)·인프라 장애 자동 복구(#98) 전에 설치한 io는 unit을 바꾸기 전에 빈 파일이라도 만들어 둔다. 인프라 장애 키를 넣는 법은 "인프라 장애 키 > 실행 서버 키"다.
 
 ```bash
-# 자동 회차(#104)·판정 알림(#106) 전에 설치한 io에서 unit을 바꿀 때만
-for f in vault-secret-id cdn-edge-token discord-webhook-url; do
+# 자동 회차(#104)·판정 알림(#106)·인프라 장애 자동 복구(#98) 전에 설치한 io에서 unit을 바꿀 때만
+for f in vault-secret-id cdn-edge-token discord-webhook-url orbit-fault-key; do
   sudo test -e /etc/orbit-loadtest/$f || sudo install -m 0600 -o root -g root /dev/null /etc/orbit-loadtest/$f
 done
 ```
@@ -244,6 +247,11 @@ ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
 | `POST /v1/jobs/{id}/report` | 끝난 작업의 보고서를 같은 작업 ID로 다시 만든다. 구간은 처음과 같고, io·OTA 서버에서 읽은 부분(결과 요약, 차량 수·묶음, 유실 대조)은 처음 보고서 값을 그대로 두고 지표(Grafana)로 재는 부분만 다시 만든다. 알림은 보내지 않는다. 판정을 JSON으로 돌려준다 |
 | `GET /v1/fleet` | io 차량 현황 |
 | `POST /v1/faults` | 장애 걸기·풀기. 본문 `{"action": "netem" 또는 "clear-netem", "ids": [...], "netem": {"delayMs": 200}, "clearAfterSec": 300}` |
+| `POST /v1/infra-faults` | 인프라 장애 넣기. 본문 `{"owner": "<이름>", "part": "infra.vm-poweroff", "target": "rp-cdn-1", "durationSec": 60}`. 넣기만 기다리고 202로 기록을 돌려준다. 길이 뒤 복구·감지·핀은 서버가 이어 간다. 앞 장애가 끝나지 않았거나 복구 실패로 막혀 있으면 409 |
+| `GET /v1/infra-faults` | 진행 중인 장애(`active`), 복구 실패로 다음 장애를 막고 있는 장애(`blocked`), 최근 기록 20개 |
+| `POST /v1/infra-faults/retry`, `/dismiss` | 복구 실패한 장애의 복구 짝 다시 부르기, 손으로 되돌린 뒤 막힘 풀기 |
+| `GET /v1/infra-faults/sheet.csv`, `/sheet.md` | 장애 기록지 전체(회차 밖에서 넣은 장애 포함) |
+| `GET /v1/jobs/{id}/faults.csv`, `/faults.md` | 그 회차의 장애 기록지 |
 
 ```bash
 jq -n --arg owner "$USER" --slurpfile s my.scenario '{owner: $owner, file: "my.scenario", scenario: $s[0]}' \
@@ -252,6 +260,8 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 ```
 
 `clearAfterSec` 풀기 예약은 서비스의 자식 프로세스라, 그 사이에 서비스를 다시 시작하면 사라진다. 다시 시작한 뒤에는 `clear-netem`으로 푼다.
+
+인프라 장애 복구 타이머는 `infra-faults.json`에 남겨 서비스를 다시 시작해도 이어 간다. 길이가 지났으면 뜨자마자 복구 짝을 부르고, 넣는 도중 꺼졌으면 들어갔는지 몰라 바로 되돌린다(복구 짝은 여러 번 불러도 같다). 복구 짝이 실패하거나 복구 짝 뒤 10분 안에 감지 신호(VIP 주인·파드 수)가 넣기 전으로 돌아오지 않으면 `인프라 복구 실패` 핀을 남기고 다음 인프라 장애를 거절한다. 대상을 확인해 `retry`로 다시 복구하거나, 손으로 되돌린 뒤 `dismiss`로 푼다. 감지 신호는 Grafana 토큰으로 Prometheus를 읽으므로, 토큰이 없으면 감지·복구 끝을 신호로 재지 않고 복구 짝이 끝난 시각을 복구 끝으로 적는다.
 
 #### 자동 회차
 
@@ -364,7 +374,7 @@ astra 쪽 계정·설치 위치는 orbit-infrastructure 관례(스크립트 `/us
 
 ### io: 전용 키
 
-실행 서버(#102)를 돌리는 계정에서 한다. 관리 앱의 장애 주입 → 인프라 카드도 앱이 SSH로 들어간 io 계정에서 `ssh orbit-fault`를 부르므로, 앱 계정이 다르면 그 계정에도 같은 설정을 둔다(키는 계정마다 따로 만들어 astra에 각각 등록). 사람 없이 부르므로 암호는 두지 않는다. 개인키는 복사하거나 저장소·문서에 남기지 않는다.
+관리 앱 직접 실행(실행 서버 사용 꺼짐)의 장애 주입 → 인프라 카드는 앱이 SSH로 들어간 io 계정에서 `ssh orbit-fault`를 부르므로, 그 계정에서 아래를 한다. 실행 서버는 홈 폴더가 없는 시스템 계정이라 아래 "실행 서버 키"로 따로 둔다(키는 계정마다 따로 만들어 astra에 각각 등록). 사람 없이 부르므로 암호는 두지 않는다. 개인키는 복사하거나 저장소·문서에 남기지 않는다.
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C orbit-fault@io -f ~/.ssh/orbit-fault
@@ -378,6 +388,22 @@ Host orbit-fault
   StrictHostKeyChecking accept-new
 EOF
 ```
+
+#### 실행 서버 키
+
+실행 서버가 인프라 장애를 넣고 자동 복구하려면(#98) 전용 키를 systemd 자격증명으로 넘긴다. 키 파일이 비어 있거나 `-fault-host`가 없으면 실행 서버는 뜨지만 인프라 장애 요청에 503으로 답한다. astra 호스트 키는 처음 붙을 때 `/var/lib/orbit-runserver/orbit-fault-known_hosts`에 받아 둔다.
+
+```bash
+sudo ssh-keygen -t ed25519 -N '' -C orbit-fault@io-runserver -f /etc/orbit-loadtest/orbit-fault-key
+sudo chmod 0600 /etc/orbit-loadtest/orbit-fault-key
+sudo cat /etc/orbit-loadtest/orbit-fault-key.pub   # astra에 넣을 공개키 (command 끝을 runserver로)
+echo 'ORBIT_RUNSERVER_ARGS=-fault-host <io에서 닿는 astra 주소>' | sudo tee -a /etc/orbit-loadtest/runserver.env
+sudo systemctl restart orbit-runserver
+```
+
+`runserver.env`에 `ORBIT_RUNSERVER_ARGS`가 이미 있으면 새 줄을 더하지 말고 그 줄에 `-fault-host <주소>`를 이어 적는다(같은 변수가 두 번 있으면 마지막 줄만 쓰인다).
+
+→ 기대: `journalctl -u orbit-runserver -n 5`의 `실행 서버 시작` 줄에 `infra_faults=true`가 나온다.
 
 ### astra: 계정·스크립트·키 등록
 
@@ -394,6 +420,7 @@ sudo editor /var/lib/orbit-fault/.ssh/authorized_keys
 
 ```text
 restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh io" ssh-ed25519 AAAA... orbit-fault@io
+restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh runserver" ssh-ed25519 AAAA... orbit-fault@io-runserver
 ```
 
 - `restrict`는 포트 전달·에이전트 전달·X11 전달·터미널(pty)·`~/.ssh/rc`를 모두 끈다(OpenSSH `no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty,no-user-rc`와 같음).
@@ -433,7 +460,7 @@ journalctl -t orbit-fault --since -10min
 sudo -u orbit-fault ssh -o BatchMode=yes <io 주소> true   # → Permission denied (astra에는 공개키만 있음)
 ```
 
-장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 `sudo rm /var/lib/orbit-fault/active`로 지운다.
+장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 `sudo rm /var/lib/orbit-fault/active`로 지운다. 실행 서버가 넣은 장애면 그 뒤 관리 앱 인프라 카드의 `손으로 되돌렸음`(또는 `POST /v1/infra-faults/dismiss`)으로 실행 서버의 막힘도 푼다.
 
 ## 알림 경로 감시
 

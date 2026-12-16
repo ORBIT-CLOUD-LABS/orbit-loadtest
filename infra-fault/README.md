@@ -27,7 +27,8 @@ io에서 `ssh orbit-fault <명령>`으로 부른다. 스크립트는 `SSH_ORIGIN
 - VM은 [orbit-infrastructure docs/vms.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/vms.md)의 물리 호스트에 있다. fw·rp는 astra에서 `qemu:///system`으로, 클러스터 VM은 `qemu+ssh://orbit-fault@<sol|mercury|vesper|terra>/system`으로 다룬다.
 - 워크로드는 `orbit-server`(namespace `ota`), `edge`(`cdn`, `edge-seoul`·`edge-daejeon`·`edge-busan`), `traefik`(`kube-system`)이다. kubeconfig는 `/etc/orbit-fault/kube/orbit-<클러스터>.yaml`.
 - 대상은 목록에 있는 것만 받는다. vault·log·metric·secure·astra·io는 목록에 없다.
-- 장애 길이는 스크립트가 재지 않는다. 부른 쪽(실행 서버, 관리 앱의 인프라 카드)이 시간이 되면 복구 부품을 부른다.
+- 장애 길이는 스크립트가 재지 않는다. 부른 쪽이 시간이 되면 복구 부품을 부른다. 실행 서버(`app/internal/faultrun`)는 io에서 타이머를 돌려 앱을 닫아도, 서버가 다시 떠도 되돌린다. 관리 앱 직접 실행(실행 서버 사용 꺼짐)은 앱이 기다리므로 그동안 앱을 닫으면 복구가 불리지 않는다.
+- 실행 서버는 홈 폴더가 없는 시스템 계정이라 `~/.ssh/config`의 `orbit-fault` 대신 `orbit-fault@<-fault-host>`에 키 파일(`-fault-key-file`)로 붙는다. 실행 서버 키는 `command="/usr/local/sbin/orbit-fault.sh runserver"`로 등록해 기록의 `caller`로 앱 계정과 구분한다.
 
 ## 한 번에 장애 하나
 
