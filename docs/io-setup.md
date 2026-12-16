@@ -156,6 +156,7 @@ restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh io" ssh-ed25
 | 필요한 것 | 위치 |
 | --- | --- |
 | astra `orbit-fault`의 키 (VM·물리 호스트 접속용) | `/etc/orbit-fault/id_ed25519` (`orbit-fault`, `0600`) |
+| fw·rp·클러스터 VM과 물리 호스트(sol·mercury·vesper·terra)의 호스트 키. `BatchMode=yes`라 모르는 호스트는 접속이 거부되어 장애·복구가 모두 실패한다 | `/var/lib/orbit-fault/.ssh/known_hosts` (`orbit-fault`, `0600`) |
 | 클러스터 VM이 있는 호스트(sol·mercury·vesper·terra)의 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 | `qemu+ssh://orbit-fault@<호스트>/system` |
 | fw·rp·클러스터 VM의 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop/start <nginx·keepalived·k3s>`만 허용하는 sudoers | `ssh orbit-fault@<VM> sudo -n systemctl ...` |
 | 클러스터마다 파드 삭제·Deployment 개수 변경만 되는 kubeconfig (namespace `ota`·`cdn`·`kube-system`) | `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (`root:orbit-fault`, `0640`) |
