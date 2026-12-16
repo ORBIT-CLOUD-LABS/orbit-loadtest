@@ -43,6 +43,8 @@ type world struct {
 	calls        []string
 	neverRestore bool
 	nopreempt    bool
+	// preemptDelay는 rp-cdn-1이 돌아온 뒤 VIP를 되찾기까지 읽는 횟수다(preempt 쌍).
+	preemptDelay int
 }
 
 func (w *world) StartInfra(_ context.Context, f faults.InfraFault) (string, error) {
@@ -79,7 +81,7 @@ func (w *world) Read(context.Context, faults.InfraFault) (Snapshot, error) {
 	if w.recovered && !w.neverRestore {
 		if w.reads++; w.reads > w.restoreAfter {
 			nodes = []string{"rp-cdn-1", "rp-cdn-2"}
-			if !w.nopreempt {
+			if !w.nopreempt && w.reads > w.restoreAfter+w.preemptDelay {
 				owner = "rp-cdn-1"
 			}
 		}
@@ -120,7 +122,7 @@ func newManager(t *testing.T, w *world, p *pins) *Manager {
 	t.Helper()
 	m := &Manager{
 		Injector: w, Signals: w, Pin: p.Pin, RunID: func() int64 { return 7 },
-		Dir: t.TempDir(), Poll: time.Millisecond, Settle: 5 * time.Second,
+		Dir: t.TempDir(), Poll: time.Millisecond, Settle: 5 * time.Second, Hold: time.Second,
 		Now: (&clock{now: time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)}).Now,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -199,6 +201,20 @@ func TestNopreemptPairRecoversWithMovedOwner(t *testing.T) {
 	got := p.All()
 	assert.Equal(t, pinned{"CDN", "인프라 복구 끝 VM 강제 종료 rp-cdn-1 60초 (회차 7) · VIP rp-cdn 주인 rp-cdn-1 → rp-cdn-2(nopreempt)", rec.Recovered}, got[len(got)-1])
 	assert.Nil(t, m.Status().Blocked, "다음 장애를 막지 않는다")
+}
+
+func TestPreemptPairWaitsForOwnerToReturn(t *testing.T) {
+	w, p := &world{restoreAfter: 2, preemptDelay: 5}, &pins{}
+	m := newManager(t, w, p)
+	m.Hold = time.Hour // 주인이 바뀐 채로는 끝내지 않는다
+
+	rec, err := m.Inject(context.Background(), vmOff(t, 60), "tester")
+	require.NoError(t, err)
+	rec = wait(t, m, rec.ID)
+	require.Equal(t, StateDone, rec.State, rec.Error)
+	assert.Empty(t, rec.Note, "노드가 돌아온 직후 잠시 남은 주인은 nopreempt로 적지 않는다")
+	got := p.All()
+	assert.Equal(t, "인프라 복구 끝 VM 강제 종료 rp-cdn-1 60초 (회차 7)", got[len(got)-1].text)
 }
 
 func TestRecoveryFailureBlocksNextFault(t *testing.T) {

@@ -19,6 +19,9 @@ const (
 	DefaultPoll = 5 * time.Second
 	// DefaultSettle은 복구 짝이 끝난 뒤 감지 신호가 넣기 전으로 돌아오기를 기다리는 시간이다.
 	DefaultSettle = 10 * time.Minute
+	// DefaultHold는 원래대로 돌아왔지만 VIP 주인이 넣기 전과 다를 때, 그 주인이 그대로인지 지켜보는 시간이다.
+	// preempt 쌍(rp)은 돌아온 노드가 수집되기 시작한 뒤 VIP를 되찾기까지 수집 간격 몇 번이 걸린다.
+	DefaultHold = 30 * time.Second
 	// injectTimeout은 넣기 전 신호 읽기와 장애 스크립트 넣기에 쓰는 시간이다.
 	injectTimeout = 2 * time.Minute
 	// readTimeout·pinTimeout은 신호 한 번 읽기와 핀 하나에 쓰는 시간이다.
@@ -60,9 +63,10 @@ type Manager struct {
 	RunID func() int64
 	// Dir은 기록 파일(FileName)을 둘 폴더다.
 	Dir string
-	// Poll·Settle이 0이면 DefaultPoll·DefaultSettle이다.
+	// Poll·Settle·Hold가 0이면 DefaultPoll·DefaultSettle·DefaultHold다.
 	Poll   time.Duration
 	Settle time.Duration
+	Hold   time.Duration
 	// Now가 nil이면 time.Now다.
 	Now func() time.Time
 
@@ -316,8 +320,16 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	if settle <= 0 {
 		settle = DefaultSettle
 	}
+	hold := m.Hold
+	if hold <= 0 {
+		hold = DefaultHold
+	}
 	deadline := m.now().Add(settle)
 	last := ""
+	// moved·since는 원래대로지만 VIP 주인이 넣기 전과 다른 상태와 그 상태를 처음 본 시각이다. preempt 쌍은
+	// 노드가 돌아온 뒤 잠시 있다 VIP를 되찾으므로, 주인이 hold 동안 그대로일 때만 바뀐 채 끝난 것으로 본다.
+	var moved string
+	var since time.Time
 	for {
 		at := m.now()
 		s, err := m.read(ctx, f)
@@ -325,16 +337,29 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 		case err != nil:
 			last = "감지 신호를 읽지 못함: " + err.Error()
 		case s.Restored(*rec.Baseline):
-			finish(at, s.vipMoved(*rec.Baseline))
-			return
+			mv := s.vipMoved(*rec.Baseline)
+			if mv == "" {
+				finish(at, "")
+				return
+			}
+			if mv != moved {
+				moved, since = mv, at
+			}
+			if at.Sub(since) >= hold {
+				finish(since, moved)
+				return
+			}
+			last = "VIP 주인이 자리 잡기를 기다림: " + moved
 		default:
+			moved, since = "", time.Time{}
 			last = s.diff(*rec.Baseline)
 			m.markDetected(id, f, s, *rec.Baseline, at)
 		}
 		if ctx.Err() != nil {
 			return // 서버가 끝나는 중이다. 다시 뜨면 다시 기다린다.
 		}
-		if !at.Before(deadline) {
+		// 기다리는 시간이 끝날 때 주인이 자리 잡기를 기다리는 중이면 hold만큼 더 기다린다.
+		if !at.Before(deadline) && (since.IsZero() || !at.Before(deadline.Add(hold))) {
 			m.fail(id, fmt.Sprintf("%s 뒤 %s 안에 원래대로 돌아오지 않음: %s", f.Recovery.Name, settle, last))
 			return
 		}
