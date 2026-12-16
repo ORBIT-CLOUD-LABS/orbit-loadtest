@@ -23,6 +23,18 @@ NETEM_CONF=$R/etc/modules-load.d/netem.conf
 OS_RELEASE=$R/etc/os-release
 APT_KEYRING=$R/etc/apt/keyrings/docker.asc
 APT_LIST=$R/etc/apt/sources.list.d/docker.list
+# 6 분석(#107): 조회 래퍼와 그 계정만 읽는 설정, 분석 계정 sudoers. 설정 안 경로는 io에서 본 경로다.
+QUERY_BIN=$R/usr/local/bin/orbit-query
+QUERY_DIR=$R/etc/orbit-query
+QUERY_CONFIG=$QUERY_DIR/config.json
+QUERY_KEY=$QUERY_DIR/astra_ed25519
+QUERY_KNOWN_HOSTS=$QUERY_DIR/known_hosts
+SUDOERS_QUERY=$R/etc/sudoers.d/orbit-query
+QUERY_USER=orbit-query
+ANALYSIS_USER=orbit-analysis
+# 분석 계정이 쓸 수 있는 폴더(실행 서버 작업 폴더 아래, 실행 서버 그룹 2770). #108이 이 경로를 그대로 쓴다.
+# 분석 결과(RUN_ID별), 상시 시험 계획(schedule.json standing.claudeDir), 목록 추가 요청, 복구 요청.
+ANALYSIS_DIRS="analysis plans/claude requests/catalog requests/recovery"
 # 실행 서버 자격증명을 새로 쓰면 남기는 표시. systemd는 LoadCredential 파일을 서비스가 뜰 때만 복사하므로
 # install이 이 표시를 보고 다시 시작한다.
 CREDS_CHANGED=$ETC/.credentials-changed
@@ -186,13 +198,29 @@ cmd_check() {
 # ---------------------------------------------------------------- 자격증명
 
 # needs [--optional]: 비어 있어 물어야 하는 값 이름. 이미 채운 값은 내보내지 않는다.
+# needs [--optional] [--analysis] [--es]: --analysis면 조회 래퍼의 Grafana Viewer 토큰, --es면 Elasticsearch 비밀번호도.
 cmd_needs() {
+  local optional=0 analysis=0 es=0 f
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --optional) optional=1 ;;
+      --analysis) analysis=1 ;;
+      --es) es=1 ;;
+      *) die "모르는 needs 인자: $1" ;;
+    esac
+    shift
+  done
   [ -e "$AGENT_ENV" ] || say agent-env
-  local f
   for f in ota-admin-token grafana-token; do
     filled "$ETC/$f" || say "$f"
   done
-  [ "${1:-}" = --optional ] || return 0
+  if [ "$analysis" = 1 ] || analysis_installed; then
+    [ -n "$(query_get grafana.token)" ] || say query-grafana-token
+    if [ "$es" = 1 ] || [ -n "$(query_get elasticsearch.username)" ]; then
+      [ -n "$(query_get elasticsearch.password)" ] || say query-es-password
+    fi
+  fi
+  [ "$optional" = 1 ] || return 0
   for f in vault-secret-id cdn-edge-token discord-webhook-url; do
     filled "$ETC/$f" || say "$f"
   done
@@ -226,6 +254,14 @@ cmd_write_secret() {
       printf '%s' "$value" | write_new 0600 root:root "$ETC/$name"
       touch "$CREDS_CHANGED"
       say "  $name 씀 (root 0600)"
+      ;;
+    query-grafana-token | query-es-password)
+      local key=grafana.token
+      [ "$name" = query-grafana-token ] || key=elasticsearch.password
+      ensure_query_account
+      [ -n "$(query_get "$key")" ] && { say "  $name: 이미 있어 그대로 둠"; return 0; }
+      printf '%s' "$value" | query_set "$key"
+      say "  $name 씀 ($QUERY_CONFIG, $QUERY_USER 0600)"
       ;;
     watchdog-webhook)
       case $value in https://discord.com/api/webhooks/*/slack) die "알림 감시 웹훅 끝에 /slack을 붙이지 않습니다 (watchdog/README.md)" ;; esac
@@ -322,14 +358,198 @@ install_watchdog() {
   say "  설치됨"
 }
 
+# ---------------------------------------------------------------- 6 분석
+
+analysis_installed() { [ -x "$QUERY_BIN" ]; }
+user_exists() { getent passwd "$1" >/dev/null 2>&1; }
+in_group() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx "$2"; }
+
+# query_get <절.키>: 조회 래퍼 설정 값. 파일·키가 없으면 빈 줄
+query_get() {
+  [ -r "$QUERY_CONFIG" ] || return 0
+  python3 -c 'import json,sys
+c=json.load(open(sys.argv[1]))
+a,b=sys.argv[2].split(".")
+print(c.get(a,{}).get(b,""))' "$QUERY_CONFIG" "$1" 2>/dev/null || true
+}
+
+# query_set <절.키>: 표준 입력 값을 조회 래퍼 설정에 넣는다. 래퍼 계정만 읽는 0600으로 바꿔 넣는다.
+# 값은 명령줄에 두지 않는다(비밀값도 이 길로 쓴다).
+query_set() {
+  python3 -c 'import json,sys
+p,key=sys.argv[1:3]
+try:
+    c=json.load(open(p))
+except FileNotFoundError:
+    c={}
+a,b=key.split(".")
+c.setdefault(a,{})[b]=sys.stdin.read()
+json.dump(c,sys.stdout,indent=2,ensure_ascii=False)
+print()' "$QUERY_CONFIG" "$1" | write_new 0600 "$QUERY_USER:$QUERY_USER" "$QUERY_CONFIG"
+}
+
+# ensure_query_account: 래퍼 계정과 그 계정만 여는 설정 폴더
+ensure_query_account() {
+  user_exists "$QUERY_USER" ||
+    act "$QUERY_USER 시스템 계정 만들기" useradd --system --no-create-home --shell /usr/sbin/nologin "$QUERY_USER"
+  [ -d "$QUERY_DIR" ] || act "$QUERY_DIR 만들기 ($QUERY_USER 0700)" mkd 0700 "$QUERY_USER:$QUERY_USER" "$QUERY_DIR"
+}
+
+# query_probe <astra 주소> <known_hosts>: 래퍼 키로 astra 강제 명령에 읽기 하나를 부른다. 붙으면 0
+query_probe() {
+  ssh -n -F none -i "$QUERY_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 \
+    -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$2" "$QUERY_USER@$1" -- kubectl get namespaces -o name 2>/dev/null |
+    grep -q '^namespace/'
+}
+
+# sudoers_line: 분석 계정이 래퍼 하나만 래퍼 계정으로 부르게 한다. env_reset 기본값을 그대로 두려고 SETENV는 주지 않는다
+sudoers_line() { printf '%s ALL=(%s) NOPASSWD: /usr/local/bin/orbit-query\n' "$ANALYSIS_USER" "$QUERY_USER"; }
+
+install_sudoers() {
+  local tmp
+  tmp=$(mktemp)
+  sudoers_line >"$tmp"
+  if cmp -s "$tmp" "$SUDOERS_QUERY"; then
+    rm -f "$tmp"
+    return 0
+  fi
+  visudo -cf "$tmp" >/dev/null || { rm -f "$tmp"; die "sudoers 형식 오류"; }
+  mkdir -p "$(dirname "$SUDOERS_QUERY")"
+  put 0440 root:root "$tmp" "$SUDOERS_QUERY"
+  rm -f "$tmp"
+}
+
+# install_analysis <묶음 폴더> <켜기 0|1> <ES 주소> <ES 계정> <astra 주소>
+install_analysis() {
+  local src=$1 on=$2 es_url=$3 es_user=$4 host=$5 d why=''
+  say "[6 분석]"
+  if [ "$on" = 0 ] && ! analysis_installed; then
+    say "  건너뜀: 켜지 않음(--analysis)"
+    return 0
+  fi
+  command -v python3 >/dev/null 2>&1 || { say "  건너뜀: io에 python3 없음(조회 래퍼 설정을 쓰지 못함)"; return 0; }
+
+  # 분석 계정: 홈 폴더(Claude Code 설정)와 셸을 주고, 실행 서버 그룹으로 보고서만 읽는다. docker 그룹은 root와 같아 주지 않는다
+  if ! user_exists "$ANALYSIS_USER"; then
+    act "$ANALYSIS_USER 계정 만들기 (홈 폴더, 실행 서버 그룹, 비밀번호 없음)" \
+      useradd --create-home --shell /bin/bash --groups orbit-runserver "$ANALYSIS_USER"
+  elif ! in_group "$ANALYSIS_USER" orbit-runserver; then
+    act "${ANALYSIS_USER}를 orbit-runserver 그룹에 넣기 (보고서 읽기)" usermod -aG orbit-runserver "$ANALYSIS_USER"
+  fi
+  if in_group "$ANALYSIS_USER" docker; then
+    act "${ANALYSIS_USER}를 docker 그룹에서 빼기 (root와 같은 권한, 실행 서버 API 소켓)" gpasswd -d "$ANALYSIS_USER" docker
+  fi
+  ensure_query_account
+
+  if [ -e "$src/orbit-query" ] && ! cmp -s "$src/orbit-query" "$QUERY_BIN"; then
+    act "조회 래퍼 설치 ($QUERY_BIN)" put 0755 root:root "$src/orbit-query" "$QUERY_BIN"
+  fi
+  if [ "$(sudoers_line)" != "$(cat "$SUDOERS_QUERY" 2>/dev/null)" ]; then
+    act "sudoers ($SUDOERS_QUERY 0440): ${ANALYSIS_USER} → ${QUERY_USER}로 orbit-query만" install_sudoers
+  fi
+
+  # 분석 계정이 쓰는 폴더. 실행 서버가 읽고 옮기므로 실행 서버 소유, 그룹 쓰기, 새 파일은 같은 그룹(setgid)
+  [ -d "$DATA" ] || act "$DATA 만들기" mkd 0750 orbit-runserver:orbit-runserver "$DATA"
+  [ -d "$DATA/plans" ] || act "$DATA/plans 만들기 (0750)" mkd 0750 orbit-runserver:orbit-runserver "$DATA/plans"
+  [ -d "$DATA/requests" ] || act "$DATA/requests 만들기 (0750)" mkd 0750 orbit-runserver:orbit-runserver "$DATA/requests"
+  for d in $ANALYSIS_DIRS; do
+    [ -d "$DATA/$d" ] || act "분석 쓰기 폴더 $DATA/$d (2770)" mkd 2770 orbit-runserver:orbit-runserver "$DATA/$d"
+  done
+
+  if [ "$DRY" = 1 ]; then
+    say "  (dry-run) 조회 래퍼 설정 주소 채우기, 래퍼 astra 키 확인"
+    return 0
+  fi
+  # 비밀이 아닌 값: 주소·계정·파일 경로. 준 값으로 바꾼다
+  [ -n "$(query_get grafana.url)" ] || printf '%s' "$GRAFANA_URL" | query_set grafana.url
+  [ -z "$es_url" ] || [ "$(query_get elasticsearch.url)" = "$es_url" ] || printf '%s' "$es_url" | query_set elasticsearch.url
+  [ -z "$es_user" ] || [ "$(query_get elasticsearch.username)" = "$es_user" ] || printf '%s' "$es_user" | query_set elasticsearch.username
+  [ -z "$host" ] || [ "$(query_get astra.host)" = "$host" ] || printf '%s' "$host" | query_set astra.host
+  [ -n "$(query_get astra.user)" ] || printf '%s' "$QUERY_USER" | query_set astra.user
+  [ -n "$(query_get astra.identityFile)" ] || printf '%s' /etc/orbit-query/astra_ed25519 | query_set astra.identityFile
+  [ -n "$(query_get astra.knownHostsFile)" ] || printf '%s' /etc/orbit-query/known_hosts | query_set astra.knownHostsFile
+
+  # astra 강제 명령 키: 비었으면 만들고 공개키를 보인다
+  if ! filled "$QUERY_KEY"; then
+    local tmp
+    tmp=$(mktemp -d)
+    ssh-keygen -q -t ed25519 -N '' -C orbit-query@io -f "$tmp/key"
+    put 0600 "$QUERY_USER:$QUERY_USER" "$tmp/key" "$QUERY_KEY"
+    put 0644 root:root "$tmp/key.pub" "$QUERY_KEY.pub"
+    rm -rf "$tmp"
+    say "  조회 래퍼 astra 키 만듦. astra orbit-query authorized_keys에 넣을 줄(docs/io-setup.md \"astra 조회 강제 명령\"):"
+    say "    restrict,from=\"<io 주소>\",command=\"/usr/local/sbin/orbit-query-astra.sh io\" $(cat "$QUERY_KEY.pub")"
+  fi
+  analysis_reasons
+  if [ -n "$why" ]; then
+    say "  설치됨, 조회 일부 못 함: $why"
+  else
+    say "  설치됨"
+  fi
+}
+
+# analysis_reasons: 조회 래퍼로 아직 못 하는 조회와 이유를 부른 쪽의 why에 덧붙인다(astra는 실제로 붙어 본다)
+analysis_reasons() {
+  [ -n "$(query_get grafana.token)" ] || add_why "Grafana Viewer 토큰 없음(--analysis로 입력)"
+  if [ -z "$(query_get elasticsearch.url)" ] || [ -z "$(query_get elasticsearch.password)" ]; then
+    add_why "Elasticsearch 읽기 계정 없음(--es-url·--es-user)"
+  fi
+  local host
+  host=$(query_get astra.host)
+  if [ -z "$host" ]; then
+    add_why "astra 주소 없음(--query-host 또는 --fault-host)"
+  elif ! query_probe "$host" "$QUERY_KNOWN_HOSTS"; then
+    add_why "astra 조회 강제 명령 안 됨(공개키 등록·orbit-query-astra·읽기 전용 kubeconfig 대기)"
+  fi
+  if [ -e "$QUERY_KNOWN_HOSTS" ] && [ "$DRY" = 0 ]; then
+    chown "$QUERY_USER:$QUERY_USER" "$QUERY_KNOWN_HOSTS"
+    chmod 0600 "$QUERY_KNOWN_HOSTS"
+  fi
+}
+
+# as_analysis <명령...>: 분석 계정으로 실행한다(권한 점검용, 읽기만)
+as_analysis() { runuser -u "$ANALYSIS_USER" -- "$@" </dev/null >/dev/null 2>&1; }
+
+# isolation <항목> <기대> <실제>
+isolation() { if [ "$2" = "$3" ]; then say "  [ok] $1 → $3"; else say "  [다름] $1 — 기대: $2 / 실제: $3"; fi; }
+
+# analysis_isolation: 분석 계정이 바꾸는 권한이 없는지 그 계정으로 실제로 해 본다. 읽기·연결만 하고 바꾸지 않는다
+analysis_isolation() {
+  say "[분석 계정 권한 점검] (${ANALYSIS_USER}로 읽기·연결만 해 봄)"
+  local f d
+  if in_group "$ANALYSIS_USER" docker; then isolation "docker 그룹" 아님 "들어 있음"; else isolation "docker 그룹" 아님 아님; fi
+  for f in "$ETC/orbit-fault-key" "$ETC/vault-secret-id" "$ETC/ota-admin-token" "$QUERY_CONFIG" "$QUERY_KEY"; do
+    if as_analysis test -r "$f"; then isolation "${f#"$R"} 읽기" 거부 읽힘; else isolation "${f#"$R"} 읽기" 거부 거부; fi
+  done
+  if as_analysis curl -fsS -m 3 --unix-socket "$API_SOCKET" "$HEALTH_URL"; then
+    isolation "실행 서버 API 소켓(작업 넣기)" 거부 붙음
+  else
+    isolation "실행 서버 API 소켓(작업 넣기)" 거부 거부
+  fi
+  if as_analysis test -r "$DATA"; then isolation "보고서 폴더 ${DATA#"$R"} 읽기" 됨 됨; else isolation "보고서 폴더 ${DATA#"$R"} 읽기" 됨 거부; fi
+  for d in $ANALYSIS_DIRS; do
+    if as_analysis test -w "$DATA/$d"; then isolation "${DATA#"$R"}/$d 쓰기" 됨 됨; else isolation "${DATA#"$R"}/$d 쓰기" 됨 거부; fi
+  done
+  if as_analysis sudo -n -u "$QUERY_USER" /usr/local/bin/orbit-query kubectl delete pod x; then
+    isolation "orbit-query kubectl delete" 거부 실행됨
+  else
+    isolation "orbit-query kubectl delete" 거부 거부
+  fi
+}
+
 # install [--bundle <폴더>] [--fault-host <주소>] [--vault-role-id <id>]
+#         [--analysis] [--es-url <주소>] [--es-user <계정>] [--query-host <astra 주소>]
 cmd_install() {
-  local bundle='' fault_host='' role_id=''
+  local bundle='' fault_host='' role_id='' analysis=0 es_url='' es_user='' query_host=''
   while [ $# -gt 0 ]; do
     case $1 in
       --bundle) bundle=$2; shift 2 ;;
       --fault-host) fault_host=$2; shift 2 ;;
       --vault-role-id) role_id=$2; shift 2 ;;
+      --analysis) analysis=1; shift ;;
+      --es-url) es_url=$2; shift 2 ;;
+      --es-user) es_user=$2; shift 2 ;;
+      --query-host) query_host=$2; shift 2 ;;
       *) die "모르는 install 인자: $1" ;;
     esac
   done
@@ -421,6 +641,7 @@ cmd_install() {
   fi
 
   install_watchdog "$bundle"
+  install_analysis "$bundle" "$analysis" "$es_url" "$es_user" "${query_host:-$fault_host}"
 }
 
 # ---------------------------------------------------------------- 요약과 다른 저장소 약속 점검
@@ -577,7 +798,14 @@ cmd_status() {
   else
     say "    일정: 건너뜀 — $ETC/schedule.json 없음(값은 기준 시험 뒤 정함)"
   fi
-  say "  6 분석(orbit-query): 건너뜀 — #107 자격증명 발급 뒤 더함"
+  local s6=0
+  if analysis_installed && [ -e "$SUDOERS_QUERY" ] && user_exists "$ANALYSIS_USER"; then
+    why=''
+    analysis_reasons
+    if [ -z "$why" ]; then say "  6 분석(orbit-query): 설치됨"; s6=1; else say "  6 분석(orbit-query): 설치됨, 조회 일부 못 함 — $why"; fi
+  else
+    say "  6 분석(orbit-query): 건너뜀 — 켜지 않음(--analysis)"
+  fi
 
   say "[지금 돌릴 수 있는 시험]"
   if [ "$s1$s2" = 11 ]; then
@@ -585,10 +813,12 @@ cmd_status() {
     [ "$s4" = 0 ] || say "  - 인프라 장애 넣기·자동 복구"
     [ "$s5" = 0 ] || say "  - 자동 회차"
     [ "$sch" = 0 ] || say "  - 일정(기준·상시 시험)"
+    [ "$s6" = 0 ] || say "  - 분석 계정의 조회 래퍼 조회(Grafana·로그 검색·kubectl get·서비스 로그)"
   else
     say "  - 없음: 1 앱·2 실행 서버가 먼저 필요"
   fi
   cmd_contracts
+  ! user_exists "$ANALYSIS_USER" || analysis_isolation
 }
 
 cmd_version() {
