@@ -25,7 +25,7 @@ osTextTree(document.body);
 
 // ---- 누른 버튼 처리 중 표시 ----
 // 화면이 스스로 부르는 주기 호출은 버튼과 상관없으므로 표시하지 않는다.
-const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "ReportScopes", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner",
+const BACKGROUND_CALLS = new Set(["Status", "StatusFor", "ReportScopes", "IsRefreshAdmin", "CheckUpdate", "ScenarioState", "OpenAnnotation", "RecentPins", "AppVersion", "GetConfig", "SaveWindowState", "ScenarioOwner", "RunServerView",
   "HasGrafanaToken", "HasAdminToken", "SSHKeyState", "CheckClients", "ListPresets", "LastSpec", "LatestAgentVersion"]);
 // 누른 뒤 이 시간 안에 시작한 호출만 그 버튼 몫으로 본다. 확인 창(ask)에서 누른 버튼은
 // 원래 버튼의 연장으로 보고 시각만 늦춘다.
@@ -2246,6 +2246,8 @@ async function loadSettings() {
   const m = c.defaultMix?.[0] || {};
   $$("#default-mix input").forEach((i) => { i.value = m[i.dataset.k] ?? ""; });
   $("#fw-dir").value = c.firmwareDir || "";
+  $("#use-run-server").checked = !!c.useRunServer;
+  window.refreshRunServer?.();
   await showTokenState();
   await showAdminTokenState();
 }
@@ -2256,9 +2258,11 @@ $("#settings-save").addEventListener("click", async () => {
   const m = { percent: 100 };
   $$("#default-mix input").forEach((i) => { m[i.dataset.k] = i.value.trim(); });
   c.defaultMix = [m];
+  c.useRunServer = $("#use-run-server").checked;
   try {
     await api().SaveConfig(c);
     state.config = c;
+    window.refreshRunServer?.();
     startTimer();
     alertMsg("#settings-msg", "저장되었습니다");
   } catch (e) { alertMsg("#settings-msg", errText(e), true); }

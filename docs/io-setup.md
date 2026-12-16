@@ -165,7 +165,7 @@ journalctl -u orbit-runserver -n 20
 
 ### 쓰기
 
-Mac에서 터널을 열고 로컬 주소로 부른다. 터널은 노트북을 닫으면 끊기지만 작업은 io에서 계속 돈다.
+관리 앱은 설정 → 연결 `실행 서버 사용`을 켜면 아래 터널을 스스로 열고 이 API를 부른다(`app/README.md` "실행 서버 모드"). 앱 없이 직접 부를 때는 Mac에서 터널을 열고 로컬 주소로 부른다. 터널은 노트북을 닫으면 끊기지만 작업은 io에서 계속 돈다.
 
 ```bash
 ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
@@ -174,6 +174,7 @@ ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
 | 요청 | 하는 일 |
 | --- | --- |
 | `POST /v1/jobs` | 시나리오 작업 넣기. 본문 `{"owner": "<이름>", "file": "<파일 이름>", "scenario": <.scenario 파일 내용>}`. 돌고 있는 작업이 있으면 기다린다 |
+| `GET /v1/health` | 서버 버전과 API 판(`{"version": "...", "api": 1}`). 앱은 API 판이 자기와 같은 서버에만 붙는다 |
 | `GET /v1/jobs`, `GET /v1/jobs/{id}` | 작업 목록, 작업 하나와 마지막 실행 상태 |
 | `POST /v1/jobs/{id}/cancel` | 기다리는 작업은 빼고, 돌고 있는 작업은 캠페인을 INACTIVE로 바꾸고 보고서를 남긴 뒤 끝냄 |
 | `POST /v1/jobs/{id}/pause`, `/resume`, `/next?force=true` | 돌고 있는 작업의 일시 중지, 다시 시작, 사람 확인이 필요한 다음 단계 시작 |

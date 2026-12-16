@@ -11,7 +11,12 @@ const camp = {
   shared: null, // io에 올라온 진행 {owner, state, ageSeconds}
   owner: "", // 이 앱 이름(계정@컴퓨터)
   readonly: null, // 다른 앱 진행을 보는 중이면 그 진행
+  server: null, // 실행 서버 모드의 화면 {enabled, version, error, jobs, current: {job, state}}
+  serverJob: null, // 화면에 그리는 실행 서버 작업(누가 시작했는지, 조작할 작업 ID)
 };
+
+// serverMode면 시나리오 실행·조작을 io 실행 서버에 맡긴다(설정 '실행 서버 사용').
+const serverMode = () => !!state.config?.useRunServer;
 
 const curFile = () => camp.files[camp.cur];
 
@@ -209,12 +214,14 @@ function summaryHTML() {
   const probs = (c.problems || []).map((p) => `<li class="bad">${esc(p)}</li>`).join("");
   const items = (c.items || []).map((it) => `<li class="${it.ok ? "ok" : "bad"}"><span>${esc(it.label)}</span>${!it.ok && it.model ? `<button type="button" class="link" data-act="make-fw" data-m="${esc(it.model)}" data-v="${esc(it.version)}" title="펌웨어 화면에서 만들고 CSV로 캠페인 대시보드에 등록합니다">펌웨어 화면</button>` : ""}</li>`).join("");
   const server = c.serverError ? `<p class="msg error">${esc(c.serverError)}</p>` : "";
-  const running = camp.run?.running && !camp.run?.finished;
+  // 실행 서버 큐에는 서버 작업이 돌고 있어도 넣을 수 있다. 이 앱 안 실행이 돌고 있을 때만 막는다.
+  const running = camp.run?.running && !camp.run?.finished && !camp.serverJob;
+  const queued = serverMode() && camp.serverJob?.status === "running";
   return `${head}${facts}${disk}
     <div class="field-label" style="margin-top:16px">실행 전 확인</div>
     <ul class="checks">${probs}${items}</ul>${server}
-    <button type="button" class="primary full" data-act="run" ${c.canRun && !running ? "" : "disabled"}>${!running ? "실행" : camp.readonly ? `${esc(camp.readonly.owner)}에서 실행 중` : "다른 시나리오 실행 중"}</button>
-    <p class="muted small">실행하면 ${isSteady(s) ? "첫 묶음" : "1단계"} 캠페인을 서버에 바로 등록합니다</p>`;
+    <button type="button" class="primary full" data-act="run" ${c.canRun && !running ? "" : "disabled"}>${running ? (camp.readonly ? `${esc(camp.readonly.owner)}에서 실행 중` : "다른 시나리오 실행 중") : queued ? "실행 서버 큐에 넣기" : "실행"}</button>
+    <p class="muted small">${serverMode() ? "실행 서버가 차례가 되면" : "실행하면"} ${isSteady(s) ? "첫 묶음" : "1단계"} 캠페인을 서버에 바로 등록합니다</p>`;
 }
 
 function setPath(obj, path, v) {
@@ -392,12 +399,21 @@ editEl.addEventListener("click", async (e) => {
       const msg = isSteady(f.s)
         ? `${f.s.title || f.name}을 실행합니까? 첫 묶음(${f.s.models[0]?.model} ${f.s.steady.versions[0]}) 캠페인을 서버에 지금 등록하고, ${f.s.steady.intervalSeconds}초 간격으로 캠페인 ${camp.check?.campaigns ?? "-"}개를 차종마다 돌아가며 시작합니다.`
         : `${f.s.title || f.name}을 실행합니까? 1단계(${f.s.phases[0]?.version}) 캠페인 ${f.s.models.length}개를 서버에 지금 등록합니다. 전체 ${n}단계입니다.`;
-      if (!(await ask(msg, "실행"))) return;
+      const where = serverMode() ? " io 실행 서버 큐에 넣으며, 돌고 있는 작업이 있으면 그 작업이 끝난 뒤 등록합니다. 앱을 닫아도 실행은 이어집니다." : "";
+      if (!(await ask(msg + where, "실행"))) return;
       if (f.dirty || !f.path) { await saveFile(false); if (f.dirty) return; }
       b.disabled = true;
       try {
-        await api().StartScenario(f.path, f.s);
-        toast(isSteady(f.s) ? "첫 묶음 캠페인이 등록되었습니다" : "1단계 캠페인이 등록되었습니다");
+        if (serverMode()) {
+          const j = await api().SubmitServerScenario(f.path, f.s);
+          const ahead = (camp.server?.jobs || []).filter((x) => x.status === "queued" || x.status === "running").length;
+          toast(ahead ? `실행 서버 큐에 넣었습니다 · 작업 #${j.id} · 앞 작업 ${ahead}개가 끝나면 시작합니다` : `실행 서버에 넣었습니다 · 작업 #${j.id}`, 4000);
+          await refreshRunServer();
+          b.disabled = false;
+        } else {
+          await api().StartScenario(f.path, f.s);
+          toast(isSteady(f.s) ? "첫 묶음 캠페인이 등록되었습니다" : "1단계 캠페인이 등록되었습니다");
+        }
         showCampaignPane("run");
       } catch (err) { toast(errText(err), 5000); b.disabled = false; }
       break;
@@ -433,22 +449,58 @@ $("#camp-run").addEventListener("keydown", (e) => {
 function renderRun() {
   const typing = document.activeElement?.id === "run-pin-text" ? document.activeElement.selectionStart : null;
   renderRunBody();
+  if (serverMode()) $("#camp-run").insertAdjacentHTML("afterbegin", serverQueueHTML());
   const t = $("#run-pin-text");
   if (typing !== null && t) { t.focus(); t.setSelectionRange(typing, typing); }
+}
+
+const JOB_STATUS = { queued: ["대기", ""], running: ["진행 중", "busy"], done: ["끝남", "ok"], failed: ["실패", "bad"], canceled: ["취소", "warn"] };
+
+// serverQueueHTML은 실행 서버 모드에서 실행 화면 맨 위에 붙는 서버 상태와 큐(기다리는 작업, 최근에 끝난 작업)다.
+function serverQueueHTML() {
+  const v = camp.server;
+  if (!v) return `<div class="card"><div class="card-head"><h3>실행 서버</h3><span class="badge">붙는 중</span></div></div>`;
+  if (v.error) {
+    return `<div class="card"><div class="card-head"><h3>실행 서버</h3><span class="badge bad">연결 안 됨</span>${v.version ? `<span class="muted small">서버 ${esc(v.version)}</span>` : ""}</div>
+      <p class="msg error">${esc(v.error)}</p>
+      <p class="muted small">서버가 설치되지 않았거나 판이 다르면 설정에서 '실행 서버 사용'을 끄고 앱 안에서 실행합니다.</p></div>`;
+  }
+  const rows = (v.jobs || []).slice().reverse().map((j) => {
+    const [label, cls] = JOB_STATUS[j.status] || [j.status, ""];
+    const mine = j.owner === camp.owner;
+    return `<div class="list-row static">
+      <span><b>#${j.id} ${esc(j.title)}</b><small>${esc(j.owner)}${mine ? " (이 앱)" : ""} · 넣음 ${clock(j.createdAt)}${j.startedAt ? ` · 시작 ${clock(j.startedAt)}` : ""}${j.endedAt ? ` · 끝 ${clock(j.endedAt)}` : ""}${j.error ? ` · ${esc(j.error)}` : ""}</small></span>
+      <span class="row"><span class="badge ${cls}">${label}</span>${j.status === "queued" ? `<button type="button" class="mini-btn" data-run="cancel-job" data-id="${j.id}">취소</button>` : ""}</span>
+    </div>`;
+  }).join("");
+  const waiting = (v.jobs || []).filter((j) => j.status === "queued").length;
+  return `<div class="card">
+    <div class="card-head"><h3>실행 서버 큐</h3><span class="badge ok">연결됨</span>${waiting ? `<span class="badge">대기 ${waiting}개</span>` : ""}<span class="muted small">서버 ${esc(v.version)}</span></div>
+    ${rows || '<p class="muted small">넣은 작업이 없습니다</p>'}
+  </div>`;
+}
+
+// canControl이면 실행 화면에서 일시 중지·중지·다음 단계를 누를 수 있다. 다른 앱이 앱 안에서 돌리는
+// 진행(읽기 전용)이나, 실행 서버에서 이미 끝난 작업은 조작하지 않는다.
+function canControl(r) {
+  return !r.finished && !camp.readonly && (!camp.serverJob || camp.serverJob.status === "running");
 }
 
 // runHeadHTML은 실행 화면 머리 카드다. steps는 단계(일정 부하면 구간) 표시줄이다.
 function runHeadHTML(r, steps) {
   const ro = camp.readonly;
+  const sj = camp.serverJob;
   const state = r.finished ? ["끝남", "ok"] : r.paused ? [r.pause?.auto ? "자동 일시 중지" : "일시 중지", "warn"] : ["진행 중", "busy"];
   const roBadge = ro ? `<span class="badge" title="다른 앱이 실행 중인 시나리오입니다. 이 앱에서는 보기만 합니다">${esc(ro.owner)} · 읽기 전용</span>${ro.ageSeconds >= SHARE_STALE ? `<span class="badge warn">${Math.floor(ro.ageSeconds / 60)}분째 갱신 없음</span>` : ""}` : "";
+  const sjBadge = sj ? `<span class="badge" title="실행 서버 작업 #${sj.id}">시작 ${esc(sj.owner)}${sj.owner === camp.owner ? " (이 앱)" : ""}</span>` : "";
   return `<div class="card run-head">
     <div class="card-head"><h3>${esc(r.scenario.title || r.file.split("/").pop())}</h3><span class="badge ${state[1]}">${state[0]}</span>
-      ${roBadge}<span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
-      ${r.finished || ro ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
-      ${r.finished || ro ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
+      ${roBadge}${sjBadge}<span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
+      ${!canControl(r) ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
+      ${!canControl(r) ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
     ${r.pause ? `<p class="msg error">${r.pause.auto ? "자동 일시 중지" : "일시 중지"} · ${esc(r.pause.reason)} · ${clock(r.pause.at)}</p>` : ""}
     ${r.error ? `<p class="msg error">${esc(r.error)}</p>` : ""}
+    ${sj?.error ? `<p class="msg error">실행 서버 작업 #${sj.id} ${JOB_STATUS[sj.status]?.[0] || ""} · ${esc(sj.error)}</p>` : ""}
     <ol class="stepper">${steps}</ol>
   </div>`;
 }
@@ -555,14 +607,13 @@ function renderRunBody() {
   const byModel = (p.byModel || []).map((m) => `<div class="model-row"><span>${esc(m.model)}</span><span class="muted">${m.done.toLocaleString()} / ${m.total.toLocaleString()}</span>
     <div class="meter"><i style="width:${m.total ? (m.done * 100) / m.total : 0}%"></i></div></div>`).join("");
   const ids = (p.campaigns || []).map((c) => `<span class="badge" title="${esc(c.name)}">#${c.id} ${esc(c.model)}</span>`).join(" ");
-  const ro = camp.readonly;
   const next = r.next;
   const conds = next ? next.conditions.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><span>${esc(c.label)}</span>${c.detail ? `<small>${esc(c.detail)}</small>` : ""}</li>`).join("") : "";
   const nextCard = next ? `<div class="card">
       <div class="card-head"><h3>다음 단계 · ${esc(r.phases[next.index]?.version)}</h3>${next.ready ? '<span class="badge ok">조건 충족</span>' : '<span class="badge">기다리는 중</span>'}</div>
       <ul class="checks">${conds}</ul>
       ${next.ready && !next.needsConfirm ? '<p class="muted small">조건이 맞아 곧 자동으로 시작합니다</p>' : ""}
-      ${ro ? "" : `<button type="button" class="${next.ready ? "primary" : ""} full" data-run="next" data-force="${next.ready ? "" : "1"}" ${r.paused ? "disabled" : ""}>${next.ready ? "다음 단계 시작" : "조건 무시하고 시작"}</button>`}
+      ${!canControl(r) ? "" : `<button type="button" class="${next.ready ? "primary" : ""} full" data-run="next" data-force="${next.ready ? "" : "1"}" ${r.paused ? "disabled" : ""}>${next.ready ? "다음 단계 시작" : "조건 무시하고 시작"}</button>`}
     </div>` : r.finished ? "" : `<div class="card"><div class="card-head"><h3>다음 단계</h3></div><p class="muted small">마지막 단계입니다</p></div>`;
   el.innerHTML = `${runHeadHTML(r, steps)}
   <div class="cols">
@@ -614,20 +665,27 @@ $("#camp-run").addEventListener("click", async (e) => {
       $("#run-pin-text").value = "";
       return;
     }
-    if (act === "pause") await api().PauseScenario();
-    if (act === "resume") await api().ResumeScenario();
+    // 실행 서버 모드면 화면에 그린 작업(serverJob)을 서버에 요청한다. 그 사이 다른 작업으로 바뀌었으면 서버가 거절한다.
+    const sj = camp.serverJob;
+    if (act === "cancel-job") {
+      if (!(await ask(`실행 서버 큐에서 작업 #${b.dataset.id}를 뺍니까?`, "빼기"))) return;
+      await api().CancelServerJob(+b.dataset.id);
+    }
+    if (act === "pause") await (sj ? api().PauseServerJob(sj.id) : api().PauseScenario());
+    if (act === "resume") await (sj ? api().ResumeServerJob(sj.id) : api().ResumeScenario());
     if (act === "stop") {
       if (!(await ask("시나리오를 중지합니까? 진행 중 캠페인을 INACTIVE로 바꿉니다. 되돌릴 수 없습니다.", "중지"))) return;
-      await api().StopScenario();
+      await (sj ? api().CancelServerJob(sj.id) : api().StopScenario());
     }
     if (act === "next") {
       const force = !!b.dataset.force;
       const n = camp.run?.next || {};
       if (force && !(await ask(`조건이 다 맞지 않았습니다. 앞 단계 ${n.prevPercent ?? 0}% · 남은 차량 ${(n.prevRemaining ?? 0).toLocaleString()}대 · 받는 중 ${(n.prevUpdating ?? 0).toLocaleString()}대 · 꺼진 차량 ${(n.prevOff ?? 0).toLocaleString()}대입니다. 그래도 다음 단계 캠페인을 등록합니까? 강제 시작과 이 진행률은 실행 기록에 남습니다.`, "시작"))) return;
       b.disabled = true;
-      await api().ScenarioStartNext(force);
+      await (sj ? api().ServerJobStartNext(sj.id, force) : api().ScenarioStartNext(force));
     }
-    setRun(await api().ScenarioState());
+    if (serverMode()) await refreshRunServer();
+    else setRun(await api().ScenarioState());
   } catch (err) { toast(errText(err), 5000); b.disabled = false; }
 });
 
@@ -644,8 +702,9 @@ function renderHomeScenario() {
   const on = r && (r.running || r.finished);
   $("#home-scenario-title").textContent = on ? (r.scenario.title || r.file.split("/").pop()) : "없음";
   $("#home-scenario-meter").hidden = !on;
-  $("#home-scenario-owner").hidden = !(on && camp.readonly);
-  $("#home-scenario-owner").textContent = camp.readonly ? camp.readonly.owner : "";
+  const owner = camp.readonly?.owner || (camp.serverJob ? `실행 서버 · ${camp.serverJob.owner}` : "");
+  $("#home-scenario-owner").hidden = !(on && owner);
+  $("#home-scenario-owner").textContent = owner;
   if (!on) {
     $("#home-scenario-sub").textContent = "캠페인 탭에서 시나리오를 열고 실행합니다";
     return;
@@ -673,13 +732,60 @@ window.campaignSub = () => {
 const SHARE_STALE = 120;
 
 // pickRun은 이 앱이 돌리는 시나리오를 먼저 보이고, 없으면 다른 앱이 돌리는 시나리오를 보인다.
+// 실행 서버 모드면 서버의 작업을 보인다. 다만 모드를 바꾸기 전에 이 앱 안에서 시작한 실행이 아직 돌고
+// 있으면 끝날 때까지 그쪽을 보인다(조작도 앱 안 실행기로 간다). [실행 상태, 읽기 전용 진행, 실행 서버 작업]이다.
 function pickRun() {
   const mine = camp.local;
+  if (mine?.running && !mine.finished) return [mine, null, null];
+  if (serverMode()) {
+    const cur = camp.server?.current;
+    return cur?.state ? [cur.state, null, cur.job] : [null, null, null];
+  }
   const other = camp.shared && camp.shared.owner !== camp.owner && camp.shared.state?.running && !camp.shared.state?.finished ? camp.shared : null;
-  if (mine?.running && !mine.finished) return [mine, null];
-  if (other) return [other.state, other];
-  return [mine, null];
+  if (other) return [other.state, other, null];
+  return [mine, null, null];
 }
+
+// refreshRunServer는 실행 서버의 큐와 진행을 다시 읽어 그린다. 실행 서버를 쓰지 않으면 지운다.
+// 터널을 여는 동안(수 초) 주기 호출이 겹쳐 쌓이지 않게 하나씩만 부른다.
+let runServerLoading = null;
+function refreshRunServer() {
+  runServerLoading ||= loadRunServer().finally(() => { runServerLoading = null; });
+  return runServerLoading;
+}
+
+async function loadRunServer() {
+  if (!serverMode()) {
+    if (camp.server) { camp.server = null; showRun(); }
+    showRunServerState();
+    return;
+  }
+  let next;
+  try { next = await api().RunServerView(); } catch (err) { next = { error: errText(err), jobs: [] }; }
+  // 진행은 서버가 15초마다 남기므로 대부분의 주기 호출은 같은 내용이다. 바뀌었을 때만 다시 그린다.
+  if (JSON.stringify(next) === JSON.stringify(camp.server)) return;
+  camp.server = next;
+  showRunServerState();
+  showRun();
+}
+window.refreshRunServer = refreshRunServer;
+
+// showRunServerState는 설정 화면의 실행 서버 연결 표시다.
+function showRunServerState() {
+  const el = $("#run-server-state");
+  if (!el) return;
+  const v = serverMode() ? camp.server : null;
+  el.className = `badge ${!v ? "" : v.error ? "bad" : "ok"}`;
+  el.textContent = !serverMode() ? "앱 안에서 실행" : !v ? "붙는 중" : v.error ? "연결 안 됨" : `연결됨 · ${v.version}`;
+  el.title = v?.error || "";
+}
+
+// 실행 서버 진행은 다른 앱이 바꿀 수 있으므로 주기적으로 다시 읽는다. 서버 실행기는 15초마다 상태를 남긴다.
+// 진행이 보이는 화면(시나리오, 홈)에서만 읽는다.
+const RUN_SERVER_POLL_MS = 5000;
+setInterval(() => {
+  if (serverMode() && !document.hidden && (state.tab === "campaign" || state.tab === "home")) refreshRunServer();
+}, RUN_SERVER_POLL_MS);
 
 function setRun(r) {
   camp.local = r;
@@ -699,9 +805,10 @@ window.campaignShared = (snap) => {
 };
 
 function showRun() {
-  const [r, ro] = pickRun();
+  const [r, ro, sj] = pickRun();
   camp.run = r;
   camp.readonly = ro;
+  camp.serverJob = sj;
   renderRun();
   renderHomeScenario();
   if (state.tab === "campaign") updatePageSub();

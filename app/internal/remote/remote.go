@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/proc"
@@ -37,13 +38,16 @@ func (s SSH) sshArgs() []string {
 	return append(append([]string{"-T"}, controlOpts...), s.Host, "sh", "-s")
 }
 
-var controlOpts = append([]string{
+// baseOpts는 모든 ssh 호출에 붙는 옵션이다.
+var baseOpts = []string{
 	"-o", "BatchMode=yes",
 	"-o", "ConnectTimeout=10",
 	// 처음 보는 호스트 키는 받아 known_hosts에 적고, 바뀐 키는 거절한다.
 	// BatchMode라 앱에서는 yes를 칠 수 없다.
 	"-o", "StrictHostKeyChecking=accept-new",
-}, muxOpts...)
+}
+
+var controlOpts = slices.Concat(baseOpts, muxOpts)
 
 // muxBroken은 공유 연결(master)이 죽고 소켓 파일만 남았을 때 ssh가 내는
 // 메시지인지 본다. 이 상태면 소켓을 지울 때까지 매번 실패하거나 공유 없이

@@ -45,6 +45,7 @@ func main() {
 		OnStartup:        app.startup,
 		OnDomReady:       app.restoreWindow,
 		OnBeforeClose:    app.beforeClose,
+		OnShutdown:       app.shutdown,
 		Bind:             []interface{}{app},
 		// A는 0~255다. 1이면 창 바탕이 거의 투명해 macOS 창 캡처가 비거나 잘린다.
 		BackgroundColour: &options.RGBA{R: 255, G: 255, B: 255, A: 255},
