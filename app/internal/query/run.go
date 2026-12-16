@@ -1,6 +1,7 @@
 package query
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -17,6 +18,9 @@ import (
 
 // MaxOutput는 조회 결과 한 번의 크기 한도다. 넘는 부분은 자르고 표시를 붙인다.
 const MaxOutput = 16 << 20
+
+// timeout은 조회 한 번의 제한 시간이다.
+const timeout = 2 * time.Minute
 
 // Runner는 검사를 통과한 조회를 실행한다.
 type Runner struct {
@@ -50,7 +54,7 @@ func (r Runner) grafana(ctx context.Context, req Request) ([]byte, error) {
 		return nil, err
 	}
 	hreq.Header.Set("Authorization", "Bearer "+c.Token)
-	return r.do(r.HTTP, hreq)
+	return do(r.HTTP, hreq)
 }
 
 func (r Runner) search(ctx context.Context, req Request) ([]byte, error) {
@@ -75,7 +79,7 @@ func (r Runner) search(ctx context.Context, req Request) ([]byte, error) {
 			return nil, err
 		}
 	}
-	return r.do(hc, hreq)
+	return do(hc, hreq)
 }
 
 func caClient(path string) (*http.Client, error) {
@@ -89,12 +93,12 @@ func caClient(path string) (*http.Client, error) {
 	}
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
-	return &http.Client{Transport: tr, Timeout: 2 * time.Minute}, nil
+	return &http.Client{Transport: tr, Timeout: timeout}, nil
 }
 
-func (r Runner) do(hc *http.Client, req *http.Request) ([]byte, error) {
+func do(hc *http.Client, req *http.Request) ([]byte, error) {
 	if hc == nil {
-		hc = &http.Client{Timeout: 2 * time.Minute}
+		hc = &http.Client{Timeout: timeout}
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
@@ -114,14 +118,20 @@ func (r Runner) do(hc *http.Client, req *http.Request) ([]byte, error) {
 func readLimited(rd io.Reader) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(rd, MaxOutput+1))
 	if len(b) > MaxOutput {
-		b = append(b[:MaxOutput], "\n… (결과가 16MB를 넘어 잘림)\n"...)
+		// 비밀값 중간에서 잘리면 가림 규칙이 맞지 않아 앞부분이 새므로, 마지막 구분 글자(줄바꿈·공백·쉼표·&)
+		// 앞에서 자른다.
+		cut := MaxOutput
+		if i := bytes.LastIndexAny(b[:MaxOutput], "\n ,&"); i >= 0 {
+			cut = i
+		}
+		b = append(b[:cut], "\n… (결과가 16MB를 넘어 잘림)\n"...)
 	}
 	return b, err
 }
 
-// SSHArgs는 astra 읽기 명령을 부르는 ssh 인자다. 래퍼 계정의 ssh 설정(~/.ssh/config)을 읽지 않고,
+// sshArgs는 astra 읽기 명령을 부르는 ssh 인자다. 래퍼 계정의 ssh 설정(~/.ssh/config)을 읽지 않고,
 // 알려진 호스트 키만 받으며, 이 키 하나로만 붙는다.
-func (c AstraConfig) SSHArgs(remote []string) []string {
+func (c AstraConfig) sshArgs(remote []string) []string {
 	args := []string{
 		"-F", "none",
 		"-i", c.IdentityFile,
@@ -141,13 +151,13 @@ func (r Runner) astra(ctx context.Context, req Request) ([]byte, error) {
 	if c.Host == "" || c.User == "" || c.IdentityFile == "" || c.KnownHostsFile == "" {
 		return nil, fmt.Errorf("astra: %w", errNotConfigured)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	command := r.Command
 	if command == nil {
 		command = exec.CommandContext
 	}
-	cmd := command(ctx, "ssh", c.SSHArgs(req.Remote)...)
+	cmd := command(ctx, "ssh", c.sshArgs(req.Remote)...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

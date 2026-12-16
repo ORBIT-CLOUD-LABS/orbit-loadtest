@@ -27,7 +27,7 @@ func TestStringRedactsEachRule(t *testing.T) {
 		{"Authorization Basic", "authorization: Basic dXNlcjpwYXNz", "authorization: Basic [REDACTED]"},
 		{"Authorization JSON", `{"Authorization":"Bearer abc123"}`, `{"Authorization":"Bearer [REDACTED]"}`},
 		{"Vault 서비스 토큰", "token hvs.CAESIJ2kq9lN0aBcDeFgHiJkLmNoPq used", "token hvs.[REDACTED] used"},
-		{"Vault 배치 토큰", "X-Vault-Token: hvb.AAAAAQJ8Xb3kQ9zzzzzzzzzzzzzz", "X-Vault-Token: hvb.[REDACTED]"},
+		{"Vault 배치 토큰", "X-Vault-Token: hvb.AAAAAQJ8Xb3kQ9zzzzzzzzzzzzzz", "X-Vault-Token: [REDACTED]"},
 		{"OTA 관리자 토큰 env", "ADMIN_TOKEN=s3cr3t-admin-value", "ADMIN_TOKEN=[REDACTED]"},
 		{"OTA 관리자 토큰 JSON", `{"adminToken": "s3cr3t-admin-value"}`, `{"adminToken": "[REDACTED]"}`},
 		{"Vault 서명", "signature vault:v1:MEUCIQDx+abc/def==", "signature vault:v1:[REDACTED]"},
@@ -37,6 +37,12 @@ func TestStringRedactsEachRule(t *testing.T) {
 		{"secret=", "client_secret='abcd-efgh'", "client_secret='[REDACTED]'"},
 		{"token= 쿼리", "/stream?token=abcdef&x=1", "/stream?token=[REDACTED]&x=1"},
 		{"JSON password", `{"password":"p\"w"}`, `{"password":"[REDACTED]"}`},
+		{"로그 줄 안 JSON password", `{"line":"{\"password\":\"hunter22\",\"user\":\"x\"}"}`, `{"line":"{\"password\":\"[REDACTED]\",\"user\":\"x\"}"}`},
+		{"로그 줄 안 JSON Authorization", `"{\"Authorization\":\"Bearer abc123\"}"`, `"{\"Authorization\":\"Bearer [REDACTED]\"}"`},
+		{"YAML password", "  db:\n    password: hunter22\n", "  db:\n    password: [REDACTED]\n"},
+		{"YAML 중첩 키는 그대로", "secret:\n  name: x", "secret:\n  name: x"},
+		{"env YAML", "    - name: DB_PASSWORD\n      value: hunter22\n", "    - name: DB_PASSWORD\n      value: [REDACTED]\n"},
+		{"env JSON", "{\n  \"name\": \"ADMIN_TOKEN\",\n  \"value\": \"s3cr3t\"\n}", "{\n  \"name\": \"ADMIN_TOKEN\",\n  \"value\": \"[REDACTED]\"\n}"},
 		{"비밀값 아닌 글", "update finished result=SUCCESS tokens=3", "update finished result=SUCCESS tokens=3"},
 	}
 	for _, tc := range cases {

@@ -2,7 +2,8 @@
 //
 // 분석에는 어느 장비인지가 필요하므로 IP는 지우지 않는다. 대응표(hosts.json)에 있는 주소는 이름으로,
 // 없는 사설 주소는 대역(`10.10.20.x`)으로 바꾸고, 공인 주소는 그대로 둔다. 토큰·서명·비밀번호는
-// `[REDACTED]`로 바꾼다. 조회 래퍼(cmd/orbit-query)와 실행 서버의 회차 보고서가 같은 필터를 쓴다.
+// `[REDACTED]`로 바꾼다. 조회 래퍼(cmd/orbit-query)가 쓰고, 실행 서버(#102)는 Claude에게 넘기는
+// 회차 보고서를 저장할 때 Default().String을 거친다.
 package redact
 
 import (
@@ -17,25 +18,38 @@ const Mask = "[REDACTED]"
 
 // rule은 가림 규칙 하나다. 정규식의 첫 묶음(이름·접두어)은 남기고 나머지를 Mask로 바꾼다.
 type rule struct {
-	name string
 	re   *regexp.Regexp
 	repl string
 }
 
+// secretKey는 값을 가릴 키 이름이다(끝이 이 낱말인 키: ADMIN_TOKEN, client_secret, DB_PASSWORD 등).
+const secretKey = `[\w.-]*(?:password|passwd|secret|token)`
+
+func keep(re string) rule { return rule{regexp.MustCompile(re), "${1}" + Mask} }
+
 // rules는 위에서부터 차례로 적용한다. 헤더·서명처럼 형식이 분명한 것을 먼저 가린다.
 var rules = []rule{
 	// Authorization 헤더. 방식(Bearer·Basic 등)은 남긴다. `Authorization: x`, `authorization="x"`, JSON 모두.
-	{"authorization", regexp.MustCompile(`(?i)(\bauthorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|negotiate)\s+)?)[^\s"',;]+`), "${1}" + Mask},
+	// 로그 줄이 JSON 문자열 안에 든 경우(Loki·Elasticsearch 응답의 `\"authorization\":\"Bearer x\"`)도 가린다.
+	keep(`(?i)(\bauthorization\\?["']?\s*[:=]\s*\\?["']?(?:(?:bearer|basic|token|negotiate)\s+)?)[^\s"',;\\]+`),
 	// Vault 토큰(서비스 hvs., 배치 hvb., 복구 hvr.).
-	{"vault-token", regexp.MustCompile(`\b(hv[sbr]\.)[A-Za-z0-9_-]{20,}`), "${1}" + Mask},
+	keep(`\b(hv[sbr]\.)[A-Za-z0-9_-]{20,}`),
 	// Vault Transit 서명 `vault:v1:<base64>`. 키 버전은 남긴다.
-	{"vault-signature", regexp.MustCompile(`\b(vault:v\d+:)[A-Za-z0-9+/=_-]+`), "${1}" + Mask},
+	keep(`\b(vault:v\d+:)[A-Za-z0-9+/=_-]+`),
 	// 서명 URL 쿼리(CDN `md5`, S3 `X-Amz-Signature` 등). 만료 시각(expires)은 분석에 쓰므로 남긴다.
-	{"signed-url", regexp.MustCompile(`(?i)([?&](?:md5|signature|sig|x-amz-signature|x-amz-credential|x-amz-security-token|key-pair-id|policy)=)[^&\s"'#<>]+`), "${1}" + Mask},
-	// key=value 형식의 password·secret·token 값(ADMIN_TOKEN=, client_secret=, ?token= 포함).
-	{"key-value", regexp.MustCompile(`(?i)(\b[\w.-]*(?:password|passwd|secret|token)\s*=\s*["']?)[^\s"'&,;]+`), "${1}" + Mask},
+	keep(`(?i)([?&](?:md5|signature|sig|x-amz-signature|x-amz-credential|x-amz-security-token|key-pair-id|policy)=)[^&\s"'#<>]+`),
+	// key=value 형식(ADMIN_TOKEN=, client_secret=, ?token= 포함).
+	keep(`(?i)(\b` + secretKey + `\s*=\s*["']?)[^\s"'&,;]+`),
 	// JSON 문자열 값 `"password": "..."`, `"adminToken": "..."`.
-	{"json-field", regexp.MustCompile(`(?i)("[\w.-]*(?:password|passwd|secret|token)"\s*:\s*")(?:[^"\\]|\\.)+"`), "${1}" + Mask + `"`},
+	{regexp.MustCompile(`(?i)("` + secretKey + `"\s*:\s*")(?:[^"\\]|\\.)+"`), "${1}" + Mask + `"`},
+	// JSON 문자열 안에 든 JSON(Loki·Elasticsearch 응답의 로그 줄) `\"password\":\"...\"`.
+	{regexp.MustCompile(`(?i)(\\"` + secretKey + `\\"\s*:\s*\\")(?:[^"\\]|\\[^"])+\\"`), "${1}" + Mask + `\"`},
+	// YAML·로그의 `password: ...` (kubectl -o yaml, ConfigMap, 앱 로그).
+	keep(`(?i)(\b` + secretKey + `[ \t]*:[ \t]+["']?)[^\s"',;]+`),
+	// 컨테이너 env 이름·값 쌍(kubectl -o yaml `name: DB_PASSWORD` 다음 줄 `value: ...`).
+	keep(`(?i)(\bname:[ \t]*["']?` + secretKey + `["']?[ \t]*\r?\n[ \t]*value:[ \t]*["']?)[^\s"']+`),
+	// 컨테이너 env 이름·값 쌍(kubectl -o json `"name": "DB_PASSWORD", "value": "..."`).
+	{regexp.MustCompile(`(?i)("name"\s*:\s*"` + secretKey + `"\s*,\s*"value"\s*:\s*")(?:[^"\\]|\\.)+"`), "${1}" + Mask + `"`},
 }
 
 // ipv4는 IPv4 모양의 글이다. 앞뒤가 숫자·점으로 이어지는 경우(버전 `1.10.20.3.4`)는 replaceIPs가 거른다.
@@ -84,6 +98,7 @@ func (f *Filter) replaceIPs(s string) string {
 		return s
 	}
 	var b strings.Builder
+	b.Grow(len(s))
 	last := 0
 	for _, loc := range locs {
 		start, end := loc[0], loc[1]
