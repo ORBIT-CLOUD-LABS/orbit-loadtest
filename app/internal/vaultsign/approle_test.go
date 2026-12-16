@@ -59,7 +59,10 @@ func fakeAppRoleVault(t *testing.T, priv ed25519.PrivateKey) (*Client, *[]string
 	require.NoError(t, os.WriteFile(secret, []byte("s3cret\n"), 0o600))
 	c := &Client{
 		Addr: srv.URL, CACert: ca, TokenFile: filepath.Join(dir, "vault-token"),
-		PAT:     func() (string, error) { t.Fatal("AppRole이면 사람 로그인(PAT)을 쓰지 않는다"); return "", nil },
+		PAT: func() (string, error) {
+			t.Fatal("AppRole이면 사람 로그인(PAT)을 쓰지 않는다")
+			return "", nil
+		},
 		AppRole: &AppRole{RoleID: "role", SecretIDFile: secret},
 	}
 	return c, &logins
