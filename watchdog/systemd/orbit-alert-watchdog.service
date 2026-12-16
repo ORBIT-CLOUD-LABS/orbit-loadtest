@@ -1,0 +1,20 @@
+# io 의 /etc/systemd/system/orbit-alert-watchdog.service 로 복사해 쓴다 (watchdog/README.md).
+# orbit-alert-watchdog.timer 가 1분마다 실행한다.
+[Unit]
+Description=orbit 알림 경로 감시 (metric VM Alertmanager Watchdog)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/orbit-alert-watchdog/alert_watchdog.py
+# DISCORD_WEBHOOK_URL(비밀값), ALERTMANAGER_URL, DOWN_AFTER_SECONDS
+EnvironmentFile=/etc/orbit-loadtest/alert-watchdog.env
+# 상태 파일(state.json)을 /var/lib/orbit-alert-watchdog 에 둔다. 경로는 STATE_DIRECTORY 로 넘어간다.
+StateDirectory=orbit-alert-watchdog
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+TimeoutStartSec=50s
