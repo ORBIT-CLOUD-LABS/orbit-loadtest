@@ -121,6 +121,9 @@ func checkLimits(d Definition, limits map[string]float64) []string {
 		}
 	case d.Fault != nil:
 		steps("장애", *d.Fault)
+		if d.Fault.MaxTargets > 0 {
+			check("장애", ParamMaxTargets, float64(d.Fault.MaxTargets))
+		}
 	}
 	return p
 }

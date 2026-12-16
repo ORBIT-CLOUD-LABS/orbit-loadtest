@@ -215,8 +215,14 @@ func (c *Catalog) Usable(id string) (Item, error) {
 		return Item{}, fmt.Errorf("항목 %s는 %s입니다", id, it.Status.Label())
 	}
 	if it.Kind == KindScenario && it.Scenario != nil {
-		if _, err := c.Usable(it.Scenario.Fleet); err != nil {
-			return Item{}, fmt.Errorf("항목 %s의 차량 묶음: %w", id, err)
+		// 차량 묶음은 다른 항목을 가리키지 않으므로 다시 부르지 않고 한 단계만 본다.
+		// Load는 Validate를 거치지 않아, 시나리오가 시나리오를 가리키는 파일도 들어올 수 있다.
+		f, ok := c.Find(it.Scenario.Fleet)
+		switch {
+		case !ok || f.Kind != KindFleet:
+			return Item{}, fmt.Errorf("항목 %s의 차량 묶음: 목록에 없는 차량 묶음 %s", id, it.Scenario.Fleet)
+		case f.Status == StatusDisabled:
+			return Item{}, fmt.Errorf("항목 %s의 차량 묶음: 항목 %s는 %s입니다", id, f.ID, f.Status.Label())
 		}
 	}
 	return *it, nil

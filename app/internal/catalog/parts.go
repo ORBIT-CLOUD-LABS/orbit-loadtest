@@ -61,6 +61,8 @@ const (
 	ParamRateKbit       = "rateKbit"
 	ParamPhases         = "phases"
 	ParamOverlapPercent = "overlapPercent"
+	// ParamMaxTargets는 인프라 장애가 함께 내릴 대상 수(Step.MaxTargets)의 안전 한도 이름이다.
+	ParamMaxTargets = "maxTargets"
 )
 
 var inf = math.Inf(1)

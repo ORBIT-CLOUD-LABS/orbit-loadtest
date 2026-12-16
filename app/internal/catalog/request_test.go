@@ -17,7 +17,7 @@ func testConfig() Config {
 		MaxAddsPerDay: 3,
 		Limits: map[string]float64{
 			ParamDurationSec: 600, ParamVehicles: 2000, ParamDelayMS: 5000, ParamLossPercent: 30,
-			ParamRateKbit: 1e6, ParamPhases: 10, ParamOverlapPercent: 100,
+			ParamRateKbit: 1e6, ParamPhases: 10, ParamOverlapPercent: 100, ParamMaxTargets: 1,
 		},
 		Location: kst,
 	}
@@ -110,6 +110,28 @@ func TestAddRejectsMissingReason(t *testing.T) {
 	req.Reason = " "
 	ev := seedCatalog(t).Add(req, testConfig(), testNow)
 	assert.Contains(t, ev.Problems, "추가하는 이유가 없습니다")
+}
+
+func TestAddRejectsTooManyTargetsAtOnce(t *testing.T) {
+	s := `{"id": "fault-many-main-vms", "kind": "fault", "reason": "Main 여러 대",
+	  "fault": {"part": "infra.vm-poweroff", "targets": ["fw-1", "rp-core-1", "rp-ota-1"], "maxTargets": 3,
+	    "values": {"durationSec": {"min": 60, "max": 60}}, "at": {"from": "start", "min": 5, "max": 5},
+	    "recovery": "recovery.vm-start"}}`
+	ev := seedCatalog(t).Add(parse(t, s), testConfig(), testNow)
+	assert.Contains(t, ev.Problems, "장애: 값 maxTargets 최대 3가 안전 한도 1를 넘습니다")
+
+	cfg := testConfig()
+	delete(cfg.Limits, ParamMaxTargets)
+	ev = seedCatalog(t).Add(parse(t, s), cfg, testNow)
+	assert.Contains(t, ev.Problems, "장애: 값 maxTargets의 안전 한도가 정해지지 않았습니다")
+}
+
+func TestUsableDoesNotLoopOnScenarioPointingToScenario(t *testing.T) {
+	c := seedCatalog(t)
+	it, _ := c.Find("scenario-full-rollout")
+	it.Scenario.Fleet = "scenario-full-rollout"
+	_, err := c.Usable("scenario-full-rollout")
+	assert.ErrorContains(t, err, "목록에 없는 차량 묶음")
 }
 
 func TestAddRejectsValueWithoutSafetyLimit(t *testing.T) {
