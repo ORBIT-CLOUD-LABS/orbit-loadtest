@@ -95,6 +95,30 @@ function phaseHTML(p, i) {
   </div>`;
 }
 
+// STEADY_DEFAULT는 일정 부하로 바꿀 때 채우는 기준 시험 값이다(120초 간격, 올리기 10분, 유지 60분, 내리기 10분).
+const STEADY_DEFAULT = { intervalSeconds: 120, rampUpMinutes: 10, holdMinutes: 60, rampDownMinutes: 10 };
+
+const isSteady = (s) => s?.kind === "steady";
+
+function steadyCardHTML(s) {
+  const st = s.steady || {};
+  const c = camp.check;
+  const plan = c ? `캠페인 ${c.campaigns.toLocaleString()}개 예정 · 차종마다 버전 ${c.versionsNeeded}개 필요` : "";
+  return `<div class="card">
+    <div class="card-head"><h3>일정 부하</h3><span class="badge">묶음 ${(s.models || []).length}개</span></div>
+    <p class="muted small">차종 하나가 묶음 하나입니다. 간격마다 다음 묶음에 그 묶음의 다음 버전 캠페인을 시작합니다. 올리기 구간은 간격 2배에서 정한 값까지 줄이고, 내리기 구간은 새 캠페인 없이 남은 다운로드를 기다립니다. 구간마다 시작·끝 핀을 남깁니다.</p>
+    <div class="grid">
+      <label>간격 (초) <input type="number" min="1" data-k="steady.intervalSeconds" value="${st.intervalSeconds ?? 0}"></label>
+      <label>올리기 (분) <input type="number" min="0" data-k="steady.rampUpMinutes" value="${st.rampUpMinutes ?? 0}"></label>
+      <label>유지 (분) <input type="number" min="1" data-k="steady.holdMinutes" value="${st.holdMinutes ?? 0}"></label>
+      <label>내리기 (분) <input type="number" min="0" data-k="steady.rampDownMinutes" value="${st.rampDownMinutes ?? 0}"></label>
+    </div>
+    <label class="grow">버전 목록 <span class="muted">· 묶음마다 차례로 씀, 쉼표로 나눔</span>
+      <input data-k="steady.versions" data-list="1" value="${esc((st.versions || []).join(", "))}" placeholder="예: 1.1.0, 1.2.0, 1.3.0"></label>
+    <p class="muted small" id="steady-plan">${plan}</p>
+  </div>`;
+}
+
 function renderEdit() {
   const el = $("#camp-edit");
   const tabs = camp.files.map((f, i) => `
@@ -132,22 +156,27 @@ function renderEdit() {
           <label>시작 버전 <input data-k="baseVersion" value="${esc(s.baseVersion)}" placeholder="예: 1.0.0"></label>
           <label>캠페인 이름 규칙 <input data-k="namePattern" value="${esc(s.namePattern)}"></label>
         </div>
+        <div class="field-label">종류</div>
+        <div class="seg">
+          <button type="button" data-act="kind" data-v="" class="${isSteady(s) ? "" : "on"}" title="단계마다 버전 하나를 대상 전체에 배포합니다">단계별 배포</button>
+          <button type="button" data-act="kind" data-v="steady" class="${isSteady(s) ? "on" : ""}" title="차종 묶음마다 정한 간격으로 새 버전 캠페인을 돌아가며 시작해 부하를 일정하게 줍니다">일정 부하</button>
+        </div>
         <div class="field-label">차종 <span class="muted">· io 차량 수</span></div>
         <div class="row chips">${chips}<input class="model-add" data-act="model-add" placeholder="차종 추가 후 Enter"></div>
         <div class="grid">
           <label>시작 지연 (분) <input type="number" min="0" data-k="startDelayMinutes" value="${s.startDelayMinutes}"></label>
           <label>캠페인 기간 (분) <input type="number" min="1" data-k="durationMinutes" value="${s.durationMinutes}"></label>
-          <label title="캠페인 시작에서 이만큼 지나도 끝나지 않은 단계는 끝내고 실행 기록과 핀에 '제한 시간'으로 남깁니다">단계 제한 시간 (분) <input type="number" min="1" data-k="phaseTimeoutMinutes" value="${s.phaseTimeoutMinutes || 120}"></label>
-          <label>배포 방식 <input value="한 번에 전체" readonly title="단계마다 대상 차량 전체에 한 번에 배포합니다"></label>
+          ${isSteady(s) ? "" : `<label title="캠페인 시작에서 이만큼 지나도 끝나지 않은 단계는 끝내고 실행 기록과 핀에 '제한 시간'으로 남깁니다">단계 제한 시간 (분) <input type="number" min="1" data-k="phaseTimeoutMinutes" value="${s.phaseTimeoutMinutes || 120}"></label>
+          <label>배포 방식 <input value="한 번에 전체" readonly title="단계마다 대상 차량 전체에 한 번에 배포합니다"></label>`}
         </div>
       </div>
-      <div class="card">
+      ${isSteady(s) ? steadyCardHTML(s) : `<div class="card">
         <div class="card-head"><h3>단계</h3><span class="badge">${s.phases.length}단계</span><span class="spacer"></span><button type="button" class="mini-btn" data-act="add-phase">+ 단계 추가</button></div>
         <div class="phases">${s.phases.map(phaseHTML).join("")}</div>
-      </div>
+      </div>`}
       <div class="card">
         <div class="card-head"><h3>자동 일시 중지</h3></div>
-        <p class="muted small">하나라도 넘으면 진행 중 캠페인을 PAUSED로 바꿉니다</p>
+        <p class="muted small">하나라도 넘으면 진행 중 캠페인을 PAUSED로 바꿉니다${isSteady(s) ? ". 일정 부하는 io 디스크와 재시작 중 차량만 봅니다" : ""}</p>
         <div class="grid">
           <label>io 디스크 (%) <input type="number" min="1" max="100" data-k="autoPause.diskPercent" value="${ap.diskPercent}"></label>
           <label>진행 멈춤 (분) <input type="number" min="1" data-k="autoPause.stallMinutes" value="${ap.stallMinutes}"></label>
@@ -167,13 +196,14 @@ function summaryHTML() {
   const c = camp.check;
   const head = `<div class="card-head"><h3>요약</h3>${camp.checking ? '<span class="badge busy">확인 중</span>' : ""}</div>`;
   const facts = `<div class="cards mini">
-    <div class="card"><div class="k">단계</div><div class="v">${s.phases.length}</div></div>
+    ${isSteady(s) ? `<div class="card"><div class="k">묶음</div><div class="v">${(s.models || []).length}</div></div>`
+      : `<div class="card"><div class="k">단계</div><div class="v">${s.phases.length}</div></div>`}
     <div class="card"><div class="k">캠페인</div><div class="v">${c ? c.campaigns : s.phases.length * (s.models || []).length}</div></div>
     <div class="card"><div class="k">대상 차량</div><div class="v">${c ? c.vehicles.toLocaleString() : "-"}</div></div>
     <div class="card"><div class="k">시작 버전 차량</div><div class="v">${c ? c.atBase.toLocaleString() : "-"}</div></div>
   </div>`;
   if (!c) return head + facts;
-  const disk = c.phaseBytes ? `<p class="muted small">단계마다 받는 양 ${bytes(c.phaseBytes)} · io 남은 디스크 ${bytes(c.diskFree)}</p>` : "";
+  const disk = c.phaseBytes ? `<p class="muted small">${isSteady(s) ? "버전마다" : "단계마다"} 받는 양 ${bytes(c.phaseBytes)} · io 남은 디스크 ${bytes(c.diskFree)}</p>` : "";
   const probs = (c.problems || []).map((p) => `<li class="bad">${esc(p)}</li>`).join("");
   const items = (c.items || []).map((it) => `<li class="${it.ok ? "ok" : "bad"}"><span>${esc(it.label)}</span>${!it.ok && it.model ? `<button type="button" class="link" data-act="make-fw" data-m="${esc(it.model)}" data-v="${esc(it.version)}" title="펌웨어 화면에서 만들고 CSV로 캠페인 대시보드에 등록합니다">펌웨어 화면</button>` : ""}</li>`).join("");
   const server = c.serverError ? `<p class="msg error">${esc(c.serverError)}</p>` : "";
@@ -182,7 +212,7 @@ function summaryHTML() {
     <div class="field-label" style="margin-top:16px">실행 전 확인</div>
     <ul class="checks">${probs}${items}</ul>${server}
     <button type="button" class="primary full" data-act="run" ${c.canRun && !running ? "" : "disabled"}>${!running ? "실행" : camp.readonly ? `${esc(camp.readonly.owner)}에서 실행 중` : "다른 시나리오 실행 중"}</button>
-    <p class="muted small">실행하면 1단계 캠페인을 서버에 바로 등록합니다</p>`;
+    <p class="muted small">실행하면 ${isSteady(s) ? "첫 묶음" : "1단계"} 캠페인을 서버에 바로 등록합니다</p>`;
 }
 
 function setPath(obj, path, v) {
@@ -216,6 +246,8 @@ async function runCheck() {
   camp.checking = false;
   const b = $("#camp-summary");
   if (b) b.innerHTML = summaryHTML();
+  const plan = $("#steady-plan");
+  if (plan && camp.check) plan.textContent = `캠페인 ${camp.check.campaigns.toLocaleString()}개 예정 · 차종마다 버전 ${camp.check.versionsNeeded}개 필요`;
   updatePageSub();
 }
 
@@ -247,6 +279,7 @@ editEl.addEventListener("input", (e) => {
   if (!k || !camp.files.length) return;
   let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
   if (e.target.type === "number") v = parseInt(v || "0", 10) || 0;
+  if (e.target.dataset.list) v = v.split(/[\s,]+/).filter(Boolean);
   setPath(curFile().s, k, v);
   markDirty();
   if (/\.pins\.\d+\.at$/.test(k)) renderEdit();
@@ -312,6 +345,11 @@ editEl.addEventListener("click", async (e) => {
       if (e.target.closest(".x")) return;
       camp.cur = i; camp.check = null; renderEdit(); scheduleCheck(true);
       break;
+    case "kind":
+      s.kind = b.dataset.v;
+      if (isSteady(s) && !s.steady?.intervalSeconds) s.steady = { ...STEADY_DEFAULT, versions: s.steady?.versions || [] };
+      markDirty(); renderEdit();
+      break;
     case "model": {
       const m = b.dataset.m;
       const at = s.models.findIndex((x) => x.model === m);
@@ -349,12 +387,15 @@ editEl.addEventListener("click", async (e) => {
     case "run": {
       const f = curFile();
       const n = f.s.phases.length;
-      if (!(await ask(`${f.s.title || f.name}을 실행합니까? 1단계(${f.s.phases[0]?.version}) 캠페인 ${f.s.models.length}개를 서버에 지금 등록합니다. 전체 ${n}단계입니다.`, "실행"))) return;
+      const msg = isSteady(f.s)
+        ? `${f.s.title || f.name}을 실행합니까? 첫 묶음(${f.s.models[0]?.model} ${f.s.steady.versions[0]}) 캠페인을 서버에 지금 등록하고, ${f.s.steady.intervalSeconds}초 간격으로 캠페인 ${camp.check?.campaigns ?? "-"}개를 차종마다 돌아가며 시작합니다.`
+        : `${f.s.title || f.name}을 실행합니까? 1단계(${f.s.phases[0]?.version}) 캠페인 ${f.s.models.length}개를 서버에 지금 등록합니다. 전체 ${n}단계입니다.`;
+      if (!(await ask(msg, "실행"))) return;
       if (f.dirty || !f.path) { await saveFile(false); if (f.dirty) return; }
       b.disabled = true;
       try {
         await api().StartScenario(f.path, f.s);
-        toast("1단계 캠페인이 등록되었습니다");
+        toast(isSteady(f.s) ? "첫 묶음 캠페인이 등록되었습니다" : "1단계 캠페인이 등록되었습니다");
         showCampaignPane("run");
       } catch (err) { toast(errText(err), 5000); b.disabled = false; }
       break;
@@ -394,6 +435,103 @@ function renderRun() {
   if (typing !== null && t) { t.focus(); t.setSelectionRange(typing, typing); }
 }
 
+// runHeadHTML은 실행 화면 머리 카드다. steps는 단계(일정 부하면 구간) 표시줄이다.
+function runHeadHTML(r, steps) {
+  const ro = camp.readonly;
+  const state = r.finished ? ["끝남", "ok"] : r.paused ? [r.pause?.auto ? "자동 일시 중지" : "일시 중지", "warn"] : ["진행 중", "busy"];
+  const roBadge = ro ? `<span class="badge" title="다른 앱이 실행 중인 시나리오입니다. 이 앱에서는 보기만 합니다">${esc(ro.owner)} · 읽기 전용</span>${ro.ageSeconds >= SHARE_STALE ? `<span class="badge warn">${Math.floor(ro.ageSeconds / 60)}분째 갱신 없음</span>` : ""}` : "";
+  return `<div class="card run-head">
+    <div class="card-head"><h3>${esc(r.scenario.title || r.file.split("/").pop())}</h3><span class="badge ${state[1]}">${state[0]}</span>
+      ${roBadge}<span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
+      ${r.finished || ro ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
+      ${r.finished || ro ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
+    ${r.pause ? `<p class="msg error">${r.pause.auto ? "자동 일시 중지" : "일시 중지"} · ${esc(r.pause.reason)} · ${clock(r.pause.at)}</p>` : ""}
+    ${r.error ? `<p class="msg error">${esc(r.error)}</p>` : ""}
+    <ol class="stepper">${steps}</ol>
+  </div>`;
+}
+
+// runPinHTML은 지금 시각에 핀을 남기는 줄이다. 핀 글 앞에 prefix가 붙는다.
+function runPinHTML(r, title, prefix) {
+  if (r.finished) return "";
+  return `<div class="field-label" style="margin-top:16px">${title}</div>
+    <div class="rem-row pin-row">
+      <select id="run-pin-cat" aria-label="핀 분류">${PIN_CATS.map((c) => `<option ${c === runPinDraft.cat ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <input id="run-pin-text" value="${esc(runPinDraft.text)}" placeholder="메모 · 앞에 '${esc(prefix)}' 붙음">
+      <button type="button" data-run="pin" data-prefix="${esc(prefix)}">핀 찍기</button>
+    </div>`;
+}
+
+function runLogHTML(r) {
+  const log = (r.log || []).slice(-30).reverse().map((l) => `<li><span class="muted">${clock(l.at)}</span> ${esc(l.text)}</li>`).join("");
+  return `<div class="card">
+    <div class="card-head"><h3>실행 기록</h3></div>
+    <ul class="run-log">${log || '<li class="muted">기록 없음</li>'}</ul>
+  </div>`;
+}
+
+const SECTION_LABELS = { rampUp: "올리기", hold: "유지", rampDown: "내리기", done: "끝남" };
+
+// leftText는 t까지 남은 시간(분:초)이다.
+function leftText(t) {
+  if (!t || t.startsWith("0001")) return "-";
+  const sec = Math.max(0, Math.round((new Date(t) - Date.now()) / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+// 다음 묶음까지 남은 시간은 상태가 15초마다 오므로 1초마다 따로 고친다.
+setInterval(() => {
+  const el = $("#steady-next-left");
+  if (el && camp.run?.steady && !camp.run.paused) el.textContent = leftText(camp.run.steady.nextAt);
+}, 1000);
+
+function renderSteadyRun(el, r) {
+  const st = r.steady;
+  const order = ["rampUp", "hold", "rampDown"];
+  const cur = order.indexOf(st.section);
+  const steps = (st.sections || []).map((sp, i) => {
+    const status = st.section === "done" || i < cur ? "done" : i === cur ? "running" : "waiting";
+    return `<li class="step ${status} ${i === cur ? "cur" : ""}">
+      <span class="step-dot">${status === "done" ? "✓" : i + 1}</span>
+      <span class="step-text"><b>${SECTION_LABELS[sp.name]}</b><small>${clock(sp.start)}~${clock(sp.end)}</small></span></li>`;
+  }).join("");
+  const w = r.watch || {};
+  const ap = r.scenario.autoPause || {};
+  const cfg = r.scenario.steady || {};
+  const pct = st.planned ? Math.min(100, (st.launches * 100) / st.planned) : 0;
+  const byModel = (st.byModel || []).map((m) => `<div class="model-row"><span>${esc(m.model)}</span><span class="muted">${m.done.toLocaleString()} / ${m.total.toLocaleString()} · 마지막 버전</span>
+    <div class="meter"><i style="width:${m.total ? (m.done * 100) / m.total : 0}%"></i></div></div>`).join("");
+  const recent = (st.campaigns || []).slice(-10).reverse().map((c) => `<span class="badge" title="${esc(c.name)} · ${clock(c.startAt)} 시작">#${c.id} ${esc(c.model)} ${esc(c.version)}</span>`).join(" ");
+  const label = SECTION_LABELS[st.section] || "";
+  el.innerHTML = `${runHeadHTML(r, steps)}
+  <div class="cols">
+    <div class="col-main">
+      <div class="card">
+        <div class="card-head"><h3>일정 부하 · ${label}</h3><span class="badge ${st.section === "done" ? "ok" : "busy"}">${label}</span><span class="muted small">간격 ${cfg.intervalSeconds}초</span></div>
+        <div class="big-count"><b>${st.launches.toLocaleString()}</b> <span class="muted">/ ${st.planned.toLocaleString()} 캠페인 시작</span></div>
+        <div class="meter big ${st.section === "done" ? "ok" : ""}"><i style="width:${pct}%"></i></div>
+        <div class="cards mini three">
+          <div class="card"><div class="k">다음 묶음까지</div><div class="v" id="steady-next-left">${r.paused ? "일시 중지" : leftText(st.nextAt)}</div></div>
+          <div class="card"><div class="k">받는 중</div><div class="v">${st.updating.toLocaleString()}대</div></div>
+          <div class="card"><div class="k">켜진 차량</div><div class="v">${st.total.toLocaleString()}대${st.off ? ` <span class="sub">꺼짐 ${st.off.toLocaleString()}</span>` : ""}</div></div>
+        </div>
+        ${!st.nextAt && st.section !== "done" ? '<p class="muted small">새 캠페인은 더 시작하지 않고 남은 다운로드를 기다립니다</p>' : ""}
+        ${byModel ? `<div class="field-label" style="margin-top:16px">묶음(차종)별</div>${byModel}` : ""}
+        ${recent ? `<div class="field-label" style="margin-top:16px">최근 캠페인</div><div class="row">${recent}</div>` : ""}
+        ${runPinHTML(r, "지금 핀", `일정 부하 · ${label}`)}
+      </div>
+      ${runLogHTML(r)}
+    </div>
+    <div class="col-side">
+      <div class="card">
+        <div class="card-head"><h3>자동 일시 중지 감시</h3></div>
+        ${watchRow("io 디스크", Math.round(w.diskPercent || 0), ap.diskPercent, "%", w.diskPercent >= ap.diskPercent)}
+        ${watchRow("재시작 중 차량", w.restarting || 0, ap.restartingVehicles, "대", w.restarting >= ap.restartingVehicles)}
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderRunBody() {
   const el = $("#camp-run");
   const r = camp.run;
@@ -403,10 +541,10 @@ function renderRunBody() {
       <div class="row"><button type="button" class="primary" data-sub-go="edit">만들기로 가기</button></div></div>`;
     return;
   }
+  if (r.steady) { renderSteadyRun(el, r); return; }
   const s = r.scenario;
   const p = curPhase(r);
   const pct = p.total ? (p.done * 100) / p.total : 0;
-  const state = r.finished ? ["끝남", "ok"] : r.paused ? [r.pause?.auto ? "자동 일시 중지" : "일시 중지", "warn"] : ["진행 중", "busy"];
   const steps = r.phases.map((ph) => `<li class="step ${ph.status} ${ph === p ? "cur" : ""}">
     <span class="step-dot">${ph.status === "done" ? "✓" : ph.index + 1}</span>
     <span class="step-text"><b>${esc(ph.version)}</b><small>${ph.timedOut ? "제한 시간" : PHASE_STATUS[ph.status] || ""}${ph.status === "running" && ph.total ? ` · ${Math.floor((ph.done * 100) / ph.total)}%` : ""}${ph.doneAt ? ` · ${clock(ph.doneAt)}` : ""}</small></span></li>`).join("");
@@ -424,18 +562,7 @@ function renderRunBody() {
       ${next.ready && !next.needsConfirm ? '<p class="muted small">조건이 맞아 곧 자동으로 시작합니다</p>' : ""}
       ${ro ? "" : `<button type="button" class="${next.ready ? "primary" : ""} full" data-run="next" data-force="${next.ready ? "" : "1"}" ${r.paused ? "disabled" : ""}>${next.ready ? "다음 단계 시작" : "조건 무시하고 시작"}</button>`}
     </div>` : r.finished ? "" : `<div class="card"><div class="card-head"><h3>다음 단계</h3></div><p class="muted small">마지막 단계입니다</p></div>`;
-  const roBadge = ro ? `<span class="badge" title="다른 앱이 실행 중인 시나리오입니다. 이 앱에서는 보기만 합니다">${esc(ro.owner)} · 읽기 전용</span>${ro.ageSeconds >= SHARE_STALE ? `<span class="badge warn">${Math.floor(ro.ageSeconds / 60)}분째 갱신 없음</span>` : ""}` : "";
-  const log = (r.log || []).slice(-30).reverse().map((l) => `<li><span class="muted">${clock(l.at)}</span> ${esc(l.text)}</li>`).join("");
-  el.innerHTML = `
-  <div class="card run-head">
-    <div class="card-head"><h3>${esc(s.title || r.file.split("/").pop())}</h3><span class="badge ${state[1]}">${state[0]}</span>
-      ${roBadge}<span class="muted small">시작 ${clock(r.startedAt)}</span><span class="spacer"></span>
-      ${r.finished || ro ? "" : r.paused ? '<button type="button" class="primary" data-run="resume">다시 진행</button>' : '<button type="button" data-run="pause">일시 중지</button>'}
-      ${r.finished || ro ? "" : '<button type="button" class="danger" data-run="stop">중지</button>'}</div>
-    ${r.pause ? `<p class="msg error">${r.pause.auto ? "자동 일시 중지" : "일시 중지"} · ${esc(r.pause.reason)} · ${clock(r.pause.at)}</p>` : ""}
-    ${r.error ? `<p class="msg error">${esc(r.error)}</p>` : ""}
-    <ol class="stepper">${steps}</ol>
-  </div>
+  el.innerHTML = `${runHeadHTML(r, steps)}
   <div class="cols">
     <div class="col-main">
       <div class="card">
@@ -449,17 +576,9 @@ function renderRunBody() {
         </div>
         ${byModel ? `<div class="field-label" style="margin-top:16px">차종별</div>${byModel}` : ""}
         ${ids ? `<div class="field-label" style="margin-top:16px">캠페인</div><div class="row">${ids}</div>` : ""}
-        ${r.finished ? "" : `<div class="field-label" style="margin-top:16px">이 단계에 핀</div>
-        <div class="rem-row pin-row">
-          <select id="run-pin-cat" aria-label="핀 분류">${PIN_CATS.map((c) => `<option ${c === runPinDraft.cat ? "selected" : ""}>${c}</option>`).join("")}</select>
-          <input id="run-pin-text" value="${esc(runPinDraft.text)}" placeholder="메모 · 앞에 '${p.index + 1}단계 ${esc(p.version)}' 붙음">
-          <button type="button" data-run="pin" data-phase="${p.index}">핀 찍기</button>
-        </div>`}
+        ${runPinHTML(r, "이 단계에 핀", `${p.index + 1}단계 ${p.version}`)}
       </div>
-      <div class="card">
-        <div class="card-head"><h3>실행 기록</h3></div>
-        <ul class="run-log">${log || '<li class="muted">기록 없음</li>'}</ul>
-      </div>
+      ${runLogHTML(r)}
     </div>
     <div class="col-side">
       ${nextCard}
@@ -482,9 +601,9 @@ $("#camp-run").addEventListener("click", async (e) => {
   const act = b.dataset.run;
   try {
     if (act === "pin") {
-      const ph = camp.run.phases[+b.dataset.phase];
       const at = Date.now();
-      const text = `${ph.index + 1}단계 ${ph.version}${$("#run-pin-text").value.trim() ? " · " + $("#run-pin-text").value.trim() : ""}`;
+      const memo = $("#run-pin-text").value.trim();
+      const text = `${b.dataset.prefix}${memo ? " · " + memo : ""}`;
       b.disabled = true;
       await api().AddPin($("#run-pin-cat").value, text, at);
       toast(`핀 남김 · ${text}`, 3000);
@@ -512,9 +631,25 @@ $("#camp-run").addEventListener("click", async (e) => {
 
 // ---- 홈 카드 · 머리 부제 ----
 
+// steadySub는 일정 부하 진행 한 줄이다.
+function steadySub(r) {
+  const st = r.steady;
+  return `일정 부하 · ${SECTION_LABELS[st.section] || ""} · 캠페인 ${st.launches} / ${st.planned}${r.paused ? " · 일시 중지" : ""}`;
+}
+
 function renderHomeScenario() {
   const r = camp.run;
   const on = r && (r.running || r.finished);
+  if (on && r.steady) {
+    const st = r.steady;
+    $("#home-scenario-title").textContent = r.scenario.title || r.file.split("/").pop();
+    $("#home-scenario-meter").hidden = false;
+    $("#home-scenario-meter i").style.width = `${st.planned ? (st.launches * 100) / st.planned : 0}%`;
+    $("#home-scenario-owner").hidden = !camp.readonly;
+    $("#home-scenario-owner").textContent = camp.readonly ? camp.readonly.owner : "";
+    $("#home-scenario-sub").textContent = steadySub(r);
+    return;
+  }
   const p = on ? curPhase(r) : null;
   $("#home-scenario-title").textContent = on ? (r.scenario.title || r.file.split("/").pop()) : "없음";
   $("#home-scenario-meter").hidden = !on;
@@ -532,6 +667,7 @@ window.campaignSub = () => {
   if (sub === "fw") return "시험용 펌웨어 만들기 · 서명";
   const r = camp.run;
   if (!r || (!r.running && !r.finished)) return "실행 중인 시나리오 없음";
+  if (r.steady) return steadySub(r);
   const p = curPhase(r);
   return `${p.index + 1} / ${r.phases.length}단계 · ${r.finished ? "끝남" : r.paused ? "일시 중지" : "진행 중"}`;
 };
