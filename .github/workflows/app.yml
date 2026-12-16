@@ -10,6 +10,8 @@ on:
       - ".github/workflows/app.yml"
       # 장애 목록을 catalog와 대조하는 시험(catalog/faultscript_test.go)
       - "infra-fault/orbit-fault.sh"
+      # 조회 래퍼 허용 목록을 astra 강제 명령과 대조하는 시험(query/astra_script_test.go)
+      - "infra-query/orbit-query-astra.sh"
   push:
     tags:
       - "app-v[0-9]+.[0-9]+.[0-9]+"
