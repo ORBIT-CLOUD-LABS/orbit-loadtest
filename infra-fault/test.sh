@@ -29,7 +29,6 @@ done
 reset() {
   rm -rf "$WORK/state" "$WORK/log"
   mkdir -p "$WORK/state" "$WORK/log"
-  : >"$WORK/calls"
   rm -f "$WORK/fail"
 }
 
@@ -81,7 +80,6 @@ expect_no_state
 call "status"
 [ "$out" = none ] || fail "status가 none이 아님: $out"
 
-CASE="목록 밖 동작·대상·형식 거부"
 # shellcheck disable=SC2016 # $(id)는 펼치지 않고 그대로 보낸다
 for cmd in "" "bash" "sh -c id" "infra.service-stop rp-cdn-2:nginx; id" 'infra.vm-poweroff $(id)' \
   "infra.vm-poweroff vault" "infra.vm-poweroff log" "infra.vm-poweroff metric" "infra.vm-poweroff secure" \

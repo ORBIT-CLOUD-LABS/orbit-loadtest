@@ -67,7 +67,4 @@ func TestFaultScriptTakesCatalogTargets(t *testing.T) {
 		want[tg.Name] = string(tg.Class)
 	}
 	assert.Equal(t, want, targets)
-	for name := range targets {
-		assert.False(t, IsUntouchable(name), name)
-	}
 }

@@ -35,7 +35,12 @@ ota-main-1 ota-main-2 ota-main-3 ota-sub-1 ota-sub-2 ota-sub-3
 cdn-main-1 cdn-main-2 cdn-main-3 cdn-sub-1 cdn-sub-2 cdn-sub-3"
 WORKLOADS="ota-main/orbit-server ota-main/traefik ota-sub/orbit-server ota-sub/traefik
 cdn-main/edge cdn-main/traefik cdn-sub/edge cdn-sub/traefik"
-FAULTS="infra.vm-poweroff infra.vm-nic-down infra.service-stop infra.pod-delete infra.deployment-zero"
+# 장애 부품, 복구 짝, 받는 대상 갈래 (catalog의 인프라 장애 부품과 같다)
+PARTS="infra.vm-poweroff recovery.vm-start vm
+infra.vm-nic-down recovery.vm-nic-up vm
+infra.service-stop recovery.service-start service
+infra.pod-delete recovery.pod-ready workload
+infra.deployment-zero recovery.deployment-restore workload"
 
 # --- 목록 ---
 
@@ -64,37 +69,15 @@ in_list() {
 # shellcheck disable=SC2046 # 목록은 공백으로 나눠 넘긴다
 target_class() {
   if in_list "$1" $VMS; then echo vm
-  elif in_list "$1" $(services); then echo service
+  elif [[ $1 == *:* ]] && in_list "${1%%:*}" $VMS && in_list "${1#*:}" $(vm_services "${1%%:*}"); then echo service
   elif in_list "$1" $WORKLOADS; then echo workload
   else return 1
   fi
 }
 
-recovery_of() {
-  case $1 in
-    infra.vm-poweroff) echo recovery.vm-start ;;
-    infra.vm-nic-down) echo recovery.vm-nic-up ;;
-    infra.service-stop) echo recovery.service-start ;;
-    infra.pod-delete) echo recovery.pod-ready ;;
-    infra.deployment-zero) echo recovery.deployment-restore ;;
-    *) return 1 ;;
-  esac
-}
-
-fault_of() {
-  local f
-  for f in $FAULTS; do
-    [ "$(recovery_of "$f")" = "$1" ] && { echo "$f"; return 0; }
-  done
-  return 1
-}
-
-class_of() {
-  case $1 in
-    infra.vm-poweroff | infra.vm-nic-down) echo vm ;;
-    infra.service-stop) echo service ;;
-    infra.pod-delete | infra.deployment-zero) echo workload ;;
-  esac
+# part_row <부품>: 장애·복구 어느 쪽 ID든 그 부품의 줄("장애 복구 갈래")
+part_row() {
+  echo "$PARTS" | awk -v p="$1" '$1 == p || $2 == p { print; exit }'
 }
 
 # --- 실행 수단 ---
@@ -198,7 +181,7 @@ run_fault() {
     infra.pod-delete)
       pod=$(kube "$t" get pods -l "$(workload_selector "$t")" -o name | head -n 1) || return 1
       [ -n "$pod" ] || { echo "${t}에 파드가 없음" >&2; return 1; }
-      state_add pod "$pod"
+      state_add pod "$pod"   # 기록용. 복구는 selector로 새 파드를 기다린다
       kube "$t" delete "$pod" --grace-period=0 --force --wait=false ;;
     infra.deployment-zero)
       # 되돌릴 개수를 모두 적은 뒤에 줄인다
@@ -241,10 +224,8 @@ run_recovery() {
 }
 
 start_fault() {
-  local part=$1 t=$2 class=$3 recovery
-  [ "$class" = "$(class_of "$part")" ] || reject "${part}는 ${class} 대상을 받지 않음: $t"
+  local part=$1 recovery=$2 t=$3
   [ ! -e "$STATE_FILE" ] || reject "풀리지 않은 장애가 있음: $(state_get fault) $(state_get target)"
-  recovery=$(recovery_of "$part")
   {
     echo "fault $part"
     echo "target $t"
@@ -280,24 +261,25 @@ end_fault() {
 }
 
 do_part() {
-  local part=$1 t=$2 class
-  if in_list "$part" $FAULTS || fault_of "$part" >/dev/null; then :; else
-    reject "목록에 없는 동작: $part"
-  fi
+  local part=$1 t=$2 row fault recovery want class
+  row=$(part_row "$part")
+  [ -n "$row" ] || reject "목록에 없는 동작: $part"
+  read -r fault recovery want <<<"$row"
   class=$(target_class "$t") || reject "목록에 없는 대상: $t"
+  [ "$class" = "$want" ] || reject "${part}는 ${class} 대상을 받지 않음: $t"
   # 동시에 둘이 부르면 하나만 상태를 본다
   exec 9>"$STATE_DIR/lock"
   flock -n 9 || reject "다른 호출이 실행 중"
-  if in_list "$part" $FAULTS; then
-    start_fault "$part" "$t" "$class"
+  if [ "$part" = "$fault" ]; then
+    start_fault "$fault" "$recovery" "$t"
   else
     end_fault "$part" "$t"
   fi
 }
 
 do_list() {
-  local f t
-  for f in $FAULTS; do echo "fault $f $(recovery_of "$f") $(class_of "$f")"; done
+  local t row
+  while read -r row; do echo "fault $row"; done <<<"$PARTS"
   for t in $VMS; do echo "target $t vm"; done
   for t in $(services); do echo "target $t service"; done
   for t in $WORKLOADS; do echo "target $t workload"; done
