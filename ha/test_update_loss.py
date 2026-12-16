@@ -1,8 +1,12 @@
 """update_loss.py 테스트. 실행: python3 -m unittest discover -s ha"""
 
 import csv
+import http.server
+import io
+import json
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,7 +36,7 @@ def write_raw(raw: Path, results: list[tuple[str, int, str, str]], vehicles: lis
             for v, c, r, reason in results
         ],
         ul.VEHICLES_FILE: [{"vehicle_id": v, "model": m, "current_version": cur} for v, m, cur in vehicles],
-    }, {"test": True})
+    }, {}, {"test": True})
 
 
 def read_updates(out: Path) -> dict[str, str]:
@@ -44,6 +48,9 @@ class UpdateLossTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
+        stdout = mock.patch("sys.stdout", new_callable=io.StringIO)  # 요약 출력을 테스트 결과에서 가린다
+        stdout.start()
+        self.addCleanup(stdout.stop)
         self.agent = self.dir / "agent.csv"
         self.raw = self.dir / "raw"
         self.out = self.dir / "out"
@@ -121,6 +128,65 @@ class UpdateLossTest(unittest.TestCase):
 
         self.assertEqual(read_updates(self.out), {"V-1": ul.MATCHED})
         self.assertTrue((self.out / "server" / ul.SOURCE_FILE).exists())
+
+    def test_stats_api_totals(self):
+        write_agent_csv(self.agent, [
+            ("V-1", 7, "SUCCEEDED", "", "2026-12-14T05:00:00Z"),
+            ("V-2", 7, "SUCCEEDED", "", "2026-12-14T05:00:00Z"),
+            ("V-3", 7, "FAILED", "INSTALL_FAILED", "2026-12-14T05:00:00Z"),
+            ("V-4", 9, "SUCCEEDED", "", "2026-12-14T05:00:00Z"),
+        ])
+        stats = {7: {"campaignId": 7, "targetVehicles": 3, "succeeded": 1, "failed": 1, "inProgress": 1,
+                     "failureReasons": {}, "rollout": None}, 9: None}
+        calls = []
+
+        def fake_fetch(url, token, ids):
+            calls.append((url, token, ids))
+            return stats
+
+        with mock.patch.dict("os.environ", {"ADMIN_TOKEN": "secret"}), \
+                mock.patch.object(ul, "fetch_stats", side_effect=fake_fetch):
+            ul.main(["--run-id", "t", "--agent-csv", str(self.agent), "--campaign", "7", "--campaign", "9",
+                     "--api-url", "http://server", "--out", str(self.out)])
+
+        self.assertEqual(calls, [("http://server", "secret", [7, 9])])
+        summary = (self.out / "summary.md").read_text()
+        self.assertIn("**유실(추정) 2건**", summary)
+        self.assertIn("| 7 | 2 | 1 | 1 | 1 | 1 | 1 |", summary)
+        self.assertFalse((self.out / "updates.csv").exists())
+        self.assertNotIn("secret", (self.out / "server" / ul.SOURCE_FILE).read_text())
+
+        # 저장한 원자료로 다시 돌려도 같은 결과가 나온다
+        again = self.dir / "again"
+        ul.main(["--run-id", "t", "--agent-csv", str(self.agent), "--campaign", "7", "--campaign", "9",
+                 "--from-raw", str(self.out / "server"), "--out", str(again)])
+        self.assertIn("**유실(추정) 2건**", (again / "summary.md").read_text())
+
+    def test_fetch_stats_reads_envelope_and_404(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.headers["Authorization"] != "Bearer tok":
+                    self.send_error(401)
+                elif self.path == "/api/v1/admin/campaigns/7/stats":
+                    body = json.dumps({"isSuccess": True, "data": {"succeeded": 3, "failed": 0}}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_error(404)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}/"
+
+        self.assertEqual(ul.fetch_stats(url, "tok", [7, 8]), {7: {"succeeded": 3, "failed": 0}, 8: None})
+        with self.assertRaises(RuntimeError):
+            ul.fetch_stats(url, "wrong", [7])
 
     def test_rejects_unsafe_vehicle_id(self):
         write_agent_csv(self.agent, [("V-1'; DROP", 7, "SUCCEEDED", "", "2026-12-14T05:00:00Z")])

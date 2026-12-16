@@ -2,7 +2,7 @@
 """차량이 보고한 업데이트 결과와 서버에 기록된 결과를 맞춰 유실·불일치를 센다.
 
 차량 쪽은 관리 앱 결과 요약이 내보낸 CSV(app/internal/report CSV)를, 서버 쪽은 DB 의
-update_result 를 읽는다. 서버에서 읽은 자료는 결과 폴더의 server/ 에 남겨
+update_result(건별) 또는 캠페인 통계 API(총계)를 읽는다. 서버에서 읽은 자료는 결과 폴더의 server/ 에 남겨
 --from-raw 로 같은 자료를 다시 돌릴 수 있다. 사용법은 ha/README.md.
 """
 
@@ -18,6 +18,8 @@ import shlex
 import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -171,15 +173,41 @@ RAW_HEADERS = {
 }
 
 
-def save_raw(raw_dir: Path, tables: dict[str, list[dict[str, str]]], source: dict) -> None:
+def save_raw(raw_dir: Path, tables: dict[str, list[dict[str, str]]], stats: dict[int, dict | None], source: dict) -> None:
     raw_dir.mkdir(parents=True, exist_ok=True)
     for name, rows in tables.items():
         write_rows(raw_dir / name, rows, RAW_HEADERS[name])
+    # 서버에 없는 캠페인(404)도 null 로 남겨 다시 돌릴 때 같은 결과가 나오게 한다
+    for cid, data in stats.items():
+        (raw_dir / f"stats-{cid}.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (raw_dir / SOURCE_FILE).write_text(json.dumps(source, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def load_raw(raw_dir: Path) -> dict[str, list[dict[str, str]]]:
-    return {name: read_rows(raw_dir / name) for name in RAW_HEADERS if (raw_dir / name).exists()}
+def load_raw(raw_dir: Path) -> tuple[dict[str, list[dict[str, str]]], dict[int, dict | None]]:
+    tables = {name: read_rows(raw_dir / name) for name in RAW_HEADERS if (raw_dir / name).exists()}
+    stats = {int(p.stem.removeprefix("stats-")): json.loads(p.read_text(encoding="utf-8")) for p in raw_dir.glob("stats-*.json")}
+    return tables, stats
+
+
+# --- 서버 통계 API 읽기 -------------------------------------------------------
+
+
+def fetch_stats(api_url: str, token: str, campaign_ids: list[int]) -> dict[int, dict | None]:
+    """캠페인 진행 현황(GET /api/v1/admin/campaigns/{id}/stats)의 data 를 읽는다. 없는 캠페인은 None 이다."""
+    out: dict[int, dict | None] = {}
+    for cid in campaign_ids:
+        req = urllib.request.Request(
+            f"{api_url.rstrip('/')}/api/v1/admin/campaigns/{cid}/stats",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                out[cid] = json.load(resp)["data"]
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise RuntimeError(f"캠페인 {cid} 통계 조회 실패: HTTP {e.code} {e.read()[:200]!r}") from e
+            out[cid] = None
+    return out
 
 
 # --- 대조 ---------------------------------------------------------------------
@@ -252,19 +280,17 @@ def rows_csv(rows: list[Row]) -> str:
     return b.getvalue()
 
 
-def summary_md(run_id: str, scope: list[str], rows: list[Row], server_only: int, missing: list[int]) -> str:
+def db_section(rows: list[Row], server_only: int, missing: list[int]) -> list[str]:
     statuses = list(STATUS_LABELS)
     counts: dict[tuple[str, int], Counter] = {}
     for r in rows:
         counts.setdefault((r.model or "-", r.agent.campaign_id), Counter())[r.status] += 1
     total = Counter(r.status for r in rows)
 
-    out = [f"# 업데이트 유실 집계: {run_id}", ""]
-    out += [f"- {s}" for s in scope]
-    out += ["", f"**유실 {total[LOST]}건**, 결과가 다름 {total[RESULT_MISMATCH]}건, 버전이 다름 {total[VERSION_MISMATCH]}건 (차량 보고 {len(rows)}건)", ""]
+    out = ["## 건별 대조 (서버 DB)", ""]
+    out += [f"**유실 {total[LOST]}건**, 결과가 다름 {total[RESULT_MISMATCH]}건, 버전이 다름 {total[VERSION_MISMATCH]}건 (차량 보고 {len(rows)}건)", ""]
     if missing:
         out += [f"> 서버에 없는 캠페인: {', '.join(map(str, missing))}. 캠페인을 지우면 결과도 함께 지워지므로 이 캠페인의 차량 결과는 모두 유실로 센다.", ""]
-    out += ["## 차종·캠페인별", ""]
     out += ["| 차종 | 캠페인 | 차량 보고 | " + " | ".join(STATUS_LABELS[s] for s in statuses) + " |"]
     out += ["| --- | --- | --- | " + " | ".join("---" for _ in statuses) + " |"]
     for (model, campaign), c in sorted(counts.items()):
@@ -277,6 +303,42 @@ def summary_md(run_id: str, scope: list[str], rows: list[Row], server_only: int,
         " 뒤이은 캠페인으로 버전이 다시 바뀐 차량도 여기에 든다.",
         "",
     ]
+    return out
+
+
+def api_section(agent: list[AgentResult], stats: dict[int, dict | None]) -> list[str]:
+    """캠페인마다 차량이 보고한 성공·실패 수와 통계 API 의 총계를 견준다."""
+    reported: dict[int, Counter] = {}
+    for a in agent:
+        reported.setdefault(a.campaign_id, Counter())[a.result] += 1
+    rows, lost_total = [], 0
+    for cid, c in sorted(reported.items()):
+        s = stats.get(cid)
+        if s is None:
+            lost = c["SUCCEEDED"] + c["FAILED"]
+            rows.append(f"| {cid} | {c['SUCCEEDED']} | - | {c['FAILED']} | - | - | {lost} (서버에 캠페인 없음) |")
+        else:
+            lost = max(0, c["SUCCEEDED"] - s["succeeded"]) + max(0, c["FAILED"] - s["failed"])
+            rows.append(f"| {cid} | {c['SUCCEEDED']} | {s['succeeded']} | {c['FAILED']} | {s['failed']} | {s['inProgress']} | {lost} |")
+        lost_total += lost
+    return [
+        "## 캠페인 총계 대조 (통계 API)", "",
+        f"**유실(추정) {lost_total}건**", "",
+        "| 캠페인 | 차량 성공 | 서버 성공 | 차량 실패 | 서버 실패 | 서버 진행 중 | 유실(추정) |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+        *rows, "",
+        "통계 API 는 캠페인 전체의 총계만 준다. 서버 총계에 차량 CSV 밖 차량(다른 묶음, --from·--to 범위 밖)의 결과가"
+        " 섞이면 유실이 적게 나오고, 결과가 다름·버전이 다름은 알 수 없다. 건별 대조는 서버 DB 로 한다.",
+        "",
+    ]
+
+
+def summary_md(run_id: str, scope: list[str], sections: list[list[str]]) -> str:
+    out = [f"# 업데이트 유실 집계: {run_id}", ""]
+    out += [f"- {s}" for s in scope]
+    out.append("")
+    for section in sections:
+        out += section
     return "\n".join(out)
 
 
@@ -290,11 +352,16 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--campaign", type=int, action="append", default=[], help="대조할 캠페인 ID (여러 번 줄 수 있다)")
     p.add_argument("--from", dest="start", type=parse_time, help="차량 결과 완료 시각 하한(포함), ISO8601")
     p.add_argument("--to", dest="end", type=parse_time, help="차량 결과 완료 시각 상한(제외), ISO8601")
-    p.add_argument("--from-raw", type=Path, help="DB 에 붙지 않고 전에 저장한 server/ 폴더로 다시 돌린다")
+    p.add_argument("--api-url", help="DB 대신 캠페인 통계 API 로 총계만 견준다 (예: http://192.168.100.102:30080). 토큰은 ADMIN_TOKEN 환경 변수")
+    p.add_argument("--from-raw", type=Path, help="서버에 붙지 않고 전에 저장한 server/ 폴더로 다시 돌린다")
     p.add_argument("--out", type=Path, help="결과 폴더 (기본: ha/runs/<run-id>)")
     args = p.parse_args(argv)
     if not args.campaign and not (args.start or args.end):
         p.error("--campaign 또는 --from·--to 로 범위를 정해 주십시오")
+    if args.api_url and args.from_raw:
+        p.error("--api-url 과 --from-raw 는 함께 쓸 수 없습니다")
+    if args.api_url and not os.environ.get("ADMIN_TOKEN"):
+        p.error("--api-url 을 쓰려면 ADMIN_TOKEN 환경 변수에 관리자 토큰을 넣어 주십시오")
     if args.out is None:
         args.out = Path(__file__).resolve().parent / "runs" / args.run_id
     return args
@@ -310,19 +377,24 @@ def main(argv: list[str] | None = None) -> int:
     vehicle_ids = sorted({a.vehicle_id for a in agent})
 
     raw_dir = args.out / "server"
+    fetched = {"fetched_at": datetime.now().astimezone().isoformat(timespec="seconds"), "campaign_ids": campaign_ids}
     if args.from_raw:
         if args.from_raw.resolve() != raw_dir.resolve():
             shutil.copytree(args.from_raw, raw_dir, dirs_exist_ok=True)
         source = "원자료 " + str(args.from_raw)
+    elif args.api_url:
+        stats = fetch_stats(args.api_url, os.environ["ADMIN_TOKEN"], campaign_ids)
+        save_raw(raw_dir, {}, stats, {"api_url": args.api_url, **fetched})
+        source = f"캠페인 통계 API {args.api_url} (server/ 에 저장)"
     else:
-        save_raw(raw_dir, fetch_db(campaign_ids, vehicle_ids), {
+        tables = fetch_db(campaign_ids, vehicle_ids)
+        save_raw(raw_dir, tables, {}, {
             "db_host": os.environ.get("DB_HOST", "192.168.100.106"),
             "db_name": os.environ.get("DB_NAME", "vehicle"),
-            "fetched_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "campaign_ids": campaign_ids,
+            **fetched,
         })
         source = "서버 DB (server/ 에 저장)"
-    tables = load_raw(raw_dir)
+    tables, stats = load_raw(raw_dir)
 
     scope = [
         f"차량 결과: `{args.agent_csv}`",
@@ -333,10 +405,18 @@ def main(argv: list[str] | None = None) -> int:
         f"서버 기록: {source}",
         f"만든 시각: {datetime.now().astimezone().isoformat(timespec='seconds')}",
     ]
-    rows, server_only, missing = classify(agent, tables)
+    sections = []
     args.out.mkdir(parents=True, exist_ok=True)
-    (args.out / "updates.csv").write_text(rows_csv(rows), encoding="utf-8")
-    summary = summary_md(args.run_id, scope, rows, server_only, missing)
+    if len(tables) == len(RAW_HEADERS):
+        rows, server_only, missing = classify(agent, tables)
+        (args.out / "updates.csv").write_text(rows_csv(rows), encoding="utf-8")
+        sections.append(db_section(rows, server_only, missing))
+    if stats:
+        sections.append(api_section(agent, stats))
+    if not sections:
+        print(f"서버 원자료가 없습니다: {raw_dir}", file=sys.stderr)
+        return 1
+    summary = summary_md(args.run_id, scope, sections)
     (args.out / "summary.md").write_text(summary, encoding="utf-8")
     print(summary)
     print(f"결과 폴더: {args.out}")
