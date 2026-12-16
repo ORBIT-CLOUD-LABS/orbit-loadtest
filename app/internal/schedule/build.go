@@ -118,12 +118,7 @@ func targetModels(cat *catalog.Catalog, layout *fleetlayout.Layout, run *plan.Ru
 	if !ok || it.Fleet == nil {
 		return nil, fmt.Errorf("목록에 없는 차량 묶음 %s", run.Fleet)
 	}
-	models := t.Models
-	if len(models) == 0 {
-		for _, m := range it.Fleet.Models {
-			models = append(models, m.Model)
-		}
-	}
+	models := t.ModelsIn(*it.Fleet)
 	if run.Vehicles >= run.TargetVehicles {
 		out := make([]scenario.ModelTarget, 0, len(models))
 		for _, m := range models {
