@@ -194,11 +194,24 @@ type Rounds struct {
 	VersionWait, VersionEvery time.Duration
 }
 
+// Ready면 자동 회차에 필요한 서명·Edge 확인·OTA 클라이언트가 모두 있다.
+func (rs *Rounds) Ready() bool { return rs.Signer != nil && rs.Edge != nil && rs.OTA != nil }
+
 func (rs *Rounds) roundDir(runID string) string { return filepath.Join(rs.Dir, runID) }
+
+func (rs *Rounds) pendingPath() string { return filepath.Join(rs.Dir, pendingFile) }
+
+// clearPending은 정리 대기 표시를 지운다. 없으면 넘어간다.
+func (rs *Rounds) clearPending() error {
+	if err := os.Remove(rs.pendingPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("정리 대기 표시 지우기: %w", err)
+	}
+	return nil
+}
 
 // pending은 정리가 끝나지 않은 회차의 RUN_ID다. 없으면 빈 문자열이다.
 func (rs *Rounds) pending() (string, error) {
-	b, err := os.ReadFile(filepath.Join(rs.Dir, pendingFile))
+	b, err := os.ReadFile(rs.pendingPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -230,7 +243,7 @@ func (rs *Rounds) Load(runID string) (Round, error) {
 // 앞 회차 정리가 끝나지 않았으면 ErrRoundPending이다. 등록이 하나라도 안 되면 이 회차가 등록한 펌웨어를
 // 지우고 실패한다. 지우지 못하면 정리 대기로 남아 다음 회차를 막는다.
 func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario, auto AutoRound, logf func(string, ...any)) (scenario.Scenario, Round, error) {
-	if rs.Signer == nil || rs.Edge == nil || rs.OTA == nil {
+	if !rs.Ready() {
 		return s, Round{}, errors.New("자동 회차에 필요한 Vault AppRole, Edge 토큰, OTA 관리자 토큰 가운데 설정되지 않은 것이 있습니다")
 	}
 	p, err := rs.pending()
@@ -238,7 +251,7 @@ func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario
 		return s, Round{}, fmt.Errorf("정리 대기 표시 읽기: %w", err)
 	}
 	if p != "" {
-		return s, Round{}, fmt.Errorf("%w(%s): 서버에 남은 캠페인·펌웨어를 확인하고 %s를 지운 뒤 다시 넣어 주십시오", ErrRoundPending, p, filepath.Join(rs.Dir, pendingFile))
+		return s, Round{}, fmt.Errorf("%w(%s): 서버에 남은 캠페인·펌웨어를 확인하고 %s를 지운 뒤 다시 넣어 주십시오", ErrRoundPending, p, rs.pendingPath())
 	}
 	snap, err := rs.versionsReported(ctx, s)
 	if err != nil {
@@ -253,7 +266,7 @@ func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario
 		return s, Round{}, err
 	}
 	// 서버에 무언가 만들기 전에 표시해 두어, 도중에 꺼져도 다음 회차가 남은 것 위에서 시작하지 않게 한다.
-	if err := os.WriteFile(filepath.Join(rs.Dir, pendingFile), []byte(runID+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(rs.pendingPath(), []byte(runID+"\n"), 0o644); err != nil {
 		return s, Round{}, err
 	}
 	for _, m := range r.Models {
@@ -299,22 +312,17 @@ func (rs *Rounds) versionsReported(ctx context.Context, s scenario.Scenario) (fl
 	for _, m := range s.Models {
 		targets[m.Model] = true
 	}
-	deadline := time.Now().Add(wait)
-	for {
-		snap, err := rs.Fleet.Status(ctx)
-		if err != nil {
-			return snap, fmt.Errorf("io 차량 현황: %w", err)
+	var snap fleet.Snapshot
+	_, err := poll(ctx, every, wait, func() (bool, error) {
+		var err error
+		if snap, err = rs.Fleet.Status(ctx); err != nil {
+			return false, fmt.Errorf("io 차량 현황: %w", err)
 		}
-		missing := slices.ContainsFunc(snap.Vehicles, func(v fleet.VehicleStatus) bool {
+		return !slices.ContainsFunc(snap.Vehicles, func(v fleet.VehicleStatus) bool {
 			return targets[v.Model] && v.Container == "running" && v.CurrentVersion == ""
-		})
-		if !missing || time.Now().After(deadline) {
-			return snap, nil
-		}
-		if err := sleep(ctx, every); err != nil {
-			return snap, err
-		}
-	}
+		}), nil
+	})
+	return snap, err
 }
 
 // registrationProblem은 등록되지 않은 펌웨어가 있으면 오류다. 이미 있던 차종·버전은 앞 회차가 남긴 것이라
@@ -352,8 +360,8 @@ func (rs *Rounds) abandon(ctx context.Context, r Round, cause error, logf func(s
 		_ = rs.save(r)
 		return fmt.Errorf("%w (등록한 펌웨어 %d개를 지우지 못해 다음 회차를 막습니다)", cause, failed)
 	}
-	if err := os.Remove(filepath.Join(rs.Dir, pendingFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%w (정리 대기 표시 지우기: %v)", cause, err)
+	if err := rs.clearPending(); err != nil {
+		return fmt.Errorf("%w (%v)", cause, err)
 	}
 	return cause
 }

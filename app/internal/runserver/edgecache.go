@@ -67,24 +67,39 @@ func (w PurgeWatch) Confirm(ctx context.Context, mark int64, paths []string) err
 	if settle <= 0 {
 		settle = 2*edgePurgePoll + 5*time.Second
 	}
-	deadline := time.Now().Add(timeout)
-	for {
+	var missing []string
+	done, err := poll(ctx, every, timeout, func() (bool, error) {
 		p, err := w.Purges.Purges(ctx, mark)
 		if err != nil {
-			return fmt.Errorf("Edge 퍼지 목록: %w", err)
+			return false, fmt.Errorf("Edge 퍼지 목록: %w", err)
 		}
-		missing := slices.DeleteFunc(slices.Clone(paths), func(s string) bool { return slices.Contains(p.Paths, s) })
-		if len(missing) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("Edge 퍼지 목록에 %s가 실리지 않았습니다", strings.Join(missing, ", "))
-		}
-		if err := sleep(ctx, every); err != nil {
-			return err
-		}
+		missing = slices.DeleteFunc(slices.Clone(paths), func(s string) bool { return slices.Contains(p.Paths, s) })
+		return len(missing) == 0, nil
+	})
+	if err != nil {
+		return err
+	}
+	if !done {
+		return fmt.Errorf("Edge 퍼지 목록에 %s가 실리지 않았습니다", strings.Join(missing, ", "))
 	}
 	return sleep(ctx, settle)
+}
+
+// poll은 check가 끝났다고 할 때까지 every마다 부른다. timeout이 지나도 끝나지 않으면 거짓이다.
+func poll(ctx context.Context, every, timeout time.Duration, check func() (bool, error)) (bool, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		done, err := check()
+		if err != nil || done {
+			return done, err
+		}
+		if time.Now().After(deadline) {
+			return false, nil
+		}
+		if err := sleep(ctx, every); err != nil {
+			return false, err
+		}
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

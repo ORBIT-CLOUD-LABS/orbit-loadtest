@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -34,7 +32,6 @@ type roundStep struct {
 func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report func(context.Context) error, logf func(string, ...any)) error {
 	var (
 		present, gone []string
-		mark          int64
 		purged        []string
 	)
 	steps := []roundStep{
@@ -86,7 +83,6 @@ func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report
 					return fmt.Errorf("회차 기록 저장: %w", err)
 				}
 			}
-			mark = *r.EdgeMark
 			var err error
 			purged, err = rs.deleteFirmware(ctx, r, again)
 			return err
@@ -95,20 +91,18 @@ func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report
 			if len(purged) == 0 {
 				return nil
 			}
-			return rs.Edge.Confirm(ctx, mark, purged)
+			return rs.Edge.Confirm(ctx, *r.EdgeMark, purged)
 		}},
 	}
 	for i, st := range steps {
 		if err := st.run(); err != nil {
 			return fmt.Errorf("회차 %s 정리 %d단계(%s) 실패. 다음 회차를 시작하지 않습니다. 서버에 남은 것을 확인하고 %s를 지워 주십시오: %w",
-				r.RunID, i+1, st.name, filepath.Join(rs.Dir, pendingFile), err)
+				r.RunID, i+1, st.name, rs.pendingPath(), err)
 		}
 		logf("정리 %d/%d %s", i+1, len(steps), st.name)
 	}
 	if p, _ := rs.pending(); p == r.RunID {
-		if err := os.Remove(filepath.Join(rs.Dir, pendingFile)); err != nil {
-			return fmt.Errorf("정리 대기 표시 지우기: %w", err)
-		}
+		return rs.clearPending()
 	}
 	return nil
 }

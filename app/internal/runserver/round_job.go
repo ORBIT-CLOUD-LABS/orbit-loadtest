@@ -40,6 +40,8 @@ func (e *ScenarioExecutor) finishRound(ctx context.Context, run *runqueue.Run, r
 	if round == nil {
 		return nil
 	}
-	report := func(ctx context.Context) error { return e.writeReport(ctx, run, r.State()) }
-	return e.Rounds.Finish(context.WithoutCancel(ctx), *round, r.State().CampaignIDs(), report, run.Logf)
+	// 정리는 실행기 상태를 바꾸지 않으므로 한 번 읽어 보고서와 캠페인 목록에 함께 쓴다.
+	st := r.State()
+	report := func(ctx context.Context) error { return e.writeReport(ctx, run, st) }
+	return e.Rounds.Finish(context.WithoutCancel(ctx), *round, st.CampaignIDs(), report, run.Logf)
 }

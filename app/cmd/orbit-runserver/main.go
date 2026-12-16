@@ -158,9 +158,9 @@ func run() error {
 	// io 안에서 돌므로 SSH 없이 docker를 바로 부른다.
 	runner := remote.Local{}
 	m := &fleet.Manager{Runner: runner, Images: o.images, EnvFile: o.envFile, PinnedAddress: o.pinnedAddress}
+	rounds := runserver.NewRounds(cfg, filepath.Join(o.dataDir, "rounds"), m)
 	executor := &runserver.ScenarioExecutor{
-		Deps: runserver.NewScenarioDeps(cfg, m.Status), Fleet: m, GrafanaURL: o.grafanaURL,
-		Rounds: runserver.NewRounds(cfg, filepath.Join(o.dataDir, "rounds"), m),
+		Deps: runserver.NewScenarioDeps(cfg, m.Status), Fleet: m, GrafanaURL: o.grafanaURL, Rounds: rounds,
 	}
 	q, err := runqueue.Open(o.dataDir, executor)
 	if err != nil {
@@ -183,7 +183,7 @@ func run() error {
 	queued := make(chan struct{})
 	go func() { q.Run(ctx); close(queued) }()
 	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "",
-		"auto_round", o.vaultRoleID != "" && edgeToken != "")
+		"auto_round", rounds.Ready())
 
 	select {
 	case <-ctx.Done():

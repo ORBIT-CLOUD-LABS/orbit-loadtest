@@ -194,7 +194,7 @@ func (c *Client) login(ctx context.Context) (string, error) {
 			err := c.call(ctx, http.MethodGet, "auth/token/lookup-self", tok, nil, &r)
 			var ae *apiError
 			switch {
-			case err == nil && r.Data.TTL > 60:
+			case err == nil && time.Duration(r.Data.TTL)*time.Second > renewBefore:
 				c.token = tok
 				return tok, nil
 			case err != nil && !errors.As(err, &ae):
