@@ -220,8 +220,8 @@ func (rs *Rounds) Load(runID string) (Round, error) {
 // 앞 회차 정리가 끝나지 않았으면 ErrRoundPending이다. 등록이 하나라도 안 되면 이 회차가 등록한 펌웨어를
 // 지우고 실패한다. 지우지 못하면 정리 대기로 남아 다음 회차를 막는다.
 func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario, auto AutoRound, logf func(string, ...any)) (scenario.Scenario, Round, error) {
-	if rs.Signer == nil || rs.Edge == nil {
-		return s, Round{}, errors.New("자동 회차에 필요한 Vault AppRole이나 Edge 토큰이 설정되지 않았습니다")
+	if rs.Signer == nil || rs.Edge == nil || rs.OTA == nil {
+		return s, Round{}, errors.New("자동 회차에 필요한 Vault AppRole, Edge 토큰, OTA 관리자 토큰 가운데 설정되지 않은 것이 있습니다")
 	}
 	p, err := rs.pending()
 	if err != nil {

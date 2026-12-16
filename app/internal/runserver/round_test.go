@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,10 +17,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// roundLog는 자동 회차 가짜들이 부른 순서를 함께 남기는 곳이다.
-type roundLog struct{ calls []string }
+// roundLog는 자동 회차 가짜들이 부른 순서를 함께 남기는 곳이다. 실행 서버 고루틴에서도 불린다.
+type roundLog struct {
+	mu    sync.Mutex
+	calls []string
+}
 
-func (l *roundLog) add(s string) { l.calls = append(l.calls, s) }
+func (l *roundLog) add(s string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.calls = append(l.calls, s)
+}
+
+func (l *roundLog) snapshot() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.calls)
+}
 
 // fakeRoundOTA는 자동 회차가 부르는 OTA 관리 API 가짜다.
 type fakeRoundOTA struct {
@@ -31,6 +46,8 @@ type fakeRoundOTA struct {
 }
 
 func (f *fakeRoundOTA) Artifacts(_ context.Context, model string) ([]ota.Artifact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	var out []ota.Artifact
 	for _, a := range f.have {
 		if a.Model == model {
@@ -46,12 +63,26 @@ func (f *fakeRoundOTA) RegisterArtifact(_ context.Context, a ota.NewArtifact) (i
 		return 0, err
 	}
 	f.nextID++
+	f.mu.Lock()
+	f.have = append(f.have, ota.Artifact{ArtifactID: f.nextID, Model: a.Model, Version: a.Version, Status: "ACTIVE"})
+	f.mu.Unlock()
 	return f.nextID, nil
+}
+
+func (f *fakeRoundOTA) RegisterCampaign(_ context.Context, nc ota.NewCampaign) (int64, error) {
+	f.add("campaign " + nc.Name)
+	return 10, nil
 }
 
 func (f *fakeRoundOTA) DeleteArtifact(_ context.Context, id int64) error {
 	f.add("delete-artifact " + itoa(id))
-	return f.delArtErr[id]
+	if err := f.delArtErr[id]; err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.have = slices.DeleteFunc(f.have, func(a ota.Artifact) bool { return a.ArtifactID == id })
+	return nil
 }
 
 func (f *fakeRoundOTA) Campaigns(context.Context, string) ([]ota.Campaign, error) {
