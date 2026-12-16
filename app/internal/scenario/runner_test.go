@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +176,155 @@ func TestRunnerPhases(t *testing.T) {
 	st = e.runner.State()
 	assert.True(t, st.Finished)
 	assert.False(t, st.Running)
+}
+
+// 꺼진 차량은 캠페인을 받지 못하므로 진행률에서 빼고, 켜진 차량이 다 받으면 단계가 끝난다.
+func TestRunnerCountsOnlineVehicles(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.snap.Vehicles[8].Container = "exited"
+	e.snap.Vehicles[9].Container = "exited"
+	e.upgrade(8, "1.1.0")
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, 8, st.Phases[0].Total)
+	assert.Equal(t, 2, st.Phases[0].Off)
+	assert.Equal(t, PhaseDone, st.Phases[0].Status)
+	assert.True(t, logHas(st, "1단계 완료 · 켜진 차량 8대 · 꺼진 차량 2대"))
+}
+
+// 앞 단계가 50%에서 멈추고 나머지가 받는 중이면, 겹쳐 시작 비율을 넘어도 다음 단계를 자동으로 시작하지 않는다.
+func TestRunnerWaitsWhilePrevUpdating(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.upgrade(5, "1.1.0")
+	for i := 5; i < 10; i++ {
+		e.snap.Vehicles[i].Status = "DOWNLOADING"
+	}
+	e.runner.Tick(ctx)
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, PhaseWaiting, st.Phases[1].Status)
+	assert.Len(t, e.ota.reg, 2)
+	require.NotNil(t, st.Next)
+	assert.False(t, st.Next.Ready)
+	assert.Equal(t, 5, st.Next.PrevUpdating)
+	assert.Equal(t, 5, st.Next.PrevRemaining)
+
+	// 기준을 두면 그만큼은 받는 중이어도 시작한다
+	s.Phases[1].Start.MaxUpdating = 5
+	e2 := newEnv(t)
+	require.NoError(t, e2.runner.Start(ctx, "a", s))
+	e2.snap = e.snap
+	e2.runner.Tick(ctx)
+	assert.Equal(t, PhaseRunning, e2.runner.State().Phases[1].Status)
+
+	// 강제 시작은 그때의 진행률을 기록에 남긴다
+	require.NoError(t, e.runner.StartNext(ctx, true))
+	assert.True(t, logHas(e.runner.State(), "2단계를 조건 무시하고 강제 시작 · 1단계 50% · 남은 차량 5대 · 받는 중 5대"))
+}
+
+// 시간만 정한 알림은 앞 단계가 안 끝났으면 진행률을 붙여 뜨고, '앞 단계 완료 뒤' 알림은 앞 단계가 끝날 때까지 기다린다.
+func TestRunnerReminderConditions(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	s.Phases[0].Reminders = nil
+	s.Phases[1].Reminders = []Reminder{
+		{AfterMinutes: 0, Text: "Edge 확인"},
+		{AfterMinutes: 0, Text: "3단계 준비", When: RemindAfterPrevDone},
+	}
+	require.Empty(t, s.Validate())
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.upgrade(5, "1.1.0")
+	e.runner.Tick(ctx) // 2단계 등록
+	e.now = e.now.Add(10 * time.Minute)
+	e.snap.Vehicles[5].Status = "DOWNLOADING"
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, []bool{true, false}, st.Phases[1].RemindersSent)
+	assert.True(t, logHas(st, "2단계 손 작업 알림 · Edge 확인 (앞 단계 끝나지 않음 · 1단계 50% · 남은 차량 5대 · 받는 중 1대"))
+
+	e.upgrade(10, "1.1.0")
+	e.runner.Tick(ctx)
+	st = e.runner.State()
+	assert.Equal(t, []bool{true, true}, st.Phases[1].RemindersSent)
+	assert.True(t, logHas(st, "2단계 손 작업 알림 · 3단계 준비"))
+
+	s.Phases[1].Reminders[0].When = "x"
+	assert.Contains(t, s.Validate(), `2단계 손 작업 알림 조건 "x"를 모릅니다`)
+}
+
+// 제한 시간이 지나도 끝나지 않은 단계는 끝내고, 이유를 실행 기록과 핀에 남긴다.
+func TestRunnerPhaseTimeout(t *testing.T) {
+	e := newEnv(t)
+	var pins []string
+	e.runner.deps.Pin = func(_ context.Context, cat, text string, _ time.Time) error {
+		pins = append(pins, cat+" "+text)
+		return nil
+	}
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	s.PhaseTimeoutMinutes = 30
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	start := e.now.Add(3 * time.Minute)
+	e.upgrade(3, "1.1.0")
+
+	e.now = start.Add(29 * time.Minute)
+	e.runner.Tick(ctx)
+	assert.Equal(t, PhaseRunning, e.runner.State().Phases[0].Status)
+
+	e.now = start.Add(30 * time.Minute)
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, PhaseDone, st.Phases[0].Status)
+	assert.True(t, st.Phases[0].TimedOut)
+	assert.True(t, logHas(st, "1단계 제한 시간 30분 지나 끝냄 · 1단계 30% · 남은 차량 7대"))
+	assert.Equal(t, []string{"POINT 1단계 1.1.0 · 제한 시간"}, pins)
+
+	// 제한 시간으로 끝낸 단계 캠페인은 남은 차량에 계속 배포되므로 중단에 함께 묶는다
+	require.NoError(t, e.runner.Stop(ctx))
+	assert.Equal(t, ota.StatusInactive, e.ota.status[1])
+}
+
+// 이 설정 전에 시작해 저장된 실행(제한 시간 0)은 앱을 올려도 제한 시간으로 끝내지 않는다.
+func TestSavedRunWithoutTimeoutKeepsRunning(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	saved := e.runner.State()
+	saved.Scenario.PhaseTimeoutMinutes = 0
+	e.runner = NewRunner(e.runner.deps, saved)
+	e.now = e.now.Add(5 * time.Hour)
+	e.runner.Tick(ctx)
+	assert.Equal(t, PhaseRunning, e.runner.State().Phases[0].Status)
+}
+
+func TestLoadDefaultsPhaseTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.scenario")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"title":"old","phases":[]}`), 0o644))
+	s, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultPhaseTimeoutMinutes, s.PhaseTimeoutMinutes)
+}
+
+func logHas(st State, text string) bool {
+	for _, l := range st.Log {
+		if strings.Contains(l.Text, text) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestRunnerAutoPauseAndStop(t *testing.T) {

@@ -44,6 +44,10 @@ function phaseHTML(p, i) {
   const rems = (p.reminders || []).map((r, j) => `
     <div class="rem-row">
       <label class="inline">시작 후 <input type="number" min="0" data-k="phases.${i}.reminders.${j}.afterMinutes" value="${r.afterMinutes ?? 0}"> 분</label>
+      ${first ? "" : `<select data-k="phases.${i}.reminders.${j}.when" aria-label="알림 조건" title="앞 단계 완료 뒤: 시간이 지나도 앞 단계가 끝날 때까지 미룹니다. 시간만: 앞 단계가 안 끝났으면 진행률을 붙여 띄웁니다">
+        <option value="" ${r.when !== "prevDone" ? "selected" : ""}>시간만</option>
+        <option value="prevDone" ${r.when === "prevDone" ? "selected" : ""}>앞 단계 완료 뒤</option>
+      </select>`}
       <input data-k="phases.${i}.reminders.${j}.text" value="${esc(r.text)}" placeholder="예: 서버 파드 수 확인 후 Edge 캐시 비우기">
       <button type="button" class="mini-btn" data-act="del-rem" data-i="${i}" data-j="${j}" aria-label="알림 지우기">×</button>
     </div>`).join("");
@@ -64,7 +68,9 @@ function phaseHTML(p, i) {
          <button type="button" data-v="after" class="${mode === "after" ? "on" : ""}">앞 단계 끝난 뒤</button>
          <button type="button" data-v="overlap" class="${mode === "overlap" ? "on" : ""}">진행 중에 겹쳐</button>
        </div>
-       ${mode === "overlap" ? `<label class="inline">앞 단계 <input type="number" min="1" max="99" data-k="phases.${i}.start.overlapPercent" value="${p.start.overlapPercent || 50}"> % 진행 때</label>` : ""}`;
+       ${mode === "overlap" ? `<label class="inline">앞 단계 <input type="number" min="1" max="99" data-k="phases.${i}.start.overlapPercent" value="${p.start.overlapPercent || 50}"> % 진행 때</label>` : ""}
+       <label class="inline" title="시나리오 대상 차량 가운데 다운로드·설치 중인 차량이 이 수 이하일 때만 시작합니다. 0이면 하나도 없어야 합니다">받는 중 차량 <input type="number" min="0" data-k="phases.${i}.start.maxUpdating" value="${p.start?.maxUpdating || 0}"> 대 이하</label>
+       ${mode === "overlap" && !p.start?.maxUpdating ? '<p class="muted small">받는 중 차량 기준이 0이면 대상 차량이 모두 받기를 마칠 때까지 기다려 겹치지 않습니다. 겹쳐 시작하려면 허용할 대수를 넣습니다</p>' : ""}`;
   return `<div class="phase" data-i="${i}">
     <div class="phase-num">${i + 1}</div>
     <div class="phase-body">
@@ -131,6 +137,7 @@ function renderEdit() {
         <div class="grid">
           <label>시작 지연 (분) <input type="number" min="0" data-k="startDelayMinutes" value="${s.startDelayMinutes}"></label>
           <label>캠페인 기간 (분) <input type="number" min="1" data-k="durationMinutes" value="${s.durationMinutes}"></label>
+          <label title="캠페인 시작에서 이만큼 지나도 끝나지 않은 단계는 끝내고 실행 기록과 핀에 '제한 시간'으로 남깁니다">단계 제한 시간 (분) <input type="number" min="1" data-k="phaseTimeoutMinutes" value="${s.phaseTimeoutMinutes || 120}"></label>
           <label>배포 방식 <input value="한 번에 전체" readonly title="단계마다 대상 차량 전체에 한 번에 배포합니다"></label>
         </div>
       </div>
@@ -402,7 +409,7 @@ function renderRunBody() {
   const state = r.finished ? ["끝남", "ok"] : r.paused ? [r.pause?.auto ? "자동 일시 중지" : "일시 중지", "warn"] : ["진행 중", "busy"];
   const steps = r.phases.map((ph) => `<li class="step ${ph.status} ${ph === p ? "cur" : ""}">
     <span class="step-dot">${ph.status === "done" ? "✓" : ph.index + 1}</span>
-    <span class="step-text"><b>${esc(ph.version)}</b><small>${PHASE_STATUS[ph.status] || ""}${ph.status === "running" && ph.total ? ` · ${Math.floor((ph.done * 100) / ph.total)}%` : ""}${ph.doneAt ? ` · ${clock(ph.doneAt)}` : ""}</small></span></li>`).join("");
+    <span class="step-text"><b>${esc(ph.version)}</b><small>${ph.timedOut ? "제한 시간" : PHASE_STATUS[ph.status] || ""}${ph.status === "running" && ph.total ? ` · ${Math.floor((ph.done * 100) / ph.total)}%` : ""}${ph.doneAt ? ` · ${clock(ph.doneAt)}` : ""}</small></span></li>`).join("");
   const w = r.watch || {};
   const ap = s.autoPause || {};
   const byModel = (p.byModel || []).map((m) => `<div class="model-row"><span>${esc(m.model)}</span><span class="muted">${m.done.toLocaleString()} / ${m.total.toLocaleString()}</span>
@@ -433,7 +440,7 @@ function renderRunBody() {
     <div class="col-main">
       <div class="card">
         <div class="card-head"><h3>${p.index + 1}단계 · ${esc(p.version)}</h3><span class="badge ${p.status === "done" ? "ok" : p.status === "running" ? "busy" : ""}">${PHASE_STATUS[p.status]}</span>${p.startAt ? `<span class="muted small">시작 ${clock(p.startAt)}</span>` : ""}</div>
-        <div class="big-count"><b>${p.done.toLocaleString()}</b> <span class="muted">/ ${p.total.toLocaleString()}대 · ${pct.toFixed(0)}%</span></div>
+        <div class="big-count"><b>${p.done.toLocaleString()}</b> <span class="muted">/ ${p.total.toLocaleString()}대 · ${pct.toFixed(0)}%${p.off ? ` · 꺼진 차량 ${p.off.toLocaleString()}대 제외` : ""}${p.timedOut ? " · 제한 시간으로 끝냄" : ""}</span></div>
         <div class="meter big ${p.status === "done" ? "ok" : ""}"><i style="width:${pct}%"></i></div>
         <div class="cards mini three">
           <div class="card"><div class="k">1분에</div><div class="v">${(w.perMinute || 0).toFixed(0)}대</div></div>
@@ -494,7 +501,8 @@ $("#camp-run").addEventListener("click", async (e) => {
     }
     if (act === "next") {
       const force = !!b.dataset.force;
-      if (force && !(await ask("조건이 다 맞지 않았습니다. 그래도 다음 단계 캠페인을 등록합니까?", "시작"))) return;
+      const n = camp.run?.next || {};
+      if (force && !(await ask(`조건이 다 맞지 않았습니다. 앞 단계 ${n.prevPercent ?? 0}% · 남은 차량 ${(n.prevRemaining ?? 0).toLocaleString()}대 · 받는 중 ${(n.prevUpdating ?? 0).toLocaleString()}대 · 꺼진 차량 ${(n.prevOff ?? 0).toLocaleString()}대입니다. 그래도 다음 단계 캠페인을 등록합니까? 강제 시작과 이 진행률은 실행 기록에 남습니다.`, "시작"))) return;
       b.disabled = true;
       await api().ScenarioStartNext(force);
     }
@@ -584,7 +592,7 @@ function beep() {
 window.runtime?.EventsOn("scenario:state", setRun);
 window.runtime?.EventsOn("scenario:reminder", (m) => {
   beep();
-  toast(`손 작업 · ${m.phase}단계: ${m.text}`, 15000);
+  toast(`손 작업 · ${m.phase}단계: ${m.text}${m.progress ? ` (${m.progress})` : ""}`, 15000);
 });
 
 renderEdit();

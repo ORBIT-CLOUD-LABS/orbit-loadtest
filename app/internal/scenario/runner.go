@@ -73,22 +73,26 @@ type State struct {
 
 // PhaseState는 단계 하나의 진행이다.
 type PhaseState struct {
-	Index          int           `json:"index"`
-	Version        string        `json:"version"`
-	Status         string        `json:"status"`
-	RegisteredAt   time.Time     `json:"registeredAt,omitzero"`
-	StartAt        time.Time     `json:"startAt,omitzero"`
-	DoneAt         time.Time     `json:"doneAt,omitzero"`
-	Campaigns      []CampaignRef `json:"campaigns,omitempty"`
-	Total          int           `json:"total"`
-	Done           int           `json:"done"`
-	ByModel        []ModelCount  `json:"byModel"`
-	Succeeded      int64         `json:"succeeded"`
-	Failed         int64         `json:"failed"`
-	RemindersSent  []bool        `json:"remindersSent,omitempty"`
-	PinsSent       []bool        `json:"pinsSent,omitempty"`
-	LastProgress   int           `json:"lastProgress"`
-	LastProgressAt time.Time     `json:"lastProgressAt,omitzero"`
+	Index        int           `json:"index"`
+	Version      string        `json:"version"`
+	Status       string        `json:"status"`
+	RegisteredAt time.Time     `json:"registeredAt,omitzero"`
+	StartAt      time.Time     `json:"startAt,omitzero"`
+	DoneAt       time.Time     `json:"doneAt,omitzero"`
+	Campaigns    []CampaignRef `json:"campaigns,omitempty"`
+	Total        int           `json:"total"`
+	Done         int           `json:"done"`
+	// Off는 대상 가운데 꺼진 차량 수다. Total·Done에는 들지 않는다. 진행 중일 때만 갱신한다.
+	Off           int          `json:"off"`
+	ByModel       []ModelCount `json:"byModel"`
+	Succeeded     int64        `json:"succeeded"`
+	Failed        int64        `json:"failed"`
+	RemindersSent []bool       `json:"remindersSent,omitempty"`
+	PinsSent      []bool       `json:"pinsSent,omitempty"`
+	// TimedOut은 제한 시간이 지나 끝낸 단계다. 모든 차량이 목표 버전이 된 것은 아니다.
+	TimedOut       bool      `json:"timedOut,omitempty"`
+	LastProgress   int       `json:"lastProgress"`
+	LastProgressAt time.Time `json:"lastProgressAt,omitzero"`
 }
 
 // CampaignRef는 실행기가 등록한 캠페인이다.
@@ -111,6 +115,24 @@ type NextInfo struct {
 	Conditions   []Condition `json:"conditions"`
 	Ready        bool        `json:"ready"`
 	NeedsConfirm bool        `json:"needsConfirm"`
+	// 앞 단계의 지금 진행이다. 강제 시작 확인 창과 기록에 쓴다.
+	PrevPercent   int `json:"prevPercent"`
+	PrevRemaining int `json:"prevRemaining"`
+	PrevUpdating  int `json:"prevUpdating"`
+	PrevOff       int `json:"prevOff"`
+}
+
+// percent는 단계 진행률(%)이다. 대상이 없으면 0이다.
+func (p PhaseState) percent() int {
+	if p.Total == 0 {
+		return 0
+	}
+	return p.Done * 100 / p.Total
+}
+
+// phaseProgress는 단계 진행 한 줄이다. 강제 시작 기록과 손 작업 알림에 붙인다.
+func phaseProgress(p PhaseState, updating int) string {
+	return fmt.Sprintf("%d단계 %d%% · 남은 차량 %d대 · 받는 중 %d대 · 꺼진 차량 %d대", p.Index+1, p.percent(), p.Total-p.Done, updating, p.Off)
 }
 
 // Condition은 다음 단계 시작 조건 하나다.
@@ -203,6 +225,9 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	if r.st.Running {
 		return errors.New("이미 실행 중인 시나리오가 있습니다. 먼저 중단해 주십시오")
 	}
+	if s.PhaseTimeoutMinutes == 0 {
+		s.PhaseTimeoutMinutes = DefaultPhaseTimeoutMinutes
+	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
 	for i, ph := range s.Phases {
@@ -292,7 +317,30 @@ func vehiclesOf(s Scenario, snap fleet.Snapshot) []fleet.VehicleStatus {
 	return out
 }
 
-// progress는 version 이상인 차량 수를 차종별로 센다.
+// online은 켜져 있는(체크인할 수 있는) 차량이다. 꺼진 차량은 캠페인을 받지 못하고,
+// 다시 켜지면 그때 활성 캠페인을 받으므로 진행률·다음 단계 조건에서 뺀다.
+func online(vs []fleet.VehicleStatus) []fleet.VehicleStatus {
+	var out []fleet.VehicleStatus
+	for _, v := range vs {
+		if v.Container == "running" || v.Container == "restarting" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// countUpdating은 펌웨어를 받거나 설치하는 중인 차량 수다.
+func countUpdating(vs []fleet.VehicleStatus) int {
+	n := 0
+	for _, v := range vs {
+		if v.Status == "DOWNLOADING" || v.Status == "INSTALLING" {
+			n++
+		}
+	}
+	return n
+}
+
+// progress는 version 이상인 차량 수를 차종별로 센다. vs는 켜진 차량만 넘긴다.
 func progress(s Scenario, vs []fleet.VehicleStatus, version string) (done, total int, by []ModelCount) {
 	idx := map[string]int{}
 	for _, m := range s.Models {
@@ -328,34 +376,59 @@ func (r *Runner) Tick(ctx context.Context) {
 	now := r.deps.Now()
 	s := r.st.Scenario
 	vs := vehiclesOf(s, snap)
+	on := online(vs)
+	off := len(vs) - len(on)
+	updating := countUpdating(on)
+	timeout := time.Duration(s.PhaseTimeoutMinutes) * time.Minute
 
 	cur := -1
 	for i := range r.st.Phases {
 		p := &r.st.Phases[i]
-		p.Done, p.Total, p.ByModel = progress(s, vs, p.Version)
+		p.Done, p.Total, p.ByModel = progress(s, on, p.Version)
 		if p.Status == PhaseRunning {
 			cur = i
 			if p.Done > p.LastProgress {
 				p.LastProgress, p.LastProgressAt = p.Done, now
 			}
+			if p.Off != off {
+				r.logf("%d단계 꺼진 차량 %d대 · 진행률에서 뺌", i+1, off)
+			}
+			p.Off = off
 			if p.Total > 0 && p.Done >= p.Total {
 				p.Status, p.DoneAt = PhaseDone, now
-				r.logf("%d단계 완료 · %d대 · %s", i+1, p.Total, dur(now.Sub(p.StartAt)))
+				r.logf("%d단계 완료 · 켜진 차량 %d대 · 꺼진 차량 %d대 · %s", i+1, p.Total, off, dur(now.Sub(p.StartAt)))
+			} else if timeout > 0 && !r.st.Paused && !now.Before(p.StartAt.Add(timeout)) {
+				r.endTimedOut(ctx, i, now, updating)
 			}
 		}
 	}
 	r.fetchStats(ctx)
-	r.remind(now)
+	r.remind(now, updating)
 	r.pinPhases(ctx, now)
 	r.watch(snap, vs, now, cur)
 	if !r.st.Paused {
 		r.autoPause(ctx, now, cur)
 	}
-	r.planNext(ctx, snap, vs, now)
+	r.planNext(ctx, updating)
 
 	if all := r.st.Phases; len(all) > 0 && all[len(all)-1].Status == PhaseDone {
 		r.st.Running, r.st.Finished, r.st.Next = false, true, nil
 		r.logf("시나리오 완료 · %s", dur(now.Sub(r.st.StartedAt)))
+	}
+}
+
+// endTimedOut은 제한 시간이 지나도 끝나지 않은 i단계를 끝낸다. 캠페인은 그대로 두고(남은 차량은
+// 다음 체크인에 가장 높은 활성 목표 버전을 받는다), 실행 기록과 핀에 '제한 시간'으로 남긴다.
+func (r *Runner) endTimedOut(ctx context.Context, i int, now time.Time, updating int) {
+	p := &r.st.Phases[i]
+	p.Status, p.DoneAt, p.TimedOut = PhaseDone, now, true
+	r.logf("%d단계 제한 시간 %d분 지나 끝냄 · %s", i+1, r.st.Scenario.PhaseTimeoutMinutes, phaseProgress(*p, updating))
+	if r.deps.Pin == nil {
+		return
+	}
+	text := PhasePinText(i, p.Version, "제한 시간")
+	if err := r.deps.Pin(ctx, "POINT", text, now); err != nil {
+		r.logf("%d단계 핀 실패 · %s", i+1, err)
 	}
 }
 
@@ -428,19 +501,31 @@ func PhasePinText(i int, version, text string) string {
 	return head
 }
 
-func (r *Runner) remind(now time.Time) {
+// remind는 때가 된 손 작업 알림을 띄운다. '앞 단계 완료 뒤' 알림은 앞 단계가 끝날 때까지 미루고,
+// 시간만 정한 알림이 앞 단계가 끝나기 전에 뜨면 앞 단계 진행률을 함께 보인다.
+func (r *Runner) remind(now time.Time, updating int) {
 	for i := range r.st.Phases {
 		p := &r.st.Phases[i]
 		if p.StartAt.IsZero() {
 			continue
 		}
+		prevOpen := i > 0 && r.st.Phases[i-1].Status != PhaseDone
 		for j, rem := range r.st.Scenario.Phases[i].Reminders {
-			if j < len(p.RemindersSent) && !p.RemindersSent[j] && !now.Before(p.StartAt.Add(time.Duration(rem.AfterMinutes)*time.Minute)) {
-				p.RemindersSent[j] = true
-				r.logf("%d단계 손 작업 알림 · %s", i+1, rem.Text)
-				if r.deps.Emit != nil {
-					r.deps.Emit(EventReminder, map[string]any{"phase": i + 1, "text": rem.Text})
-				}
+			if j >= len(p.RemindersSent) || p.RemindersSent[j] || now.Before(p.StartAt.Add(time.Duration(rem.AfterMinutes)*time.Minute)) {
+				continue
+			}
+			if rem.When == RemindAfterPrevDone && prevOpen {
+				continue
+			}
+			p.RemindersSent[j] = true
+			text, prog := rem.Text, ""
+			if prevOpen {
+				prog = "앞 단계 끝나지 않음 · " + phaseProgress(r.st.Phases[i-1], updating)
+				text += " (" + prog + ")"
+			}
+			r.logf("%d단계 손 작업 알림 · %s", i+1, text)
+			if r.deps.Emit != nil {
+				r.deps.Emit(EventReminder, map[string]any{"phase": i + 1, "text": rem.Text, "progress": prog})
 			}
 		}
 	}
@@ -507,7 +592,8 @@ func (r *Runner) autoPause(ctx context.Context, now time.Time, cur int) {
 	r.logf("자동 일시 중지 · %s", reason)
 }
 
-// setRunning은 진행 중 단계 캠페인을 모두 status로 바꾼다.
+// setRunning은 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인을 모두 status로 바꾼다.
+// 제한 시간으로 끝낸 단계의 캠페인은 남은 차량에 계속 배포되므로 일시 중지·중단에 함께 묶는다.
 func (r *Runner) setRunning(ctx context.Context, status string) error {
 	client, err := r.deps.OTA()
 	if err != nil {
@@ -515,7 +601,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 	}
 	var errs []error
 	for _, p := range r.st.Phases {
-		if p.Status != PhaseRunning {
+		if p.Status != PhaseRunning && !p.TimedOut {
 			continue
 		}
 		for _, c := range p.Campaigns {
@@ -528,7 +614,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 }
 
 // planNext는 다음 단계 조건을 계산하고, 다 맞고 사람 확인이 필요 없으면 시작한다.
-func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.VehicleStatus, now time.Time) {
+func (r *Runner) planNext(ctx context.Context, updating int) {
 	next := -1
 	for i, p := range r.st.Phases {
 		if p.Status == PhaseWaiting {
@@ -540,7 +626,7 @@ func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.V
 		r.st.Next = nil
 		return
 	}
-	info := r.conditions(ctx, next, snap, vs)
+	info := r.conditions(ctx, next, updating)
 	r.st.Next = &info
 	if info.Ready && !info.NeedsConfirm && !r.st.Paused {
 		if err := r.startPhase(ctx, next); err != nil {
@@ -550,16 +636,17 @@ func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.V
 	}
 }
 
-func (r *Runner) conditions(ctx context.Context, next int, snap fleet.Snapshot, vs []fleet.VehicleStatus) NextInfo {
+// conditions는 다음 단계 시작 조건이다. updating은 켜진 대상 차량 가운데 받는 중인 차량 수다.
+func (r *Runner) conditions(ctx context.Context, next int, updating int) NextInfo {
 	s := r.st.Scenario
 	rule := s.Phases[next].Start
 	prev := r.st.Phases[next-1]
-	info := NextInfo{Index: next, NeedsConfirm: rule.Confirm}
+	pct := prev.percent()
+	info := NextInfo{
+		Index: next, NeedsConfirm: rule.Confirm,
+		PrevPercent: pct, PrevRemaining: prev.Total - prev.Done, PrevUpdating: updating, PrevOff: prev.Off,
+	}
 	if rule.Mode == StartOverlap {
-		pct := 0
-		if prev.Total > 0 {
-			pct = prev.Done * 100 / prev.Total
-		}
 		info.Conditions = append(info.Conditions, Condition{
 			Label: fmt.Sprintf("%d단계 %d%% 진행", next, rule.OverlapPercent), Detail: fmt.Sprintf("지금 %d%% · %d / %d대", pct, prev.Done, prev.Total),
 			OK: prev.Status != PhaseWaiting && prev.Total > 0 && pct >= rule.OverlapPercent,
@@ -569,6 +656,13 @@ func (r *Runner) conditions(ctx context.Context, next int, snap fleet.Snapshot, 
 			Label: fmt.Sprintf("%d단계 완료", next), Detail: fmt.Sprintf("%d / %d대", prev.Done, prev.Total), OK: prev.Status == PhaseDone,
 		})
 	}
+	// 앞 단계 실패·받는 중 차량은 목표 버전이 아니어서 위 진행률만으로는 보이지 않는다.
+	// 받는 중인 차량이 남아 있으면 부하가 겹쳐 단계 결과를 나눠 볼 수 없으므로 기다린다.
+	upLabel := "받는 중인 차량 없음"
+	if rule.MaxUpdating > 0 {
+		upLabel = fmt.Sprintf("받는 중인 차량 %d대 이하", rule.MaxUpdating)
+	}
+	info.Conditions = append(info.Conditions, Condition{Label: upLabel, Detail: fmt.Sprintf("지금 %d대 (다운로드·설치 중)", updating), OK: updating <= rule.MaxUpdating})
 	w := r.st.Watch
 	info.Conditions = append(info.Conditions, Condition{Label: "재시작 중인 차량 없음", Detail: fmt.Sprintf("지금 %d대", w.Restarting), OK: w.Restarting == 0})
 	if lim := s.AutoPause.DiskPercent; lim > 0 {
@@ -638,7 +732,7 @@ func (r *Runner) StartNext(ctx context.Context, force bool) error {
 	}
 	err := r.startPhase(ctx, n.Index)
 	if err == nil && !n.Ready {
-		r.logf("%d단계를 조건 무시하고 시작함", n.Index+1)
+		r.logf("%d단계를 조건 무시하고 강제 시작 · %s", n.Index+1, phaseProgress(r.st.Phases[n.Index-1], n.PrevUpdating))
 	}
 	if err == nil {
 		r.st.Next = nil

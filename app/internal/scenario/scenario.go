@@ -13,6 +13,9 @@ import (
 	"strings"
 )
 
+// DefaultPhaseTimeoutMinutes는 단계 제한 시간 기본값(2시간)이다.
+const DefaultPhaseTimeoutMinutes = 120
+
 // FileVersion은 시나리오 파일 형식 버전이다.
 const FileVersion = 1
 
@@ -38,9 +41,13 @@ type Scenario struct {
 	// StartDelayMinutes는 등록하고 캠페인 시작(startAt)까지 기다리는 시간이다.
 	StartDelayMinutes int `json:"startDelayMinutes"`
 	// DurationMinutes는 캠페인 적용 기간(startAt~endAt)이다.
-	DurationMinutes int       `json:"durationMinutes"`
-	Phases          []Phase   `json:"phases"`
-	AutoPause       AutoPause `json:"autoPause"`
+	DurationMinutes int `json:"durationMinutes"`
+	// PhaseTimeoutMinutes는 단계 제한 시간이다. 캠페인 시작에서 이만큼 지나도 끝나지 않으면 단계를 끝낸다.
+	// 옛 파일은 0이라 Load·실행 시작이 DefaultPhaseTimeoutMinutes로 채운다. 실행 상태에 0이 남아 있으면
+	// (이 설정 전에 시작한 실행) 제한 시간을 두지 않는다.
+	PhaseTimeoutMinutes int       `json:"phaseTimeoutMinutes"`
+	Phases              []Phase   `json:"phases"`
+	AutoPause           AutoPause `json:"autoPause"`
 }
 
 // ModelTarget은 대상 차종과 조건이다. 빈 목록은 전체다.
@@ -86,12 +93,23 @@ type StartRule struct {
 	OverlapPercent int    `json:"overlapPercent,omitempty"`
 	// Confirm이면 조건이 맞아도 사람이 "다음 단계 시작"을 눌러야 시작한다.
 	Confirm bool `json:"confirm,omitempty"`
+	// MaxUpdating은 시작할 때 받는 중(다운로드·설치)이어도 되는 차량 수다. 0이면 하나도 없어야 한다.
+	MaxUpdating int `json:"maxUpdating,omitempty"`
 }
+
+// 손 작업 알림을 띄우는 조건이다.
+const (
+	// RemindAfterTime은 단계 시작 뒤 정한 분이 지나면 띄운다(앞 단계가 안 끝났으면 진행률을 붙인다).
+	RemindAfterTime = ""
+	// RemindAfterPrevDone은 정한 분이 지나고 앞 단계도 끝난 뒤에 띄운다.
+	RemindAfterPrevDone = "prevDone"
+)
 
 // Reminder는 단계 시작 뒤 정한 때에 사람에게 띄우는 손 작업 알림이다. 앱은 알리기만 한다.
 type Reminder struct {
 	AfterMinutes int    `json:"afterMinutes"`
 	Text         string `json:"text"`
+	When         string `json:"when,omitempty"`
 }
 
 // AutoPause는 진행 중 단계의 캠페인을 일시 중지하는 조건이다. 0이면 쓰지 않는다.
@@ -106,7 +124,7 @@ type AutoPause struct {
 func New() Scenario {
 	return Scenario{
 		Version: FileVersion, Title: "새 시나리오", BaseVersion: "1.0.0", NamePattern: DefaultNamePattern,
-		StartDelayMinutes: 3, DurationMinutes: 120,
+		StartDelayMinutes: 3, DurationMinutes: 120, PhaseTimeoutMinutes: DefaultPhaseTimeoutMinutes,
 		// 빈 목록으로 둬야 JSON이 null이 아닌 []가 된다. null이면 화면에서 차종을 고를 때 멈췄다.
 		Models:    []ModelTarget{},
 		Phases:    []Phase{{Version: "1.1.0", Start: StartRule{Mode: StartAfter}}},
@@ -133,6 +151,9 @@ func Load(path string) (Scenario, error) {
 	}
 	if s.Models == nil {
 		s.Models = []ModelTarget{}
+	}
+	if s.PhaseTimeoutMinutes == 0 {
+		s.PhaseTimeoutMinutes = DefaultPhaseTimeoutMinutes
 	}
 	return s, nil
 }
@@ -169,6 +190,9 @@ func (s Scenario) Validate() []string {
 	if s.DurationMinutes <= 0 {
 		p = append(p, "진행 시간은 1분 이상이어야 합니다")
 	}
+	if s.PhaseTimeoutMinutes < 0 {
+		p = append(p, "단계 제한 시간은 0분 이상이어야 합니다")
+	}
 	if s.StartDelayMinutes < 0 {
 		p = append(p, "시작 지연은 0분 이상이어야 합니다")
 	}
@@ -193,6 +217,9 @@ func (s Scenario) Validate() []string {
 		default:
 			p = append(p, fmt.Sprintf("%d단계 시작 방식 %q를 모릅니다", n, ph.Start.Mode))
 		}
+		if ph.Start.MaxUpdating < 0 {
+			p = append(p, fmt.Sprintf("%d단계 받는 중 차량 기준은 0대 이상입니다", n))
+		}
 		for _, pin := range ph.Pins {
 			if (pin.At != PinAtStart && pin.At != PinAtDone) || pin.AfterMinutes < 0 || !slices.Contains(PinCategories, pin.Category) {
 				p = append(p, fmt.Sprintf("%d단계 핀의 때·분류가 맞지 않습니다", n))
@@ -201,6 +228,9 @@ func (s Scenario) Validate() []string {
 		for _, r := range ph.Reminders {
 			if r.AfterMinutes < 0 || strings.TrimSpace(r.Text) == "" {
 				p = append(p, fmt.Sprintf("%d단계 손 작업 알림에 빈 내용이나 음수 시간이 있습니다", n))
+			}
+			if r.When != RemindAfterTime && r.When != RemindAfterPrevDone {
+				p = append(p, fmt.Sprintf("%d단계 손 작업 알림 조건 %q를 모릅니다", n, r.When))
 			}
 		}
 	}
