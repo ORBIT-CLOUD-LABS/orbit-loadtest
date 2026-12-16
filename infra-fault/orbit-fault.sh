@@ -295,7 +295,9 @@ do_part() {
 do_list() {
   local f t
   for f in $FAULTS; do echo "fault $f $(recovery_of "$f") $(class_of "$f")"; done
-  for t in $VMS $(services) $WORKLOADS; do echo "target $t $(target_class "$t")"; done
+  for t in $VMS; do echo "target $t vm"; done
+  for t in $(services); do echo "target $t service"; done
+  for t in $WORKLOADS; do echo "target $t workload"; done
 }
 
 do_status() {
