@@ -214,7 +214,8 @@ cmd_needs() {
   for f in ota-admin-token grafana-token; do
     filled "$ETC/$f" || say "$f"
   done
-  if [ "$analysis" = 1 ] || analysis_installed; then
+  # python3이 없으면 6 분석은 건너뛰므로(install_analysis) 조회 래퍼 값도 묻지 않는다
+  if { [ "$analysis" = 1 ] || analysis_installed; } && command -v python3 >/dev/null 2>&1; then
     [ -n "$(query_get grafana.token)" ] || say query-grafana-token
     if [ "$es" = 1 ] || [ -n "$(query_get elasticsearch.username)" ]; then
       [ -n "$(query_get elasticsearch.password)" ] || say query-es-password
@@ -374,9 +375,10 @@ print(c.get(a,{}).get(b,""))' "$QUERY_CONFIG" "$1" 2>/dev/null || true
 }
 
 # query_set <절.키>: 표준 입력 값을 조회 래퍼 설정에 넣는다. 래퍼 계정만 읽는 0600으로 바꿔 넣는다.
-# 값은 명령줄에 두지 않는다(비밀값도 이 길로 쓴다).
+# 값은 명령줄에 두지 않는다(비밀값도 이 길로 쓴다). 설정을 읽지 못하면(깨진 JSON 등) 바꿔 넣지 않고 멈춘다.
 query_set() {
-  python3 -c 'import json,sys
+  local out
+  out=$(python3 -c 'import json,sys
 p,key=sys.argv[1:3]
 try:
     c=json.load(open(p))
@@ -385,7 +387,8 @@ except FileNotFoundError:
 a,b=key.split(".")
 c.setdefault(a,{})[b]=sys.stdin.read()
 json.dump(c,sys.stdout,indent=2,ensure_ascii=False)
-print()' "$QUERY_CONFIG" "$1" | write_new 0600 "$QUERY_USER:$QUERY_USER" "$QUERY_CONFIG"
+print()' "$QUERY_CONFIG" "$1") || die "$QUERY_CONFIG 읽기 실패: 고친 뒤 다시 실행하세요"
+  printf '%s\n' "$out" | write_new 0600 "$QUERY_USER:$QUERY_USER" "$QUERY_CONFIG"
 }
 
 # ensure_query_account: 래퍼 계정과 그 계정만 여는 설정 폴더
