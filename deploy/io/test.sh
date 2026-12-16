@@ -35,7 +35,7 @@ stub ssh <<'EOF'
 host='' cmd=''
 while [ $# -gt 0 ]; do
   case $1 in
-    -o | -i | -F | -p | -L) shift 2 ;;
+    -o | -i | -F | -p | -L | -O) shift 2 ;;
     -*) shift ;;
     *) host=$1; shift; cmd="$*"; break ;;
   esac
@@ -45,13 +45,7 @@ case $host in
     [ -e "$ST/fault-ok" ] || exit 255
     printf 'fault infra.vm-poweroff recovery.vm-start vm\ntarget fw-1 vm\ntarget ota-main/orbit-server workload\n'
     ;;
-  astra)
-    case $cmd in
-      *"can-i get secrets"* | *"can-i delete deployments"* | *"can-i create pods"*) echo no ;;
-      *) echo yes ;;
-    esac
-    ;;
-  io) exec bash -c "$cmd" ;;
+  io | astra) exec bash -c "$cmd" ;;
   *) exit 255 ;;
 esac
 EOF
@@ -69,6 +63,13 @@ while [ $# -gt 0 ]; do
 done
 [ "$pw_ok" = 1 ] || { echo "Sorry, try again." >&2; exit 1; }
 SUDO_USER=alice exec "$@"
+EOF
+
+stub kubectl <<'EOF'
+case "$*" in
+  *"can-i get secrets"* | *"can-i delete deployments"* | *"can-i create pods"*) echo no ;;
+  *) echo yes ;;
+esac
 EOF
 
 stub id <<'EOF'
@@ -389,6 +390,18 @@ CASE="허용하지 않는 문자"
 run "" --fault-host 'x;rm'
 expect_rc 1
 expect_out "허용하지 않는 문자"
+
+CASE="io-step.sh 값이 원본과 같음"
+REPO=$(cd "$HERE/../.." && pwd)
+step_value() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$HERE/io-step.sh"; }
+unit_creds=$(sed -n 's/^LoadCredential=\([^:]*\):.*/\1/p' "$REPO/app/init/orbit-runserver.service" | tr '\n' ' ')
+[ "$(step_value CREDS) " = "$unit_creds" ] || fail "CREDS($(step_value CREDS))가 unit LoadCredential($unit_creds)과 다름"
+fault_clusters=$(sed -n '/^WORKLOADS="/,/"$/p' "$REPO/infra-fault/orbit-fault.sh" | tr -s ' "' '\n' | sed -n 's|^\([a-z-]*\)/.*|\1|p' | sort -u | tr '\n' ' ')
+[ "$(step_value CLUSTERS | tr ' ' '\n' | sort | tr '\n' ' ')" = "$fault_clusters" ] || fail "CLUSTERS가 orbit-fault.sh WORKLOADS의 클러스터($fault_clusters)와 다름"
+for u in "OTA_URL $(step_value OTA_URL)" "GRAFANA_URL $(step_value GRAFANA_URL)"; do
+  grep -qF "\"${u#* }\"" "$REPO/app/internal/store/store.go" || fail "$u가 app/internal/store 기본값에 없음"
+done
+grep -qF "\"$(step_value VAULT_ADDR)\"" "$REPO/app/internal/vaultsign/vaultsign.go" || fail "VAULT_ADDR가 vaultsign.DefaultAddr와 다름"
 
 if [ "$FAILS" = 0 ]; then
   echo "ok"
