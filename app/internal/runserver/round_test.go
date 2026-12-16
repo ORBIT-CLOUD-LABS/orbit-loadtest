@@ -236,6 +236,31 @@ func TestPrepareRegistersSignedFirmware(t *testing.T) {
 	assert.ErrorIs(t, err, ErrRoundPending)
 }
 
+// readyLaterFleet은 앞 회차 정리로 다시 켜진 차량처럼 처음 읽을 때는 버전이 비어 있다.
+type readyLaterFleet struct {
+	*fakeRoundFleet
+	reads int
+}
+
+func (f *readyLaterFleet) Status(ctx context.Context) (fleet.Snapshot, error) {
+	f.reads++
+	if f.reads == 1 {
+		return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{vehicle("a1", "K6-A", "", "running"), vehicle("b1", "K6-B", "", "running")}}, nil
+	}
+	return f.fakeRoundFleet.Status(ctx)
+}
+
+func TestPrepareWaitsForVersionsAfterReset(t *testing.T) {
+	rs, _, _ := newRounds(t, vehicle("a1", "K6-A", "1.0.0", "running"), vehicle("b1", "K6-B", "1.0.0", "running"))
+	f := &readyLaterFleet{fakeRoundFleet: rs.Fleet.(*fakeRoundFleet)}
+	rs.Fleet, rs.VersionEvery = f, time.Millisecond
+
+	_, r, err := rs.Prepare(context.Background(), "RUN", twoModelScenario(), AutoRound{SizeMB: 1}, noLog)
+	require.NoError(t, err)
+	assert.Equal(t, 2, f.reads)
+	assert.Equal(t, "1.0.0", r.BaseVersion)
+}
+
 func TestPrepareRollsBackWhenRegistrationFails(t *testing.T) {
 	rs, log, o := newRounds(t, vehicle("a1", "K6-A", "1.0.0", "running"), vehicle("b1", "K6-B", "1.0.0", "running"))
 	// 앞 회차가 남긴 같은 차종·버전은 이 회차가 쓰지 않는다.

@@ -64,6 +64,19 @@ func TestFinishStopsAndBlocksNextRoundWhenEdgeNotConfirmed(t *testing.T) {
 	assert.ErrorIs(t, err, ErrRoundPending)
 }
 
+func TestFinishAgainChecksEdgeForFirmwareDeletedBeforeStop(t *testing.T) {
+	// 앞선 정리가 펌웨어를 지운 뒤 Edge 확인 전에 꺼졌다. 남긴 위치(5)에서 지운 펌웨어도 다시 확인한다.
+	rs, log, o := newRounds(t, vehicle("a1", "K6-A", "1.0.1", "running"), vehicle("b1", "K6-B", "1.0.1", "running"))
+	o.delArtErr = map[int64]error{1: &ota.APIError{Status: 404, Code: "ARTIFACT_NOT_FOUND"}}
+	r := finishedRound(t, rs)
+	mark := int64(5)
+	r.EdgeMark = &mark
+
+	require.NoError(t, rs.Finish(context.Background(), r, nil, func(context.Context) error { return nil }, noLog))
+	assert.NotContains(t, log.calls, "edge-mark")
+	assert.Contains(t, log.calls, "edge-confirm 5 /firmware/K6-A/1.0.1/firmware.bin,/firmware/K6-B/1.0.1/firmware.bin")
+}
+
 func TestFinishKeepsCampaignsWhenReportFails(t *testing.T) {
 	rs, log, _ := newRounds(t, vehicle("a1", "K6-A", "1.0.1", "running"))
 	err := rs.Finish(context.Background(), finishedRound(t, rs), []int64{10}, func(context.Context) error { return errors.New("디스크 가득") }, noLog)

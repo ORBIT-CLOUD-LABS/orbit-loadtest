@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
@@ -47,6 +48,9 @@ type Round struct {
 	VehicleIDs []string `json:"vehicleIds"`
 	// Firmware는 이 회차가 등록한 펌웨어다.
 	Firmware []Registration `json:"firmware,omitempty"`
+	// EdgeMark는 정리가 펌웨어를 지우기 전에 받은 Edge 퍼지 목록 위치다. 정리 도중 서버가 꺼져 다시 정리할 때
+	// 앞서 지운 펌웨어의 퍼지도 이 위치 뒤에서 확인한다.
+	EdgeMark *int64 `json:"edgeMark,omitempty"`
 }
 
 // RoundModel은 차종 하나의 켜진 대수와 지금 버전(겹치지 않게, 낮은 것부터)이다.
@@ -185,6 +189,9 @@ type Rounds struct {
 	// Losses는 보고서 뒤에 유실을 집계한다(#106). 캠페인을 지우면 서버 기록이 사라지므로 그 전에 끝내야 한다.
 	// nil이면 건너뛴다.
 	Losses func(ctx context.Context, r Round) error
+	// VersionWait는 준비할 때 켜진 차량이 지금 버전을 남기기를 기다리는 시간이다. 0이면 2분이다.
+	// VersionEvery는 그 사이 현황을 다시 읽는 주기다. 0이면 5초다.
+	VersionWait, VersionEvery time.Duration
 }
 
 func (rs *Rounds) roundDir(runID string) string { return filepath.Join(rs.Dir, runID) }
@@ -201,6 +208,9 @@ func (rs *Rounds) pending() (string, error) {
 func (rs *Rounds) save(r Round) error {
 	b, err := json.MarshalIndent(r, "", "  ")
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(rs.roundDir(r.RunID), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(rs.roundDir(r.RunID), roundFile), b, 0o644)
@@ -230,9 +240,9 @@ func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario
 	if p != "" {
 		return s, Round{}, fmt.Errorf("%w(%s): 서버에 남은 캠페인·펌웨어를 확인하고 %s를 지운 뒤 다시 넣어 주십시오", ErrRoundPending, p, filepath.Join(rs.Dir, pendingFile))
 	}
-	snap, err := rs.Fleet.Status(ctx)
+	snap, err := rs.versionsReported(ctx, s)
 	if err != nil {
-		return s, Round{}, fmt.Errorf("io 차량 현황: %w", err)
+		return s, Round{}, err
 	}
 	r, err := PlanRound(runID, s, snap)
 	if err != nil {
@@ -272,6 +282,39 @@ func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario
 	_ = os.RemoveAll(req.Dir) // 서버에 올렸으니 io 디스크를 비운다
 	logf("펌웨어 %d개 서명·등록", len(r.Firmware))
 	return r.Apply(s), r, nil
+}
+
+// versionsReported는 대상 차종의 켜진 차량이 모두 지금 버전을 남길 때까지 io 현황을 다시 읽는다.
+// 앞 회차 정리가 차량 상태(state.json)를 지우고 다시 켜므로, 바로 이어지는 회차는 에이전트가 버전을
+// 다시 쓰기 전의 빈 버전을 읽을 수 있다. VersionWait 안에 채워지지 않으면 마지막 현황을 돌려주고 PlanRound가 실패한다.
+func (rs *Rounds) versionsReported(ctx context.Context, s scenario.Scenario) (fleet.Snapshot, error) {
+	wait, every := rs.VersionWait, rs.VersionEvery
+	if wait <= 0 {
+		wait = 2 * time.Minute
+	}
+	if every <= 0 {
+		every = 5 * time.Second
+	}
+	targets := map[string]bool{}
+	for _, m := range s.Models {
+		targets[m.Model] = true
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		snap, err := rs.Fleet.Status(ctx)
+		if err != nil {
+			return snap, fmt.Errorf("io 차량 현황: %w", err)
+		}
+		missing := slices.ContainsFunc(snap.Vehicles, func(v fleet.VehicleStatus) bool {
+			return targets[v.Model] && v.Container == "running" && v.CurrentVersion == ""
+		})
+		if !missing || time.Now().After(deadline) {
+			return snap, nil
+		}
+		if err := sleep(ctx, every); err != nil {
+			return snap, err
+		}
+	}
 }
 
 // registrationProblem은 등록되지 않은 펌웨어가 있으면 오류다. 이미 있던 차종·버전은 앞 회차가 남긴 것이라

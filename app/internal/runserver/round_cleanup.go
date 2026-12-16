@@ -73,12 +73,22 @@ func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report
 		}},
 		{"캠페인 삭제", func() error { return rs.deleteCampaigns(ctx, campaigns) }},
 		{"펌웨어 삭제", func() error {
-			var err error
-			// 지우기 전 위치를 받아 두어야 이 회차가 만든 퍼지만 본다.
-			if mark, err = rs.Edge.Mark(ctx); err != nil {
-				return err
+			// 지우기 전 위치를 받아 두어야 이 회차가 만든 퍼지만 본다. 위치는 회차 기록에 남겨,
+			// 정리 도중 꺼져 다시 정리할 때 앞서 지운 펌웨어도 같은 위치 뒤에서 확인한다.
+			again := r.EdgeMark != nil
+			if !again {
+				m, err := rs.Edge.Mark(ctx)
+				if err != nil {
+					return err
+				}
+				r.EdgeMark = &m
+				if err := rs.save(r); err != nil {
+					return fmt.Errorf("회차 기록 저장: %w", err)
+				}
 			}
-			purged, err = rs.deleteFirmware(ctx, r)
+			mark = *r.EdgeMark
+			var err error
+			purged, err = rs.deleteFirmware(ctx, r, again)
 			return err
 		}},
 		{"Edge 캐시 확인", func() error {
@@ -151,8 +161,9 @@ func (rs *Rounds) deleteCampaigns(ctx context.Context, ids []int64) error {
 }
 
 // deleteFirmware는 회차가 등록한 펌웨어를 지우고, 이번에 지운 것의 Origin 경로를 돌려준다.
-// 이미 없는 펌웨어는 앞서 지운 것이라 경로에 넣지 않는다.
-func (rs *Rounds) deleteFirmware(ctx context.Context, r Round) ([]string, error) {
+// 이미 없는 펌웨어는 앞서 지운 것이라 경로에 넣지 않는다. 다만 again(앞선 정리가 같은 위치에서 지우다 멈춤)이면
+// 그 퍼지도 위치 뒤에 실렸으므로 경로에 넣어 Edge 캐시 확인을 건너뛰지 않게 한다.
+func (rs *Rounds) deleteFirmware(ctx context.Context, r Round, again bool) ([]string, error) {
 	var paths []string
 	for _, f := range r.Firmware {
 		if f.State != FirmwareRegistered {
@@ -163,6 +174,9 @@ func (rs *Rounds) deleteFirmware(ctx context.Context, r Round) ([]string, error)
 		case err == nil:
 			paths = append(paths, OriginPath(f.Model, f.Version))
 		case isAPICode(err, "ARTIFACT_NOT_FOUND"):
+			if again {
+				paths = append(paths, OriginPath(f.Model, f.Version))
+			}
 		default:
 			return paths, fmt.Errorf("펌웨어 #%d(%s %s): %s", f.ArtifactID, f.Model, f.Version, deleteFirmwareError(err))
 		}
