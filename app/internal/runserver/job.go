@@ -65,16 +65,8 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	if err := json.Unmarshal(run.Job.Payload, &job); err != nil {
 		return fmt.Errorf("작업 내용 읽기 실패: %w", err)
 	}
-	if job.Fault != nil && e.Faults == nil {
-		return ErrNoFaults
-	}
-	if job.Scenario.HasFaults() {
-		if job.Fault != nil {
-			return ErrTwoFaults
-		}
-		if e.ScenarioFaults == nil {
-			return ErrNoFaults
-		}
+	if err := job.CheckFaults(e.Faults != nil, e.ScenarioFaults != nil); err != nil {
+		return err
 	}
 	var saved scenario.State
 	if run.Resumed {
@@ -117,11 +109,11 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	err = e.wait(ctx, run, r, job.TimeoutMinutes)
 	// 넣고 있던 시나리오 장애가 들어가고 되돌려질 때까지 기다린 뒤 보고서·정리로 넘어간다(회차 장애와 같음).
 	r.WaitFaults()
+	faultErr := errors.Join(stopFault(), sf.wait(ctx))
 	if err != nil {
-		return errors.Join(err, stopFault(), sf.wait(ctx))
+		return errors.Join(err, faultErr)
 	}
 	// 되돌리지 못한 장애가 있어도 보고서와 정리는 남기고, 작업은 실패로 끝내 일정이 다음 회차를 넣지 않게 한다.
-	faultErr := errors.Join(stopFault(), sf.wait(ctx))
 	if round != nil {
 		return errors.Join(faultErr, e.finishRound(ctx, run, round, r))
 	}

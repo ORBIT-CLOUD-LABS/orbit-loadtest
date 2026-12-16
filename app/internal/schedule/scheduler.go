@@ -342,9 +342,9 @@ func (s *Scheduler) next(ctx context.Context, st State) (round, bool) {
 			rounds := s.Config.Baseline.Rounds
 			br := rounds[st.BaselineNext%len(rounds)]
 			r, err := baselineRound(s.Config, s.Catalog, br)
-			if err == nil && r.job.Scenario.HasFaults() && s.Faults == nil {
+			if err == nil {
 				// 기준 시험 시나리오의 장애(유지 20·35·50분 등)는 실행기가 자동 복구로 넣으므로 없으면 시작하지 않는다.
-				err = runserver.ErrNoFaults
+				err = s.checkFaults(r.job)
 			}
 			if err != nil {
 				s.update(func(st *State) { st.Baseline = false })
@@ -399,20 +399,24 @@ func (s *Scheduler) nextStanding(ctx context.Context, st State) (round, bool) {
 		s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, err))
 		return round{}, false
 	}
-	if f := r.job.Fault; f != nil {
-		var why error
-		if s.Faults == nil {
-			why = runserver.ErrNoFaults
-		} else if p, ok := catalog.FindPart(f.Part); !ok || p.Kind != catalog.PartInfraFault {
+	why := s.checkFaults(r.job)
+	if f := r.job.Fault; why == nil && f != nil {
+		if p, ok := catalog.FindPart(f.Part); !ok || p.Kind != catalog.PartInfraFault {
 			why = fmt.Errorf("장애 부품 %s는 인프라 장애가 아니라 일정이 아직 넣지 못합니다", f.Part)
 		}
-		if why != nil {
-			s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, why))
-			return round{}, false
-		}
+	}
+	if why != nil {
+		s.reject(ctx, pf.path, fmt.Sprintf("상시 시험 계획 실행 안 함: %s\n%v", pf.sub.File, why))
+		return round{}, false
 	}
 	r.sub = pf.sub
 	return r, true
+}
+
+// checkFaults는 실행기가 j의 장애를 넣을 수 있는지 본다(runserver.ScenarioJob.CheckFaults). 실행 서버는 인프라 장애
+// 자동 복구가 있으면 회차 장애와 시나리오 장애를 함께 연결하므로 둘 다 s.Faults로 본다.
+func (s *Scheduler) checkFaults(j runserver.ScenarioJob) error {
+	return j.CheckFaults(s.Faults != nil, s.Faults != nil)
 }
 
 // waitable은 기다리면 풀릴 수 있는 검사(앞 회차 잔잔함, 남은 캠페인, 묶음을 켜야 셀 수 있는 카나리 대상 차량 수)다.

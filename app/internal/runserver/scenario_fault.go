@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
-	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 )
 
 // ScenarioFaults는 시나리오에 적은 장애(#101)를 넣고 되돌리기 끝을 기다린다. 회차 장애와 같은 인프라 장애 자동
@@ -51,7 +50,7 @@ func (s *scenarioFaultRun) wait(ctx context.Context) error {
 	wctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() {
-		if !errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
+		if serverStopping(ctx) {
 			cancel()
 		}
 	})
