@@ -21,6 +21,7 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 - io 실행 서버용 흐름(펌웨어 만들기·서명·등록, 서버 펌웨어·캠페인 삭제, 서버 차량 기록 지우기, 시나리오 실행기 연결)은 `internal/runserver`에 앱과 따로 있다. Wails·키체인을 쓰지 않고 자격증명을 `runserver.Config`로 받는다. 앱의 같은 흐름(`app.go`, `firmware_register.go`, `firmware_delete.go`, `campaign_delete.go`, `scenario.go`)을 고치면 이쪽도 함께 본다.
 - io 실행 서버(`cmd/orbit-runserver`)는 io에 상주하며 시나리오 작업을 큐(`internal/runqueue`)로 받아 하나씩 끝까지 돌린다. API(`internal/runapi`)는 io의 유닉스 소켓 `/run/orbit-runserver/api.sock`(`docker` 그룹만 붙음, API 판 2)에만 열고, 명령은 SSH 대신 `remote.Local`로 io에서 바로 실행한다. 앱은 설정 `실행 서버 사용`을 켜면 이 서버의 클라이언트(`internal/runclient`)로 동작한다(아래 "실행 서버 모드"). 설치·갱신은 [../docs/io-setup.md](../docs/io-setup.md) "실행 서버". 자동 회차(`ScenarioJob.Auto`, #104)는 `internal/runserver`의 `round.go`(준비: 회차 버전 정하기·서명·등록)와 `round_cleanup.go`(정리 순서)이고, 서명은 `internal/vaultsign`의 AppRole 로그인(`approle.go`)을 쓴다.
 - io 분석 계정(Claude Code)의 조회 래퍼 `orbit-query`는 `cmd/orbit-query`(허용 목록·조회는 `internal/query`)다. 출력은 `internal/redact` 필터로 비밀값을 가리고 사설 IP를 VM 이름으로 바꾼다. 실행 서버(#102)는 회차 보고서(`report.md`, `report.csv`, `range.md`, `verdict.md`, `verdict.json`)와 Discord 판정 요약을 같은 필터(`redact.Default().String`)를 거쳐 남긴다. astra 쪽 강제 명령은 [`../infra-query/`](../infra-query/README.md)다. 분석 계정·쓰기 폴더·설치는 [../docs/io-setup.md](../docs/io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query).
+- 실행 서버가 분석 계정의 Claude Code를 부르는 길(#108)은 `internal/analysis`(요청 형식, 소켓 호출과 한 번 다시, Claude 기록 검사, 분석 문서·요약 검사, 조합 표, 복구 요청 받기)와 분석 계정 쪽 실행기 `cmd/orbit-analysis`(정한 인자·제한 시간으로 `claude -p`), systemd `init/orbit-analysis.socket`·`init/orbit-analysis@.service`다. 일정(`internal/schedule`)의 `Analyst`·복구 흐름의 `Advisor`에 `cmd/orbit-runserver/analysis.go`가 연결한다(`-analysis-socket`). 지침·권한은 [`../analysis/`](../analysis/README.md), 설치는 [../docs/io-setup.md](../docs/io-setup.md#실행-서버가-분석-계정을-부르는-길-108).
 - 회차 판정(#106)은 `internal/runreport`(합격 기준 파일, 측정, 유실 대조, 보고서 본문)이고, 실행 서버의 `runserver.Reporter`가 회차 끝에 부른다. 자동 회차는 정리 순서의 "보고서"·"유실 집계" 단계에서 부르고, 유실을 재지 못하면 캠페인을 지우기 전에 정리를 멈춘다. Discord 웹훅 보내기는 `internal/discord`다. 보고서 파일·판정 기준·설정은 [../docs/io-setup.md](../docs/io-setup.md) "실행 서버".
 
 ## 차량 ID
@@ -143,7 +144,7 @@ xattr -dr com.apple.quarantine "/Applications/ORBIT Load Test.app"
 - **부품**: 항목은 코드의 부품(`parts.go`)을 엮은 정의다. 캠페인 동작, 차량 장애, 인프라 장애(장애 스크립트 동작), 복구 동작이 있다. 장애 부품은 반드시 복구 짝이 있고, 새 부품과 복구 짝은 사람이 코드로 더한다.
 - **대상**: fw·rp-core·rp-ota·rp-cdn 쌍(`-1` Main, `-2` Sub), 클러스터 노드(`ota-main-1` 등), 서비스(`rp-cdn-2:nginx`), 워크로드(`ota-main/orbit-server`). vault·log·metric·secure·astra·io는 받지 않는다.
 - **목록 파일**: 항목 = 부품 조합 + 값 범위 + 상태 + 만든 쪽 + 만든 이유. 첫 항목은 `seed.json`(시나리오 5종, 차량 묶음 2개, 인프라 장애 종류)이다. 시나리오 항목은 쓰는 차량 묶음을 ID로 가리킨다.
-- **추가 요청**: Claude는 `id`, `kind`, `reason`과 `scenario`·`fleet`·`fault` 가운데 하나만 적는다. 상태·작성자 같은 다른 필드가 있으면 거부한다. 검사: 부품·대상이 코드에 있는지, 값과 함께 내릴 대상 수(`maxTargets`)가 안전 한도 안인지(한도가 없는 값은 거부), 인프라 장애의 `maxTargets`가 1인지(장애 스크립트가 한 번에 대상 하나만 받음, 계획 검사도 같은 수까지만 고르게 함), 장애마다 코드와 같은 복구 짝이 있는지, 손대지 않는 대상, 이미 있는 항목과 같은지, 하루 추가 상한. 통과하면 `신규`로 들어간다.
+- **추가 요청**: Claude가 회차 분석 끝에 요청 폴더(`schedule.json` `standing.catalogRequestDir`)에 쓰면 실행 서버 일정이 읽어 `Catalog.Add`로 검사하고, 결과를 Discord로 알린 뒤 요청을 `done/`·`rejected/`로 옮긴다. Claude는 `id`, `kind`, `reason`과 `scenario`·`fleet`·`fault` 가운데 하나만 적는다. 상태·작성자 같은 다른 필드가 있으면 거부한다. 검사: 부품·대상이 코드에 있는지, 값과 함께 내릴 대상 수(`maxTargets`)가 안전 한도 안인지(한도가 없는 값은 거부), 인프라 장애의 `maxTargets`가 1인지(장애 스크립트가 한 번에 대상 하나만 받음, 계획 검사도 같은 수까지만 고르게 함), 장애마다 코드와 같은 복구 짝이 있는지, 손대지 않는 대상, 이미 있는 항목과 같은지, 하루 추가 상한. 통과하면 `신규`로 들어간다.
 - **상태**: `신규` → 첫 실행이 사람 호출 없이 끝나면 `검증됨`, 사람을 불렀으면 `사용 안 함`. 사람은 언제든 `사용 안 함`으로 끌 수 있고, 그 항목을 쓰는 계획은 실행되지 않는다.
 - 안전 한도와 하루 추가 상한은 설정값(`catalog.Config`)이다. 기준 시험을 돌려 본 뒤 정한다.
 
@@ -162,13 +163,13 @@ Claude(또는 사람)가 고른 한 회차를 적는 계획 파일과 실행 전
 
 ## 상시 시험 복구 (`internal/recovery`)
 
-회차가 끝난 뒤 정한 시간(10분, `recovery.Config.Wait`) 안에 잔잔해지지 않으면 자동 복구가 실패한 것으로 보고, Claude가 복구 목록에서 고른 복구를 검사해 실행한다. 실행 서버 일정이 상시 시험 회차의 정리 휴지 단계에서 `recovery.Runner.Run`을 부른다(기다리는 시간은 일정 휴지 `restMinutes`). 복구를 고를 Claude 호출(#108)이 연결되기 전에는 요청을 받지 못한 것으로 보고 상시 시험을 멈춘다.
+회차가 끝난 뒤 정한 시간(10분, `recovery.Config.Wait`) 안에 잔잔해지지 않으면 자동 복구가 실패한 것으로 보고, Claude가 복구 목록에서 고른 복구를 검사해 실행한다. 실행 서버 일정이 상시 시험 회차의 정리 휴지 단계에서 `recovery.Runner.Run`을 부른다(기다리는 시간은 일정 휴지 `restMinutes`). 복구는 실행 서버가 분석 계정의 Claude를 "복구 고르기"로 불러(`analysis.Advisor`, #108) 복구 요청 폴더의 `<RUN_ID>.json`을 받는다. 실행 서버에 분석 소켓(`-analysis-socket`)이 없으면 요청을 받지 못한 것으로 보고 상시 시험을 멈춘다.
 
 - **복구 목록**: `recovery.List()`. 장애 부품의 복구 짝(`catalog` 복구 부품: VM 켜기, NIC 잇기, 서비스 다시 시작, 새 파드 준비 기다리기, Deployment 개수 되돌리기, netem 지우기, 차량 다시 켜기)과 캠페인 비활성이다. 사람만 코드로 더하고 Claude의 목록 추가 요청으로는 바뀌지 않는다.
 - **실행 조건**: 인프라 복구는 이번 회차에 넣은 인프라 장애의 복구 짝이고 대상도 그 장애의 대상일 때, 차량 복구는 이번 회차 차량 장애의 복구 짝일 때(대상 없음), 캠페인 비활성은 남은 활성·일시 중지 캠페인에만 실행한다. 조건이 맞는 복구(`recovery.Candidates`)가 없으면 Claude를 부르지 않고 일정을 멈춘다.
 - **복구 요청 파일**: `action`(무엇을, 목록의 부품 ID), `target`(어디에), `reason`(고른 이유). 맞는 복구가 없으면 `action`을 비운다. 다른 필드가 있으면 형식 오류이고, 작성자는 읽은 폴더로 정한다(`recovery.Load(path, author)`). 예: `internal/recovery/testdata/nginx.json`.
 - **실행**: 인프라 복구는 `ssh orbit-fault <복구 부품> <대상>`([infra-fault](../infra-fault/README.md))이고, 장애 스크립트가 지금 장애의 복구 짝·대상인지 다시 본다. 자동 복구가 이미 되돌렸으면 스크립트가 마지막 장애의 복구 짝·대상과 같은 요청을 정한 시간(기본 60분) 안에서 다시 실행하므로([다시 복구](../infra-fault/README.md#다시-복구)), 복구 명령은 성공했지만 돌아오지 않은 경우에도 정상 복구로 실행되고 핀·보고서에 남는다. 차량 복구·캠페인 비활성은 `recovery.Actions`로 받는다.
-- **남기는 것**: 복구 시작·끝 Grafana 핀(`[RECOVERY]`, 태그 `pin:recovery`), 보고서 한 줄("자동 복구 실패, Claude가 복구: … 결과: …"), 개선 대상 한 줄(`개선 대상: <RUN_ID> <시나리오> · <장애> — …`).
+- **남기는 것**: 복구 시작·끝 Grafana 핀(`[RECOVERY]`, 태그 `pin:recovery`), 보고서 한 줄(회차 보고서 폴더 `recovery.md`, "자동 복구 실패, Claude가 복구: … 결과: …"), 개선 대상 한 줄(`개선 대상: <RUN_ID> <시나리오> · <장애> — …`).
 - **멈춤**: 요청이 목록 밖이거나 조건이 맞지 않을 때, 맞는 복구가 없을 때, 요청을 받지 못했을 때, 실행이 실패했을 때, 복구 뒤 다시 10분 안에 돌아오지 않을 때 일정을 멈추고 Discord로 사람을 부른다.
 
 ## 개발

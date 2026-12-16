@@ -4,6 +4,7 @@
   "stopFile": "/var/lib/orbit-runserver/schedule/STOP",
   "fleetSwitchMinutes": 30,
   "layoutFile": "/etc/orbit-loadtest/fleet-layout.json",
+  "catalogFile": "/var/lib/orbit-runserver/catalog.json",
   "settle": [
     {"name": "ota 파드 수", "query": "sum(kube_deployment_status_replicas_available{namespace=\"ota\"})", "min": 3},
     {"name": "fw VIP 주인", "query": "orbit_vip_owner{pair=\"fw\",side=\"main\"}", "min": 1, "max": 1},
@@ -25,6 +26,8 @@
     "scenarioDir": "/var/lib/orbit-runserver/plans/scenarios",
     "maxConsecutive": 2,
     "trialVehicles": 200,
-    "trialFaultSeconds": 60
+    "trialFaultSeconds": 60,
+    "catalogRequestDir": "/var/lib/orbit-runserver/requests/catalog",
+    "maxCatalogAddsPerDay": 1
   }
 }

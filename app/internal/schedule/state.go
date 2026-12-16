@@ -61,6 +61,8 @@ type Current struct {
 	PlanPath string `json:"planPath,omitempty"`
 	// CalledHuman은 회차 뒤 복구 흐름이 사람을 불렀는지다(신규 항목 결과에 쓴다).
 	CalledHuman bool `json:"calledHuman,omitempty"`
+	// RecoveryStatus는 휴지 동안의 복구 흐름 결과다(조합 표의 자동 복구 칸). 복구 흐름을 타지 않았으면 비어 있다.
+	RecoveryStatus recovery.Status `json:"recoveryStatus,omitempty"`
 }
 
 // Enabled는 켜진 갈래가 하나라도 있는지다.

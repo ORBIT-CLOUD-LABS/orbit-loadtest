@@ -12,6 +12,8 @@ on:
       - "infra-fault/orbit-fault.sh"
       # 조회 래퍼 허용 목록을 astra 강제 명령과 대조하는 시험(query/astra_script_test.go)
       - "infra-query/orbit-query-astra.sh"
+      # 분석 계정 Claude Code 권한을 실행 서버 검사와 대조하는 시험(analysis/settings_test.go)
+      - "analysis/settings.json"
   push:
     tags:
       - "app-v[0-9]+.[0-9]+.[0-9]+"

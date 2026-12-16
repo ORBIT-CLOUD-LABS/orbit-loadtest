@@ -107,13 +107,20 @@ type fakeGate struct{ blocked string }
 func (g *fakeGate) Blocked() string { return g.blocked }
 
 type fakeAnalyst struct {
-	runIDs []string
-	err    error
+	runIDs   []string
+	finished []Finished
+	err      error
+	// onAnalyze는 Claude가 하는 일(계획·요청 파일 쓰기)이다.
+	onAnalyze func()
 }
 
-func (a *fakeAnalyst) Analyze(_ context.Context, runID string, _ int64) error {
-	a.runIDs = append(a.runIDs, runID)
-	return a.err
+func (a *fakeAnalyst) Analyze(_ context.Context, f Finished) (string, error) {
+	a.runIDs = append(a.runIDs, f.RunID)
+	a.finished = append(a.finished, f)
+	if a.onAnalyze != nil {
+		a.onAnalyze()
+	}
+	return "분석: " + f.RunID, a.err
 }
 
 type rig struct {
@@ -133,6 +140,8 @@ func newRig(t *testing.T) *rig {
 	c.StopFile = filepath.Join(dir, "STOP")
 	c.Standing.HumanDir = filepath.Join(dir, "human")
 	c.Standing.ClaudeDir = filepath.Join(dir, "claude")
+	c.Standing.CatalogRequestDir = filepath.Join(dir, "requests")
+	c.Standing.MaxCatalogAddsPerDay = 1
 	c.Standing.TrialVehicles = 500
 	c.Baseline.Rounds = []BaselineRound{
 		{File: "scenario-canary-phased.scenario", Fleet: "fleet-porter", FirmwareSizeMB: 50},

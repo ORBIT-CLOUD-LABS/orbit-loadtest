@@ -69,6 +69,11 @@ func (s *Scheduler) Settle(ctx context.Context, r runserver.Round) error {
 		if out.Err != nil {
 			slog.Warn("복구 흐름 부수 동작 실패", "run", r.RunID, "err", out.Err)
 		}
+		s.update(func(st *State) {
+			if st.Current != nil && st.Current.RunID == r.RunID {
+				st.Current.RecoveryStatus = out.Status
+			}
+		})
 	} else if why, err := s.waitSettled(ctx, rest); err != nil {
 		return err
 	} else if why != "" {

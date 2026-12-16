@@ -126,14 +126,14 @@ upload() {
 }
 
 # build: 커밋 버전이 io와 같으면 건너뛴다. 커밋하지 않은 변경(-dirty)이 있으면 늘 다시 올린다.
-# 조회 래퍼(orbit-query)는 같은 커밋으로 함께 빌드하고, io는 6 분석을 켰을 때만 설치한다.
-# --analysis면 버전이 같아도 래퍼를 올린다(io에 없거나 다르면 바꿈).
+# 조회 래퍼(orbit-query)·분석 실행기(orbit-analysis)는 같은 커밋으로 함께 빌드하고, io는 6 분석을 켰을 때만 설치한다.
+# --analysis면 버전이 같아도 둘을 올린다(io에 없거나 다르면 바꿈).
 build() {
-  local version installed cmds="orbit-runserver orbit-query" c
+  local version installed cmds="orbit-runserver orbit-query orbit-analysis" c
   version=$(git -C "$REPO" describe --always --dirty)
   installed=$(ssh "$host" "bash $remote_dir/$STEP version" </dev/null || true)
   if [ "$installed" = "$version" ] && [ "${version%-dirty}" = "$version" ]; then
-    cmds=orbit-query
+    cmds="orbit-query orbit-analysis"
     if [ "$analysis" = 0 ]; then
       echo "[빌드] io와 같은 버전($version), 건너뜀"
       return 0
@@ -172,6 +172,7 @@ credentials() {
       discord-webhook-url) label="판정 알림 Discord 웹훅 URL (선택, Enter로 건너뜀)" ;;
       query-grafana-token) label="조회 래퍼 Grafana 보기 전용(Viewer) 서비스 계정 토큰 (분석, Enter로 건너뜀)" ;;
       query-es-password) label="조회 래퍼 Elasticsearch 읽기 계정 비밀번호 (분석, Enter로 건너뜀)" ;;
+      claude-token) label="분석 계정 Claude 무인 실행 토큰, claude setup-token 출력 (분석, Enter로 건너뜀)" ;;
       watchdog-webhook) label="알림 감시 장애 채널 Discord 웹훅, 끝에 /slack 없음 (선택, Enter로 건너뜀)" ;;
       *) die "모르는 값 이름: $name" ;;
     esac
@@ -245,6 +246,11 @@ upload "$REPO/app/init/orbit-runserver.service" orbit-runserver.service
 upload "$REPO/watchdog/alert_watchdog.py" alert_watchdog.py
 upload "$REPO/watchdog/systemd/orbit-alert-watchdog.service" orbit-alert-watchdog.service
 upload "$REPO/watchdog/systemd/orbit-alert-watchdog.timer" orbit-alert-watchdog.timer
+# 6 분석 호출(#108): 소켓·유닛과 분석 계정 Claude Code 지침·설정. io는 6 분석을 켰을 때만 설치한다
+upload "$REPO/app/init/orbit-analysis.socket" orbit-analysis.socket
+upload "$REPO/app/init/orbit-analysis@.service" orbit-analysis@.service
+upload "$REPO/analysis/CLAUDE.md" claude-CLAUDE.md
+upload "$REPO/analysis/settings.json" claude-settings.json
 [ ! -f "$HOME/.orbit/vault-ca.crt" ] || upload "$HOME/.orbit/vault-ca.crt" vault-ca.crt
 credentials
 install_args="--bundle $remote_dir"

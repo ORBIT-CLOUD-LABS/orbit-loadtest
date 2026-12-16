@@ -15,7 +15,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | `--vault-role-id <id>` | 자동 회차 AppRole role id. `vault-secret-id`가 채워져 있고 Vault CA가 있으면 `-vault-role-id`를 붙인다 |
 | `--ask-optional` | 비어 있는 선택 값(Vault secret id, CDN Edge 토큰, 판정 알림 웹훅, 알림 감시 장애 채널 웹훅)도 묻는다. Enter로 건너뛴다 |
 | `--astra <SSH 호스트>` | astra에 들어가 `sudo -n -u orbit-fault kubectl auth can-i`로 장애 스크립트 kubeconfig 권한을 읽어 본다 |
-| `--analysis` | 6 분석을 켠다. 분석 계정·조회 래퍼·sudoers·분석 쓰기 폴더를 설치하고, 비어 있으면 조회 래퍼 Grafana Viewer 토큰을 묻는다. 한 번 설치하면 다음 실행부터는 없어도 갱신한다 |
+| `--analysis` | 6 분석을 켠다. 분석 계정·조회 래퍼·sudoers·분석 쓰기 폴더와 Claude 분석 호출(#108: 분석 실행기, 소켓·유닛, 분석 계정 Claude Code 지침·설정)을 설치하고, 비어 있으면 조회 래퍼 Grafana Viewer 토큰과 Claude 무인 실행 토큰(`claude setup-token`)을 묻는다. 한 번 설치하면 다음 실행부터는 없어도 갱신한다 |
 | `--es-url <주소>`, `--es-user <계정>` | 조회 래퍼 Elasticsearch 주소·읽기 전용 계정. 비어 있으면 비밀번호를 묻는다 |
 | `--query-host <주소>` | io에서 닿는 astra 주소(조회 강제 명령). 없으면 `--fault-host` |
 
@@ -26,15 +26,16 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | 단계 | 하는 일 | 건너뛰는 조건 |
 | --- | --- | --- |
 | 점검 | Ubuntu, Docker(없으면 공식 apt 저장소로 설치), 접속 계정 `docker` 그룹, `/etc/orbit-loadtest`, `agent.env`, `sch_netem`(모듈·부팅 설정), io → OTA·Grafana 접속 | 고칠 수 없으면(Ubuntu 아님, OTA·Grafana 접속 안 됨, 등록 키 없는 `agent.env`) 이유를 보이고 멈춘다 |
-| 빌드·복사 | `orbit-runserver`·`orbit-query`를 `GOOS=linux`로 빌드해 올린다 | io의 `orbit-runserver -version`이 `git describe --always --dirty`와 같으면 건너뜀(`--analysis`면 `orbit-query`는 올림). `-dirty`는 늘 다시 올린다 |
-| 자격증명 | 비어 있는 필수 값(OTA 관리자 토큰, Grafana 토큰, 새 io면 차량 등록 키)만 숨긴 입력으로 묻고 정한 소유·권한으로 쓴다. 나머지 실행 서버 파일은 빈 파일. 6 분석을 켰으면 조회 래퍼 Grafana Viewer 토큰·ES 비밀번호를 `/etc/orbit-query/config.json`(`orbit-query` 0600)에 쓴다 | 이미 채운 값은 묻지도 덮어쓰지도 않는다 |
+| 빌드·복사 | `orbit-runserver`·`orbit-query`·`orbit-analysis`를 `GOOS=linux`로 빌드해 올린다 | io의 `orbit-runserver -version`이 `git describe --always --dirty`와 같으면 건너뜀(`--analysis`면 `orbit-query`·`orbit-analysis`는 올림). `-dirty`는 늘 다시 올린다 |
+| 자격증명 | 비어 있는 필수 값(OTA 관리자 토큰, Grafana 토큰, 새 io면 차량 등록 키)만 숨긴 입력으로 묻고 정한 소유·권한으로 쓴다. 나머지 실행 서버 파일은 빈 파일. 6 분석을 켰으면 조회 래퍼 Grafana Viewer 토큰·ES 비밀번호를 `/etc/orbit-query/config.json`(`orbit-query` 0600)에, Claude 무인 실행 토큰을 `/etc/orbit-analysis/claude-token`(root 0600)에 쓴다(분석 계정이 구독 로그인을 했으면 묻지 않음) | 이미 채운 값은 묻지도 덮어쓰지도 않는다 |
 | 2 실행 서버 | 계정, 자격증명 파일 6개, 실행 파일, unit, `runserver.env`. 바뀐 것이 있을 때만 다시 시작하고 API 소켓(`/run/orbit-runserver/api.sock`)으로 `/v1/health`를 본다 | 자격증명 파일이 하나라도 없으면 unit을 적용하지 않고 멈춘다 |
 | 3 알림 감시 | `watchdog/` 스크립트·타이머 설치 | io → metric VM 9093, io → `discord.com:443`, 장애 채널 웹훅 중 하나라도 없으면 |
 | 4 인프라 장애 | `-fault-host` | `--fault-host`가 없거나 실행 서버 키로 astra `orbit-fault list`가 안 되면 |
 | 5 자동 회차·일정 | `-vault-role-id`, `/etc/orbit-loadtest/schedule.json`·`criteria.json`이 있으면 `-schedule-file`·`-criteria-file` | 값·파일이 없으면 |
-| 6 분석 | 분석 계정 `orbit-analysis`(홈 폴더, `orbit-runserver` 그룹, docker 그룹이면 뺌), 래퍼 계정 `orbit-query`, 조회 래퍼, sudoers(`/etc/sudoers.d/orbit-query`, `visudo -cf`로 검사), 분석 쓰기 폴더 4개(2770), 설정의 주소·계정, 래퍼 astra 키(비었으면 만들고 `authorized_keys` 줄을 보임) | `--analysis`를 준 적이 없으면, io에 python3이 없으면. 설치 뒤에도 Grafana Viewer 토큰·ES 계정이 없거나 astra 강제 명령으로 `kubectl get namespaces`가 안 되면 그 조회를 못 한다고 이유를 보인다 |
+| 6 분석 호출 | `-analysis-socket /run/orbit-analysis.sock` | 분석 실행기·소켓이 없거나, 분석 계정에 Claude Code(`~/.local/bin/claude`)가 없거나, 인증(무인 실행 토큰 또는 구독 로그인)이 없으면. Claude Code 설치·인증은 사람이 한다([io 준비](../../docs/io-setup.md#claude-code-설치와-인증-사람이-함)) |
+| 6 분석 | 분석 계정 `orbit-analysis`(홈 폴더, `orbit-runserver` 그룹, docker 그룹이면 뺌), 래퍼 계정 `orbit-query`, 조회 래퍼, sudoers(`/etc/sudoers.d/orbit-query`, `visudo -cf`로 검사), 분석 쓰기 폴더 4개(2770), 설정의 주소·계정, 래퍼 astra 키(비었으면 만들고 `authorized_keys` 줄을 보임). 분석 호출: 실행기 `/usr/local/bin/orbit-analysis`, `orbit-analysis.socket`·`orbit-analysis@.service`(소켓 켜기), 빈 `/etc/orbit-analysis/claude-token`, `~/.claude/CLAUDE.md`·`settings.json`(root 0644, `analysis/`) | `--analysis`를 준 적이 없으면, io에 python3이 없으면. 설치 뒤에도 Grafana Viewer 토큰·ES 계정이 없거나 astra 강제 명령으로 `kubectl get namespaces`가 안 되면 그 조회를 못 한다고 이유를 보인다 |
 
-끝에 단계별 설치됨·건너뜀·이유, 지금 돌릴 수 있는 시험, 다른 저장소 약속 점검, 분석 계정 권한 점검을 보인다. `status`는 이것만 다시 보인다.
+끝에 단계별 설치됨·건너뜀·이유(6 분석 아래 `Claude 분석 호출` 줄에 Claude Code 설치 버전·인증 방식을 읽기만 해서 보임), 지금 돌릴 수 있는 시험, 다른 저장소 약속 점검, 분석 계정 권한 점검을 보인다. `status`는 이것만 다시 보인다.
 
 ## 분석 계정 권한 점검
 
@@ -48,6 +49,10 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | 보고서 폴더 `/var/lib/orbit-runserver` 읽기 | 됨 |
 | 분석 쓰기 폴더 4개 쓰기 | 됨 |
 | `sudo -u orbit-query orbit-query kubectl delete pod x` | 거부 |
+| Claude 무인 실행 토큰 `/etc/orbit-analysis/claude-token` 읽기 | 거부 |
+| 분석 소켓 `/run/orbit-analysis.sock`(분석 호출 시작) | 거부 |
+| Claude Code 설정 `~/.claude/settings.json` 쓰기 | 거부 |
+| `~/.claude/CLAUDE.md`·`settings.json`이 설치본(`/usr/local/share/orbit-analysis/`)과 같음 | 같음(다르면 분석 실행기가 부르지 않음. 다시 실행하면 되돌림) |
 
 `runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 플래그를 더하기만 하고 지우지 않는다. 손으로 넣은 플래그는 그대로 남는다.
 
@@ -81,6 +86,8 @@ Grafana 조회는 io의 Grafana 토큰으로 데이터 소스 프록시(`uid pro
 | `install.sh` | Mac 진입 스크립트(bash 3.2). io에 임시 폴더를 만들어 단계 스크립트·unit·알림 감시 파일·실행 파일을 올리고, 끝나면 지운다 |
 | `io-step.sh` | io에서 root로 도는 단계(`check`, `needs`, `write-secret`, `install`, `status`, `version`) |
 | `test.sh` | 가짜 ssh·sudo·systemctl·docker·curl·useradd·visudo·runuser로 돌리는 시험 |
+
+io에 올리는 파일은 이 폴더 밖에도 있다: `app/init/orbit-runserver.service`·`orbit-analysis.socket`·`orbit-analysis@.service`, `watchdog/`, `analysis/CLAUDE.md`·`settings.json`.
 
 ## 시험
 

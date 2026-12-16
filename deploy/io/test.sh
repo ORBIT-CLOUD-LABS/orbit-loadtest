@@ -20,6 +20,7 @@ HOOK=https://discord.com/api/webhooks/1/hook-SECRET-4444
 PW=sudo-SECRET-5555
 QGRAF=viewer-SECRET-6666
 ESPW=es-SECRET-7777
+CTOK=claude-SECRET-8888
 
 mkdir -p "$WORK/bin"
 stub() {
@@ -110,7 +111,9 @@ EOF
 stub runuser <<'EOF'
 shift 3
 case "$*" in
-  "test -r "*/etc/orbit-loadtest/* | "test -r "*/etc/orbit-query/*) [ -e "$ST/leak" ] ;;
+  "test -r "*/etc/orbit-loadtest/* | "test -r "*/etc/orbit-query/* | "test -r "*/etc/orbit-analysis/*) [ -e "$ST/leak" ] ;;
+  "test -w "*/.claude/*) [ -e "$ST/leak" ] ;;
+  */claude\ --version) echo "2.1.400 (Claude Code)" ;;
   "test -r "* | "test -w "*) [ -e "${*: -1}" ] ;;
   curl*) [ -e "$ST/leak" ] || exit 7 ;;
   sudo*) exit 2 ;;
@@ -223,7 +226,7 @@ expect_called() { grep -qF -- "$1" "$CALLS" || fail "부르지 않음: $1"; }
 expect_not_called() { ! grep -qF -- "$1" "$CALLS" || fail "불렀음: $1"; }
 expect_no_secret() {
   local s
-  for s in "$ENROLL" "$OTA" "$GRAF" "$HOOK" "$PW" "$QGRAF" "$ESPW"; do
+  for s in "$ENROLL" "$OTA" "$GRAF" "$HOOK" "$PW" "$QGRAF" "$ESPW" "$CTOK"; do
     ! printf '%s\n' "$out" | grep -qF -- "$s" || fail "출력에 비밀값: $s"
     ! grep -qF -- "$s" "$CALLS" || fail "명령 인자에 비밀값: $s"
   done
@@ -428,6 +431,7 @@ $OTA
 $GRAF
 $QGRAF
 $ESPW
+$CTOK
 " --analysis --es-url https://es.test:9200 --es-user reader --query-host astra.test
 expect_rc 0
 expect_called "useradd --create-home --shell /bin/bash --groups orbit-runserver orbit-analysis"
@@ -454,6 +458,26 @@ expect_out "[ok] /etc/orbit-query/config.json 읽기 → 거부"
 expect_out "[ok] 실행 서버 API 소켓(작업 넣기) → 거부"
 expect_out "[ok] /var/lib/orbit-runserver/requests/recovery 쓰기 → 됨"
 expect_out "[ok] orbit-query kubectl delete → 거부"
+# 분석 호출(#108): 실행기·소켓·유닛, 무인 실행 토큰, 분석 계정 Claude Code 지침·설정
+grep -q "./cmd/orbit-analysis" "$CALLS" || fail "분석 실행기를 빌드하지 않음"
+[ -x "$ROOT/usr/local/bin/orbit-analysis" ] || fail "분석 실행기가 없음"
+for u in orbit-analysis.socket orbit-analysis@.service; do
+  cmp -s "$ROOT/etc/systemd/system/$u" "$HERE/../../app/init/$u" || fail "$u가 다름"
+done
+expect_called "systemctl enable --now orbit-analysis.socket"
+expect_file /etc/orbit-analysis/claude-token "$CTOK"
+has_mode "$ROOT/etc/orbit-analysis/claude-token" 600 || fail "토큰 파일이 0600이 아님"
+for f in CLAUDE.md settings.json; do
+  cmp -s "$ROOT/home/orbit-analysis/.claude/$f" "$HERE/../../analysis/$f" || fail "Claude Code $f가 다름"
+  has_mode "$ROOT/home/orbit-analysis/.claude/$f" 644 || fail "$f가 0644가 아님"
+done
+expect_out "Claude 분석 호출: 건너뜀 — Claude Code 없음(분석 계정에 사람이 설치) — Claude Code 없음, 인증 무인 실행 토큰"
+expect_out "[ok] /etc/orbit-analysis/claude-token 읽기 → 거부"
+expect_out "[ok] 분석 소켓(분석 호출 시작) → 거부"
+expect_out "[ok] Claude Code 설정 파일 쓰기 → 거부"
+expect_out "[ok] /home/orbit-analysis/.claude/settings.json 설치본과 같음 → 같음"
+cmp -s "$ROOT/usr/local/share/orbit-analysis/settings.json" "$HERE/../../analysis/settings.json" || fail "설치본이 다름"
+! grep -qs analysis-socket "$ROOT$E/runserver.env" || fail "Claude가 없는데 -analysis-socket을 붙임"
 expect_no_secret
 
 CASE="6 분석: astra 강제 명령이 붙으면 설치됨, 다시 실행하면 묻지 않음"
@@ -466,7 +490,41 @@ expect_rc 0
 expect_out "모두 채워져 있음"
 expect_not_called "useradd"
 expect_not_called "visudo"
+expect_not_called "systemctl enable --now orbit-analysis.socket"
+expect_not_called "systemctl restart orbit-analysis.socket"
 expect_no_out "조회 래퍼 astra 키 만듦"
+
+CASE="6 분석: 사람이 분석 계정에 Claude Code를 설치하면 다음 실행에 -analysis-socket을 붙임"
+mkdir -p "$ROOT/home/orbit-analysis/.local/bin"
+printf '#!/bin/sh\necho 2.1.400\n' >"$ROOT/home/orbit-analysis/.local/bin/claude"
+chmod +x "$ROOT/home/orbit-analysis/.local/bin/claude"
+run "" status
+expect_out "Claude 분석 호출: 건너뜀 — -analysis-socket 없음(다시 실행하면 붙음) — Claude Code 설치됨(2.1.400 (Claude Code)), 인증 무인 실행 토큰"
+run ""
+expect_rc 0
+grep -q -- "-analysis-socket /run/orbit-analysis.sock" "$ROOT$E/runserver.env" || fail "-analysis-socket을 붙이지 않음"
+expect_called "systemctl restart orbit-runserver"
+expect_out "Claude 분석 호출: 켜짐 (-analysis-socket)"
+expect_out "분석 계정의 조회 래퍼 조회"
+
+CASE="6 분석: 구독 로그인만 있으면 토큰을 묻지 않음"
+: >"$ROOT/etc/orbit-analysis/claude-token"
+echo '{"claudeAiOauth":{}}' >"$ROOT/home/orbit-analysis/.claude/.credentials.json"
+run ""
+expect_rc 0
+expect_out "모두 채워져 있음"
+expect_out "인증 구독 로그인(~/.claude)"
+rm -f "$ROOT/home/orbit-analysis/.claude/.credentials.json"
+run "" status
+expect_out "Claude 분석 호출: 건너뜀 — Claude 인증 없음"
+
+CASE="6 분석: 분석 계정이 ~/.claude 설정을 바꿔 넣으면 다름, 다시 실행하면 되돌림"
+echo '{"permissions":{"allow":["Bash"]}}' >"$ROOT/home/orbit-analysis/.claude/settings.json"
+run "" status
+expect_out "[다름] /home/orbit-analysis/.claude/settings.json 설치본과 같음"
+run ""
+expect_rc 0
+cmp -s "$ROOT/home/orbit-analysis/.claude/settings.json" "$HERE/../../analysis/settings.json" || fail "설정을 되돌리지 않음"
 
 CASE="6 분석: 분석 계정이 docker 그룹이면 빼고, 쓰기 폴더 권한을 맞추고, 자격증명이 읽히면 다름"
 echo "orbit-analysis orbit-runserver docker" >"$ST/groups-orbit-analysis"
@@ -478,6 +536,7 @@ expect_out "분석 쓰기 폴더 $ROOT/var/lib/orbit-runserver/plans/claude 권�
 has_mode "$ROOT/var/lib/orbit-runserver/plans/claude" 2770 || fail "손으로 만든 계획 폴더 권한을 맞추지 않음"
 expect_out "[다름] /etc/orbit-loadtest/vault-secret-id 읽기 — 기대: 거부 / 실제: 읽힘"
 expect_out "[다름] 실행 서버 API 소켓(작업 넣기) — 기대: 거부 / 실제: 붙음"
+expect_out "[다름] /etc/orbit-analysis/claude-token 읽기 — 기대: 거부 / 실제: 읽힘"
 rm -f "$ST/leak"
 
 CASE="6 분석: 켜지 않으면 건너뜀, dry-run은 바꾸지 않음"

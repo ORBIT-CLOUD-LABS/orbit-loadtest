@@ -35,6 +35,21 @@ ANALYSIS_USER=orbit-analysis
 # 분석 계정이 쓸 수 있는 폴더(실행 서버 작업 폴더 아래, 실행 서버 그룹 2770). #108이 이 경로를 그대로 쓴다.
 # 분석 결과(RUN_ID별), 상시 시험 계획(schedule.json standing.claudeDir), 목록 추가 요청, 복구 요청.
 ANALYSIS_DIRS="analysis plans/claude requests/catalog requests/recovery"
+# 분석 호출(#108): 실행 서버가 소켓으로 분석 계정 유닛을 띄워 Claude Code를 부른다(app/init/orbit-analysis*).
+ANALYSIS_BIN=$R/usr/local/bin/orbit-analysis
+ANALYSIS_UNITS="orbit-analysis.socket orbit-analysis@.service"
+ANALYSIS_SOCKET=/run/orbit-analysis.sock
+# 무인 실행 토큰(claude setup-token). root 0600, 유닛 LoadCredential로만 넘긴다.
+ANALYSIS_ETC=$R/etc/orbit-analysis
+CLAUDE_TOKEN=$ANALYSIS_ETC/claude-token
+# 분석 계정 Claude Code: 사람이 설치한 실행 파일(공식 설치 스크립트 위치), 지침·설정(analysis/)
+ANALYSIS_HOME=$R/home/orbit-analysis
+CLAUDE_BIN=$ANALYSIS_HOME/.local/bin/claude
+CLAUDE_DIR=$ANALYSIS_HOME/.claude
+CLAUDE_FILES="CLAUDE.md settings.json"
+# 지침·설정 설치본(root 소유). 분석 계정은 ~/.claude 폴더 주인이라 그 안 파일을 바꿔 넣을 수 있으므로,
+# 분석 실행기가 부를 때마다 ~/.claude의 파일을 이것과 대조한다(orbit-analysis -reference 기본값).
+ANALYSIS_SHARE=$R/usr/local/share/orbit-analysis
 # 실행 서버 자격증명을 새로 쓰면 남기는 표시. systemd는 LoadCredential 파일을 서비스가 뜰 때만 복사하므로
 # install이 이 표시를 보고 다시 시작한다.
 CREDS_CHANGED=$ETC/.credentials-changed
@@ -56,6 +71,8 @@ CLUSTERS="ota-main ota-sub cdn-main cdn-sub"
 VIP_PAIRS="fw rp-core rp-ota rp-cdn"
 
 DRY=0
+# analysis_call_why가 채우는 이유(실행 서버가 아직 분석을 부르지 못하는 이유)
+why_call=''
 say() { printf '%s\n' "$*"; }
 die() {
   printf '멈춤: %s\n' "$*" >&2
@@ -223,6 +240,8 @@ cmd_needs() {
     if [ "$es" = 1 ] || [ -n "$(query_get elasticsearch.username)" ]; then
       [ -n "$(query_get elasticsearch.password)" ] || say query-es-password
     fi
+    # 구독 로그인(~/.claude)으로 돌리는 io에는 묻지 않는다
+    claude_authed || say claude-token
   fi
   [ "$optional" = 1 ] || return 0
   for f in vault-secret-id cdn-edge-token discord-webhook-url; do
@@ -266,6 +285,12 @@ cmd_write_secret() {
       [ -n "$(query_get "$key")" ] && { say "  $name: 이미 있어 그대로 둠"; return 0; }
       printf '%s' "$value" | query_set "$key"
       say "  $name 씀 ($QUERY_CONFIG, $QUERY_USER 0600)"
+      ;;
+    claude-token)
+      filled "$CLAUDE_TOKEN" && { say "  claude-token: 이미 있어 그대로 둠"; return 0; }
+      [ -d "$ANALYSIS_ETC" ] || mkd 0700 root:root "$ANALYSIS_ETC"
+      printf '%s' "$value" | write_new 0600 root:root "$CLAUDE_TOKEN"
+      say "  claude-token 씀 ($CLAUDE_TOKEN, root 0600)"
       ;;
     watchdog-webhook)
       case $value in https://discord.com/api/webhooks/*/slack) die "알림 감시 웹훅 끝에 /slack을 붙이지 않습니다 (watchdog/README.md)" ;; esac
@@ -474,6 +499,8 @@ install_analysis() {
     fi
   done
 
+  install_analysis_call "$src"
+
   if [ "$DRY" = 1 ]; then
     say "  (dry-run) 조회 래퍼 설정 주소 채우기, 래퍼 astra 키 확인"
     return 0
@@ -504,6 +531,73 @@ install_analysis() {
   else
     say "  설치됨"
   fi
+}
+
+# install_analysis_call <묶음 폴더>: 실행 서버가 분석 계정 Claude를 부르는 길(#108). 실행기, 소켓·유닛,
+# 무인 실행 토큰 파일(빈 파일), 분석 계정 Claude Code 지침·설정(root 0644, 분석 계정이 바꾸지 못함).
+# Claude Code 설치와 인증은 사람이 한다(docs/io-setup.md "Claude Code 설치와 인증").
+install_analysis_call() {
+  local src=$1 u f changed=0
+  if [ -e "$src/orbit-analysis" ] && ! cmp -s "$src/orbit-analysis" "$ANALYSIS_BIN"; then
+    act "분석 실행기 설치 ($ANALYSIS_BIN)" put 0755 root:root "$src/orbit-analysis" "$ANALYSIS_BIN"
+  fi
+  [ -d "$ANALYSIS_ETC" ] || act "$ANALYSIS_ETC 만들기 (root 0700)" mkd 0700 root:root "$ANALYSIS_ETC"
+  [ -e "$CLAUDE_TOKEN" ] || act "빈 claude-token 만들기 (root 0600, 분석 유닛이 읽음)" put 0600 root:root /dev/null "$CLAUDE_TOKEN"
+  for u in $ANALYSIS_UNITS; do
+    if [ -e "$src/$u" ] && ! cmp -s "$src/$u" "$SYSTEMD/$u"; then
+      act "unit 설치 ($SYSTEMD/$u)" put 0644 root:root "$src/$u" "$SYSTEMD/$u"
+      changed=1
+    fi
+  done
+  [ "$changed" = 0 ] || act "systemctl daemon-reload" systemctl daemon-reload
+  if ! systemctl is-enabled --quiet orbit-analysis.socket || ! systemctl is-active --quiet orbit-analysis.socket; then
+    act "분석 소켓 켜기 ($ANALYSIS_SOCKET, 실행 서버만 붙음)" systemctl enable --now orbit-analysis.socket
+  elif [ "$changed" = 1 ]; then
+    act "분석 소켓 다시 시작" systemctl restart orbit-analysis.socket
+  fi
+  [ -d "$CLAUDE_DIR" ] || act "$CLAUDE_DIR 만들기 ($ANALYSIS_USER 0700)" mkd 0700 "$ANALYSIS_USER:$ANALYSIS_USER" "$CLAUDE_DIR"
+  [ -d "$ANALYSIS_SHARE" ] || act "$ANALYSIS_SHARE 만들기 (root 0755, 설치본)" mkd 0755 root:root "$ANALYSIS_SHARE"
+  for f in $CLAUDE_FILES; do
+    [ -e "$src/claude-$f" ] || continue
+    if ! cmp -s "$src/claude-$f" "$ANALYSIS_SHARE/$f"; then
+      act "Claude Code $f 설치본 ($ANALYSIS_SHARE/$f, root 0644)" put 0644 root:root "$src/claude-$f" "$ANALYSIS_SHARE/$f"
+    fi
+    if ! cmp -s "$src/claude-$f" "$CLAUDE_DIR/$f"; then
+      act "Claude Code $f 설치 ($CLAUDE_DIR/$f, root 0644)" put 0644 root:root "$src/claude-$f" "$CLAUDE_DIR/$f"
+    fi
+  done
+}
+
+# claude_authed: 분석 계정 Claude Code 인증이 있는지(무인 실행 토큰 또는 구독 로그인). 파일만 본다
+claude_authed() { filled "$CLAUDE_TOKEN" || [ -s "$CLAUDE_DIR/.credentials.json" ]; }
+
+# analysis_call_why: 실행 서버가 아직 분석을 부르지 못하는 이유를 why_call에 둔다(비면 부를 수 있음). 읽기만 한다
+analysis_call_why() {
+  why_call=''
+  [ -x "$ANALYSIS_BIN" ] || why_call="${why_call:+$why_call, }분석 실행기 없음(--analysis)"
+  systemctl is-active --quiet orbit-analysis.socket || why_call="${why_call:+$why_call, }분석 소켓 꺼짐"
+  [ -x "$CLAUDE_BIN" ] || why_call="${why_call:+$why_call, }Claude Code 없음(분석 계정에 사람이 설치)"
+  claude_authed || why_call="${why_call:+$why_call, }Claude 인증 없음(claude setup-token 토큰 또는 구독 로그인)"
+  return 0
+}
+
+# claude_state: 분석 계정 Claude Code 설치(버전)·인증을 읽기만 해서 한 줄로
+claude_state() {
+  local v auth
+  if [ -x "$CLAUDE_BIN" ]; then
+    v=$(runuser -u "$ANALYSIS_USER" -- "$CLAUDE_BIN" --version </dev/null 2>/dev/null | head -n 1)
+    v="설치됨(${v:-버전 못 읽음})"
+  else
+    v="없음"
+  fi
+  if filled "$CLAUDE_TOKEN"; then
+    auth="무인 실행 토큰"
+  elif [ -s "$CLAUDE_DIR/.credentials.json" ]; then
+    auth="구독 로그인(~/.claude)"
+  else
+    auth="없음"
+  fi
+  printf 'Claude Code %s, 인증 %s' "$v" "$auth"
 }
 
 # analysis_reasons: 조회 래퍼로 아직 못 하는 조회와 이유를 부른 쪽의 why에 덧붙인다(astra는 실제로 붙어 본다)
@@ -552,6 +646,16 @@ analysis_isolation() {
     expect_allowed "${DATA#"$R"}/$d 쓰기" test -w "$DATA/$d"
   done
   expect_denied "orbit-query kubectl delete" 실행됨 sudo -n -u "$QUERY_USER" /usr/local/bin/orbit-query kubectl delete pod x
+  expect_denied "${CLAUDE_TOKEN#"$R"} 읽기" 읽힘 test -r "$CLAUDE_TOKEN"
+  expect_denied "분석 소켓(분석 호출 시작)" 붙음 test -w "$ANALYSIS_SOCKET"
+  expect_denied "Claude Code 설정 파일 쓰기" 됨 test -w "$CLAUDE_DIR/settings.json"
+  for f in $CLAUDE_FILES; do
+    if cmp -s "$CLAUDE_DIR/$f" "$ANALYSIS_SHARE/$f"; then
+      isolation "${CLAUDE_DIR#"$R"}/$f 설치본과 같음" 같음 같음
+    else
+      isolation "${CLAUDE_DIR#"$R"}/$f 설치본과 같음" 같음 "다름(다르면 분석을 부르지 않음, install.sh로 다시 설치)"
+    fi
+  done
 }
 
 # install [--bundle <폴더>] [--fault-host <주소>] [--vault-role-id <id>]
@@ -614,6 +718,10 @@ cmd_install() {
     fi
   fi
   [ ! -e "$ETC/schedule.json" ] || [ -n "$(arg_value -schedule-file)" ] || new="$new -schedule-file $ETC/schedule.json"
+  # 6 분석 호출: 분석 소켓이 켜져 있고 분석 계정 Claude Code가 설치·인증됐을 때만(소켓은 6 분석이 켠다)
+  if [ -z "$(arg_value -analysis-socket)" ] && analysis_call_why && [ -z "$why_call" ]; then
+    new="$new -analysis-socket $ANALYSIS_SOCKET"
+  fi
   [ ! -e "$ETC/criteria.json" ] || [ -n "$(arg_value -criteria-file)" ] || new="$new -criteria-file $ETC/criteria.json"
   new=${new# }
   local restart=0
@@ -820,6 +928,14 @@ cmd_status() {
     why=''
     analysis_reasons
     if [ -z "$why" ]; then say "  6 분석(orbit-query): 설치됨"; s6=1; else say "  6 분석(orbit-query): 설치됨, 조회 일부 못 함 — $why"; fi
+    analysis_call_why
+    if [ -n "$(arg_value -analysis-socket)" ] && [ -z "$why_call" ]; then
+      say "    Claude 분석 호출: 켜짐 (-analysis-socket) — $(claude_state)"
+    elif [ -z "$why_call" ]; then
+      say "    Claude 분석 호출: 건너뜀 — -analysis-socket 없음(다시 실행하면 붙음) — $(claude_state)"
+    else
+      say "    Claude 분석 호출: 건너뜀 — $why_call — $(claude_state)"
+    fi
   else
     say "  6 분석(orbit-query): 건너뜀 — 켜지 않음(--analysis)"
   fi

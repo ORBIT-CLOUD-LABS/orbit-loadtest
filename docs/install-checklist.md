@@ -42,7 +42,7 @@
 
 ### 이 저장소의 열린 이슈
 
-- [ ] #108 Claude 분석 호출. 연결 전에는 상시 회차가 휴지 안에 잔잔해지지 않으면 복구를 고르지 못해 상시 시험이 멈춘다 (#132, #138)
+- [x] #108 Claude 분석 호출. io에 Claude Code 설치·인증(아래 3절 9번)이 끝나기 전에는 상시 회차가 휴지 안에 잔잔해지지 않으면 복구를 고르지 못해 상시 시험이 멈춘다 (#132, #138)
 
 ## 2. io·astra 계정과 자격증명 파일
 
@@ -68,6 +68,8 @@
 | 분석 계정 `orbit-analysis` | io, 홈 `/home/orbit-analysis`, `orbit-runserver` 그룹 | `docker` 그룹 아님. 쓰기는 분석 결과·계획·목록 추가 요청·복구 요청 폴더(`/var/lib/orbit-runserver/{analysis,plans/claude,requests/catalog,requests/recovery}`, 2770)만 | [분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query) |
 | `orbit-query` 시스템 계정·설정 | `/etc/orbit-query/config.json` (orbit-query 0600, 같은 폴더에 astra 키·호스트 키·ES CA) | Grafana Viewer 토큰, ES 읽기 계정 | [자격증명 위치와 다시 발급](io-setup.md#자격증명-위치와-다시-발급) |
 | 분석 계정 sudoers | `/etc/sudoers.d/orbit-query` (0440) | 래퍼 명령 하나만 | [분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query) |
+| Claude 무인 실행 토큰 | `/etc/orbit-analysis/claude-token` (root 0600, 분석 유닛 `LoadCredential`) | 팀 공용 claude.ai 구독 계정의 `claude setup-token`(1년). 비면 분석 계정 구독 로그인을 씀 | [Claude Code 설치와 인증](io-setup.md#claude-code-설치와-인증-사람이-함) |
+| 분석 호출 소켓·유닛 | `/etc/systemd/system/orbit-analysis.socket`·`orbit-analysis@.service`, `/usr/local/bin/orbit-analysis` | 소켓은 orbit-runserver 0600 | [실행 서버가 분석 계정을 부르는 길](io-setup.md#실행-서버가-분석-계정을-부르는-길-108) |
 | astra `orbit-query` 계정과 `authorized_keys` | astra `/var/lib/orbit-query/.ssh/authorized_keys` | `restrict,from=,command="/usr/local/sbin/orbit-query-astra.sh io"` | [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령) |
 
 ## 3. 설치 순서
@@ -88,6 +90,7 @@
 7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드"). API 판 2(소켓) 실행 서버에는 #107 뒤 앱만 붙는다. 앱이 SSH로 들어가는 계정은 `docker` 그룹이어야 한다
 8. [ ] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io))
 9. [ ] 분석 계정·조회 래퍼: 1절 자격증명 발급 → `install.sh --analysis` → astra 강제 명령 등록 → 다시 실행 ([분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query))
+   - [ ] Claude 분석 호출: 구독 계정 모델 개선 허용 끄기 → 분석 계정에 Claude Code 설치 → `claude setup-token` 토큰을 `install.sh --analysis`에 입력 → 다시 실행해 `status`에 `Claude 분석 호출: 켜짐` ([Claude Code 설치와 인증](io-setup.md#claude-code-설치와-인증-사람이-함)) (#108)
 10. [ ] 일정: `schedule.json`·`fleet-layout.json`·기준 시험·계획 폴더 → `-schedule-file` ([일정](io-setup.md#일정)). 잔잔함 기준·안전 한도는 기준 시험 뒤 정하므로 마지막에 한다
 
 `runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 한 줄에 이어 적는다. 같은 변수가 두 번 있으면 마지막 줄만 쓰인다.
@@ -162,6 +165,17 @@
 - [ ] 분석 계정으로 파드 삭제(`kubectl delete`, 래퍼 거부), VM 종료(장애 키 읽기 거부), Vault 서명(secret id 읽기 거부), 실행 서버에 작업 넣기(소켓 거부)가 모두 거부된다 ([확인](io-setup.md#확인-1)) (#107)
 - [ ] 실행 서버가 남긴 회차 보고서를 분석 계정이 읽고, 분석 쓰기 폴더 4개에만 쓸 수 있다 (#107)
 - [ ] 반납(12/28) 때 [폐기](io-setup.md#폐기-반납-1228) 절차로 자격증명을 모두 지운다 (#107)
+
+### Claude 분석 (#108)
+
+상시 시험 계획 하나를 사람 계획 폴더에 넣고 일정을 켜서 본다.
+
+- [ ] 회차가 끝나면 사람 없이 `analysis/<RUN_ID>/analysis.md`(절 5개, 수치마다 근거)·`summary.json`이 생기고, Discord에 `[일정] 분석: …`이 오며, `combinations.md`에 한 줄이 더해진다 (#108)
+- [ ] `analysis-log/<RUN_ID>-analyze-1.jsonl`의 `Bash` 명령이 모두 `sudo -u orbit-query /usr/local/bin/orbit-query …`이고 바꾸는 명령이 없다 (#108)
+- [ ] `plans/claude/`에 다음 계획 파일이 생기고, 실행 서버가 검사해 다음 회차를 시작한다(걸리면 `rejected/`와 Discord) (#108)
+- [ ] 토큰 파일을 비우고 구독 로그인도 없게 해 회차를 끝내면 두 번 부른 뒤 상시 시험만 멈추고 Discord에 `Claude 분석 호출 실패`가 오며, 기준 시험은 계속 돈다. 토큰을 되돌리고 계획 파일을 두면 이어 간다 (#108)
+- [ ] 분석 계정 tmux에서 `claude`를 띄워 `docker ps`·`curl`·쓰기 폴더 밖 쓰기를 시키면 묻지 않고 거부된다 (#108)
+- [ ] 실환경 Claude Code 버전에서 `--setting-sources user`로도 `~/.claude/CLAUDE.md` 지침이 읽힌다(분석 문서 절이 지침대로 나오면 됨) (#108)
 
 ### 실행 서버 (#102, #113)
 
@@ -238,6 +252,7 @@
 | 합격 기준(복구 시간, 오류율, 응답 시간 p95·p99, 유실 건수) | io `/etc/orbit-loadtest/criteria.json` (`-criteria-file`) | 빠진 항목은 판정 보류 (#136) |
 | 잔잔함 기준(파드 수 최소, VIP 제자리, DB 연결 평소 수준 등) | `schedule.json`의 `settle` | 형식은 `app/internal/schedule/testdata/schedule.json`(값은 예시) (#138) |
 | 안전 한도(차량 수, 장애 길이, 펌웨어 크기, 동시 캠페인 수, `phases` 등) | `schedule.json`의 `limits` | 정하지 않은 한도는 넘은 것으로 봐서 회차를 시작하지 않음 (#122, #138) |
+| Claude 목록 추가 하루 상한 | `schedule.json`의 `standing.maxCatalogAddsPerDay`(요청 폴더 `standing.catalogRequestDir`, 목록 파일 `catalogFile` 필요) | 0이면 목록 추가 요청을 모두 거부 (#108) |
 | 휴지·제한 시간·묶음 전환 대기, 상시 시험 연속 상한·신규 줄이기 값 | `schedule.json`의 `restMinutes`·`roundTimeoutMinutes`·`fleetSwitchMinutes`, `standing.maxConsecutive`·`trialVehicles`·`trialFaultSeconds` | 휴지 기본 10분 (#128, #138) |
 | 차량 묶음 구성(차종 안 HW 버전·공장·시작 버전, 띄우기 설정) | io `/etc/orbit-loadtest/fleet-layout.json` (`layoutFile`), 형식은 `app/internal/fleetlayout/testdata/layout.json` | (#128) |
 | 차종 5개 묶음의 차종 이름(SONATA·AVANTE·GRANDEUR·TUCSON·CASPER 400대씩), 장애 길이 범위(60~300초) | `app/internal/catalog/seed.json` (임시값) | 정해지면 `seed.json`만 고침 (#122) |
