@@ -17,6 +17,9 @@ import (
 type Snapshot struct {
 	// VIP는 쌍마다 VIP 주인이다(orbit_vip_owner가 1인 줄의 label). 주인이 없으면 "없음"이다.
 	VIP map[string]string `json:"vip,omitempty"`
+	// VIPNodes는 쌍마다 orbit_vip_owner 줄(0이든 1이든)이 읽힌 노드다(정렬됨). Prometheus가 노드의
+	// node_exporter를 직접 수집하므로 수집에 실패하면 그 줄이 바로 사라진다. 줄이 읽히면 살아 있는 노드다.
+	VIPNodes map[string][]string `json:"vipNodes,omitempty"`
 	// Pods는 Deployment마다 준비된 파드 수다(kube_deployment_status_replicas_available).
 	Pods map[string]float64 `json:"pods,omitempty"`
 }
@@ -24,11 +27,16 @@ type Snapshot struct {
 // Empty는 읽은 신호가 하나도 없는지다.
 func (s Snapshot) Empty() bool { return len(s.VIP) == 0 && len(s.Pods) == 0 }
 
-// Changed는 base(넣기 전)와 비교해 장애가 보이는지다. VIP 주인이 바뀌었거나 파드가 줄었으면 참이다.
+// Changed는 base(넣기 전)와 비교해 장애가 보이는지다. VIP 주인이 바뀌었거나, 넣기 전에 읽힌 쌍의 노드가
+// 사라졌거나(VIP를 갖지 않은 노드를 끈 때), 파드가 줄었으면 참이다.
 // 부하로 파드가 늘어나는 것(HPA)은 장애로 보지 않는다. 지금 읽히지 않는 신호(수집 공백)는 비교하지 않는다.
 func (s Snapshot) Changed(base Snapshot) bool {
 	for pair, was := range base.VIP {
-		if now, ok := s.VIP[pair]; ok && now != was {
+		now, ok := s.VIP[pair]
+		if !ok {
+			continue
+		}
+		if now != was || len(s.missingNodes(base, pair)) > 0 {
 			return true
 		}
 	}
@@ -40,16 +48,24 @@ func (s Snapshot) Changed(base Snapshot) bool {
 	return false
 }
 
-// Restored는 base(넣기 전)로 돌아왔는지다. VIP 주인이 같고 파드가 넣기 전 수 이상이면 참이다.
-// 넣기 전에 있던 신호가 지금 읽히지 않으면 돌아오지 않은 것으로 본다.
+// Restored는 base(넣기 전)로 돌아왔는지다. 쌍마다 VIP 주인이 하나이고 넣기 전에 읽힌 노드가 모두 다시
+// 읽히며, 파드가 넣기 전 수 이상이면 참이다. 주인이 넣기 전과 달라도 된다: nopreempt 쌍(fw)은 돌아온
+// 노드가 VIP를 되찾지 않는다. 넣기 전에 있던 신호가 지금 읽히지 않으면 돌아오지 않은 것으로 본다.
 func (s Snapshot) Restored(base Snapshot) bool { return s.diff(base) == "" }
 
-// diff는 base와 다른 점을 한 줄로 적는다. 같으면 빈 문자열이다.
+// diff는 base와 다른 점(원래대로가 아닌 점)을 한 줄로 적는다. 원래대로면 빈 문자열이다.
 func (s Snapshot) diff(base Snapshot) string {
 	var out []string
 	for _, pair := range slices.Sorted(maps.Keys(base.VIP)) {
-		if now, was := s.VIP[pair], base.VIP[pair]; now != was {
+		now, was := s.VIP[pair], base.VIP[pair]
+		// 노드 목록이 없는 기록(#145 전에 남긴 기록)은 노드가 살았는지 몰라, 넣기 전에도 주인이 하나가 아니었으면
+		// 그 상태가 원래대로라 예전처럼 주인이 같아야 한다.
+		sameOwnerOnly := len(base.VIPNodes[pair]) == 0 || !singleOwner(was)
+		if now != was && (sameOwnerOnly || !singleOwner(now)) {
 			out = append(out, fmt.Sprintf("VIP %s 주인 %s → %s", pair, was, orNone(now)))
+		}
+		for _, n := range s.missingNodes(base, pair) {
+			out = append(out, fmt.Sprintf("VIP %s 노드 %s 읽히지 않음", pair, n))
 		}
 	}
 	for _, d := range slices.Sorted(maps.Keys(base.Pods)) {
@@ -59,6 +75,34 @@ func (s Snapshot) diff(base Snapshot) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// vipMoved는 원래대로 돌아왔지만 VIP 주인이 base와 다른 쌍을 적는다(nopreempt 쌍). 없으면 빈 문자열이다.
+// Restored가 참일 때 부른다.
+func (s Snapshot) vipMoved(base Snapshot) string {
+	var out []string
+	for _, pair := range slices.Sorted(maps.Keys(base.VIP)) {
+		if now, was := s.VIP[pair], base.VIP[pair]; now != was {
+			out = append(out, fmt.Sprintf("VIP %s 주인 %s → %s(nopreempt)", pair, was, now))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// missingNodes는 넣기 전에 읽힌 pair 쌍의 노드 가운데 지금 읽히지 않는 노드다.
+func (s Snapshot) missingNodes(base Snapshot, pair string) []string {
+	var out []string
+	for _, n := range base.VIPNodes[pair] {
+		if !slices.Contains(s.VIPNodes[pair], n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// singleOwner는 주인이 하나 읽혔는지다(읽히지 않음·없음·둘 이상이 아님).
+func singleOwner(owner string) bool {
+	return owner != "" && owner != noOwner && !strings.Contains(owner, ownerSep)
 }
 
 func orNone(s string) string {
@@ -103,6 +147,7 @@ func (p PromSignals) Read(ctx context.Context, f faults.InfraFault) (Snapshot, e
 		}
 		if len(res) > 0 {
 			s.VIP = map[string]string{f.Target.Pair: vipOwner(res)}
+			s.VIPNodes = map[string][]string{f.Target.Pair: vipNodes(res)}
 		}
 	}
 	if q := podQuery(f.Target); q != "" {
@@ -120,26 +165,46 @@ func (p PromSignals) Read(ctx context.Context, f faults.InfraFault) (Snapshot, e
 	return s, nil
 }
 
-// vipOwner는 값이 1인 줄의 label(지표 이름·쌍 제외)을 이어 주인 이름으로 쓴다. 둘이면 함께 적는다.
+// noOwner·ownerSep은 주인이 없을 때의 이름과, 주인이 둘 이상일 때 잇는 글자다.
+const (
+	noOwner  = "없음"
+	ownerSep = " + "
+)
+
+// vipOwner는 값이 1인 줄의 노드 이름을 주인 이름으로 쓴다. 둘이면 함께 적는다.
 func vipOwner(res []grafana.PromSample) string {
 	var owners []string
 	for _, r := range res {
-		if r.Value != 1 {
-			continue
+		if r.Value == 1 {
+			owners = append(owners, nodeName(r))
 		}
-		var labels []string
-		for _, k := range slices.Sorted(maps.Keys(r.Metric)) {
-			if k != "__name__" && k != "pair" {
-				labels = append(labels, k+"="+r.Metric[k])
-			}
-		}
-		owners = append(owners, strings.Join(labels, ","))
 	}
 	if len(owners) == 0 {
-		return "없음"
+		return noOwner
 	}
 	slices.Sort(owners)
-	return strings.Join(owners, " + ")
+	return strings.Join(owners, ownerSep)
+}
+
+// vipNodes는 줄이 읽힌 노드 이름이다(정렬됨).
+func vipNodes(res []grafana.PromSample) []string {
+	nodes := make([]string, 0, len(res))
+	for _, r := range res {
+		nodes = append(nodes, nodeName(r))
+	}
+	slices.Sort(nodes)
+	return slices.Compact(nodes)
+}
+
+// nodeName은 줄의 label(지표 이름·쌍 제외)을 이어 노드 이름으로 쓴다.
+func nodeName(r grafana.PromSample) string {
+	var labels []string
+	for _, k := range slices.Sorted(maps.Keys(r.Metric)) {
+		if k != "__name__" && k != "pair" {
+			labels = append(labels, k+"="+r.Metric[k])
+		}
+	}
+	return strings.Join(labels, ",")
 }
 
 // workloadDeployments는 워크로드 대상의 Deployment 이름 조건이다(장애 스크립트 workload_deployments와 같다).

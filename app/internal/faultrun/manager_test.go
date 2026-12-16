@@ -42,6 +42,9 @@ type world struct {
 	recoverErr   error
 	calls        []string
 	neverRestore bool
+	nopreempt    bool
+	// preemptDelay는 rp-cdn-1이 돌아온 뒤 VIP를 되찾기까지 읽는 횟수다(preempt 쌍).
+	preemptDelay int
 }
 
 func (w *world) StartInfra(_ context.Context, f faults.InfraFault) (string, error) {
@@ -66,19 +69,24 @@ func (w *world) RecoverInfra(_ context.Context, f faults.InfraFault) (string, er
 	return "ok " + f.Recovery.ID, nil
 }
 
+// Read는 rp-cdn-1을 끈 쌍이다. 넣으면 rp-cdn-1 줄이 사라지고 VIP가 rp-cdn-2로 간다. 복구하면 rp-cdn-1이
+// 돌아오고, nopreempt가 아니면 VIP도 되찾는다. neverRestore면 rp-cdn-1이 돌아오지 않는다.
 func (w *world) Read(context.Context, faults.InfraFault) (Snapshot, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	owner := "rp-cdn-1"
+	owner, nodes := "rp-cdn-1", []string{"rp-cdn-1", "rp-cdn-2"}
 	if w.injected {
-		owner = "rp-cdn-2"
+		owner, nodes = "rp-cdn-2", []string{"rp-cdn-2"}
 	}
 	if w.recovered && !w.neverRestore {
 		if w.reads++; w.reads > w.restoreAfter {
-			owner = "rp-cdn-1"
+			nodes = []string{"rp-cdn-1", "rp-cdn-2"}
+			if !w.nopreempt && w.reads > w.restoreAfter+w.preemptDelay {
+				owner = "rp-cdn-1"
+			}
 		}
 	}
-	return Snapshot{VIP: map[string]string{"rp-cdn": owner}}, nil
+	return Snapshot{VIP: map[string]string{"rp-cdn": owner}, VIPNodes: map[string][]string{"rp-cdn": nodes}}, nil
 }
 
 func (w *world) Calls() []string {
@@ -114,7 +122,7 @@ func newManager(t *testing.T, w *world, p *pins) *Manager {
 	t.Helper()
 	m := &Manager{
 		Injector: w, Signals: w, Pin: p.Pin, RunID: func() int64 { return 7 },
-		Dir: t.TempDir(), Poll: time.Millisecond, Settle: 5 * time.Second,
+		Dir: t.TempDir(), Poll: time.Millisecond, Settle: 5 * time.Second, Hold: time.Second,
 		Now: (&clock{now: time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)}).Now,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -164,6 +172,7 @@ func TestInjectRecoversAfterDurationAndPinsEachStep(t *testing.T) {
 	assert.Equal(t, pinned{"CDN", "인프라 장애 감지됨 VM 강제 종료 rp-cdn-1 60초 (회차 7)", rec.Detected}, got[1])
 	assert.Equal(t, pinned{"CDN", "인프라 복구 시작 VM 강제 종료 rp-cdn-1 60초 (회차 7)", rec.RecoveryStarted}, got[2])
 	assert.Equal(t, pinned{"CDN", "인프라 복구 끝 VM 강제 종료 rp-cdn-1 60초 (회차 7)", rec.Recovered}, got[3])
+	assert.Empty(t, rec.Note, "주인이 돌아온 쌍은 비고가 없다")
 
 	sheet := m.Sheet(time.Time{}, time.Time{})
 	require.Len(t, sheet, 1)
@@ -177,6 +186,35 @@ func TestInjectRecoversAfterDurationAndPinsEachStep(t *testing.T) {
 	var saved []Record
 	require.NoError(t, json.Unmarshal(b, &saved))
 	assert.Equal(t, StateDone, saved[0].State)
+}
+
+func TestNopreemptPairRecoversWithMovedOwner(t *testing.T) {
+	w, p := &world{restoreAfter: 2, nopreempt: true}, &pins{}
+	m := newManager(t, w, p)
+
+	rec, err := m.Inject(context.Background(), vmOff(t, 60), "tester")
+	require.NoError(t, err)
+	rec = wait(t, m, rec.ID)
+	require.Equal(t, StateDone, rec.State, rec.Error)
+	assert.Equal(t, "VIP rp-cdn 주인 rp-cdn-1 → rp-cdn-2(nopreempt)", rec.Note)
+	assert.Equal(t, rec.Note, rec.Sheet().Note)
+	got := p.All()
+	assert.Equal(t, pinned{"CDN", "인프라 복구 끝 VM 강제 종료 rp-cdn-1 60초 (회차 7) · VIP rp-cdn 주인 rp-cdn-1 → rp-cdn-2(nopreempt)", rec.Recovered}, got[len(got)-1])
+	assert.Nil(t, m.Status().Blocked, "다음 장애를 막지 않는다")
+}
+
+func TestPreemptPairWaitsForOwnerToReturn(t *testing.T) {
+	w, p := &world{restoreAfter: 2, preemptDelay: 5}, &pins{}
+	m := newManager(t, w, p)
+	m.Hold = time.Hour // 주인이 바뀐 채로는 끝내지 않는다
+
+	rec, err := m.Inject(context.Background(), vmOff(t, 60), "tester")
+	require.NoError(t, err)
+	rec = wait(t, m, rec.ID)
+	require.Equal(t, StateDone, rec.State, rec.Error)
+	assert.Empty(t, rec.Note, "노드가 돌아온 직후 잠시 남은 주인은 nopreempt로 적지 않는다")
+	got := p.All()
+	assert.Equal(t, "인프라 복구 끝 VM 강제 종료 rp-cdn-1 60초 (회차 7)", got[len(got)-1].text)
 }
 
 func TestRecoveryFailureBlocksNextFault(t *testing.T) {
@@ -218,7 +256,7 @@ func TestNotRestoredInTimeFailsAndDismissUnblocks(t *testing.T) {
 	require.NoError(t, err)
 	rec = wait(t, m, rec.ID)
 	assert.Equal(t, StateFailed, rec.State)
-	assert.Contains(t, rec.Error, "원래대로 돌아오지 않음: VIP rp-cdn 주인 rp-cdn-1 → rp-cdn-2")
+	assert.Contains(t, rec.Error, "원래대로 돌아오지 않음: VIP rp-cdn 노드 rp-cdn-1 읽히지 않음")
 	assert.True(t, rec.Recovered.IsZero())
 	assert.Contains(t, rec.Sheet().Note, "원래대로 돌아오지 않음")
 

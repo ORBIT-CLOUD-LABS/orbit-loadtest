@@ -183,7 +183,8 @@
 - [ ] 회차가 끝나면 `faults.csv`·`faults.md`가 나오고, 그 시각이 Grafana 핀 4개와 같다 (#137)
 - [ ] `orbit_vip_owner`의 `pair` label 값이 catalog 쌍 이름(`fw`, `rp-core`, `rp-ota`, `rp-cdn`)과 같다 (#137)
 - [ ] `kube_deployment_status_replicas_available`의 `cluster` label이 `ota-main` 같은 이름이다 (#137)
-- [ ] VM 장애 뒤 VIP 주인이 넣기 전으로 돌아온다. rp 쪽 keepalived가 nopreempt면 10분 뒤 복구 실패로 막히므로 확인한다 (#137)
+- [ ] fw-1 VM 60초 종료 장애 뒤 VIP가 fw-2에 남아도(nopreempt) 복구 끝으로 기록되고, 핀·기록지 비고에 `VIP fw 주인 … → …(nopreempt)`가 남으며 다음 장애를 막지 않는다 (#145)
+- [ ] fw·rp 노드 하나를 끄면 그 노드의 `orbit_vip_owner` 줄이 Prometheus 즉시 조회에서 바로 사라진다(직접 수집의 staleness). 돌아오지 않으면 10분 뒤 복구 실패로 남는다 (#145)
 
 ### 일정과 안전장치 (#105)
 
