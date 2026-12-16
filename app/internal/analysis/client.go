@@ -32,11 +32,15 @@ type Client struct {
 }
 
 // Call은 req로 Claude를 부르고 check로 결과 파일을 검사한다. 부르기나 검사가 실패하면 한 번 더 부른다.
+// 다시 부르기 전에 discard(nil이 아니면)로 실패한 회가 남긴 파일을 치운다(두 회가 쓴 계획이 함께 남지 않게).
 // 허용 밖 도구 사용(ErrViolation)과 ctx 끝은 다시 부르지 않는다. 부를 때마다 Claude 기록을
 // Dirs.Logs()/<RUN_ID>-<mode>-<회>.jsonl에 남긴다.
-func (c Client) Call(ctx context.Context, req Request, check func() error) error {
+func (c Client) Call(ctx context.Context, req Request, check func() error, discard func()) error {
 	var errs []error
 	for i := 1; i <= Attempts; i++ {
+		if i > 1 && discard != nil {
+			discard()
+		}
 		log := filepath.Join(c.Dirs.Logs(), fmt.Sprintf("%s-%s-%d.jsonl", req.RunID, req.Mode, i))
 		err := c.once(ctx, req, log)
 		if err == nil {

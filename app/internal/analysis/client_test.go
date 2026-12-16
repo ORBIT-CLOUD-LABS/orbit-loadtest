@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -98,7 +99,10 @@ func TestAnalyzeWritesRowAndKeepsTranscript(t *testing.T) {
 func TestAnalyzeCallsAgainOnceWhenResultIsMissing(t *testing.T) {
 	u := &fakeUnit{}
 	c := startUnit(t, u)
+	writeFile(t, filepath.Join(c.Dirs.Plans(), "human-left.json"), "{}")
 	u.answer = func(n int, req Request) string {
+		// 두 회 모두 계획을 쓴다. 첫 회는 분석 문서 없이 끝난다.
+		writeFile(t, filepath.Join(c.Dirs.Plans(), fmt.Sprintf("next-%d.json", n)), "{}")
 		if n == 2 {
 			writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), AnalysisFile), goodDoc)
 			writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), SummaryFile), goodSummary)
@@ -109,6 +113,9 @@ func TestAnalyzeCallsAgainOnceWhenResultIsMissing(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, u.requests, 2)
 	assert.FileExists(t, filepath.Join(c.Dirs.Logs(), runID+"-analyze-2.jsonl"))
+	assert.FileExists(t, filepath.Join(c.Dirs.Plans(), "rejected", "next-1.json"), "실패한 회가 쓴 계획은 치운다")
+	assert.FileExists(t, filepath.Join(c.Dirs.Plans(), "next-2.json"))
+	assert.FileExists(t, filepath.Join(c.Dirs.Plans(), "human-left.json"), "부르기 전에 있던 계획은 그대로 둔다")
 	table, err := os.ReadFile(c.Dirs.Table())
 	require.NoError(t, err)
 	assert.Contains(t, string(table), "보고서 없음")
@@ -143,13 +150,13 @@ func TestAnalyzeDoesNotRetryViolation(t *testing.T) {
 
 func TestCallFailsWithoutSocketAndStopsAtTimeout(t *testing.T) {
 	c := Client{Socket: filepath.Join(t.TempDir(), "없음.sock"), Dirs: Dirs{Data: t.TempDir()}}
-	err := c.Call(context.Background(), Request{Mode: ModeAnalyze, RunID: runID, JobID: 12}, func() error { return nil })
+	err := c.Call(context.Background(), Request{Mode: ModeAnalyze, RunID: runID, JobID: 12}, func() error { return nil }, nil)
 	assert.ErrorContains(t, err, "분석 소켓")
 
 	u := &fakeUnit{answer: func(int, Request) string { time.Sleep(time.Second); return okEnd }}
 	c = startUnit(t, u)
 	c.timeout = func(Mode) time.Duration { return 100 * time.Millisecond }
-	err = c.Call(context.Background(), Request{Mode: ModeAnalyze, RunID: runID, JobID: 12}, func() error { return nil })
+	err = c.Call(context.Background(), Request{Mode: ModeAnalyze, RunID: runID, JobID: 12}, func() error { return nil }, nil)
 	assert.ErrorContains(t, err, "끝나지 않음")
 }
 

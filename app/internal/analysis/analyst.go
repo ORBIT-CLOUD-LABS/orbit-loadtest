@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/recovery"
@@ -32,10 +33,19 @@ func (a Analyst) Analyze(ctx context.Context, r Round) (Summary, error) {
 	dirs := a.Client.Dirs
 	req := Request{Mode: ModeAnalyze, RunID: r.RunID, JobID: r.JobID}
 	var sum Summary
+	// 부르기 전에 있던 계획·요청은 그대로 두고, 실패한 회가 새로 쓴 것만 다시 부르기 전에 rejected로 옮긴다.
+	before := jsonFiles(dirs.Plans(), dirs.CatalogRequests())
+	discard := func() {
+		for _, path := range jsonFiles(dirs.Plans(), dirs.CatalogRequests()) {
+			if !slices.Contains(before, path) {
+				_ = moveAside(path, "rejected")
+			}
+		}
+	}
 	err := a.Client.Call(ctx, req, func() (err error) {
 		sum, err = LoadResult(dirs.Result(r.RunID))
 		return err
-	})
+	}, discard)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -74,7 +84,7 @@ func (a Advisor) Advise(ctx context.Context, s recovery.Situation) (recovery.Sub
 	err = a.Client.Call(ctx, req, func() (err error) {
 		sub, err = recovery.Load(path, catalog.AuthorClaude)
 		return err
-	})
+	}, func() { _ = moveAside(path, "rejected") })
 	if err != nil {
 		return recovery.Submission{}, err
 	}
@@ -82,6 +92,20 @@ func (a Advisor) Advise(ctx context.Context, s recovery.Situation) (recovery.Sub
 		return recovery.Submission{}, fmt.Errorf("읽은 복구 요청 옮기기: %w", err)
 	}
 	return sub, nil
+}
+
+// jsonFiles는 폴더들 바로 아래 .json 파일 경로다. 읽지 못한 폴더는 건너뛴다.
+func jsonFiles(dirs ...string) []string {
+	var out []string
+	for _, d := range dirs {
+		entries, _ := os.ReadDir(d)
+		for _, e := range entries {
+			if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
+				out = append(out, filepath.Join(d, e.Name()))
+			}
+		}
+	}
+	return out
 }
 
 // moveAside는 파일을 같은 폴더 안 sub 폴더로 옮긴다.
