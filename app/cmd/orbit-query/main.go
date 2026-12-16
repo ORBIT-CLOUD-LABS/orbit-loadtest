@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"time"
@@ -46,7 +47,7 @@ func run(args []string) int {
 	defer stop()
 	out, err := query.Runner{Config: cfg}.Run(ctx, req)
 	if len(out) > 0 {
-		fmt.Fprint(os.Stdout, filter.String(string(out)))
+		_, _ = io.WriteString(os.Stdout, filter.String(string(out)))
 	}
 	if err != nil {
 		if errors.Is(err, query.ErrNotAllowed) {

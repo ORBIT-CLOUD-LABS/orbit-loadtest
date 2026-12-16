@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
 )
 
 // ErrNotAllowed는 허용 목록 밖의 조회다.
@@ -91,8 +93,10 @@ func parseFlags(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
-// prometheusPath는 Prometheus 데이터 소스 프록시 경로다. uid는 Grafana provisioning에서 정한 값이다.
-const prometheusPath = "/api/datasources/proxy/uid/prometheus/api/v1/"
+// prometheusPath는 Prometheus 데이터 소스 프록시 경로다.
+const prometheusPath = "/api/datasources/proxy/uid/" + grafana.PrometheusUID + "/api/v1/"
+
+func unixText(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }
 
 func parseProm(args []string, now time.Time) (Request, error) {
 	if len(args) == 0 {
@@ -112,7 +116,7 @@ func parseProm(args []string, now time.Time) (Request, error) {
 			if err != nil {
 				return Request{}, err
 			}
-			q.Set("time", strconv.FormatInt(t.Unix(), 10))
+			q.Set("time", unixText(t))
 		}
 	case "range":
 		endpoint = "query_range"
@@ -133,8 +137,8 @@ func parseProm(args []string, now time.Time) (Request, error) {
 		if !s.Before(e) || *step <= 0 {
 			return Request{}, fmt.Errorf("%w: start는 end보다 앞이고 step은 0보다 커야 합니다", ErrNotAllowed)
 		}
-		q.Set("start", strconv.FormatInt(s.Unix(), 10))
-		q.Set("end", strconv.FormatInt(e.Unix(), 10))
+		q.Set("start", unixText(s))
+		q.Set("end", unixText(e))
 		q.Set("step", strconv.FormatFloat(step.Seconds(), 'f', -1, 64))
 	default:
 		return Request{}, fmt.Errorf("%w: prom %q", ErrNotAllowed, args[0])
@@ -274,13 +278,13 @@ func parseJournal(args []string, now time.Time) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	remote := []string{"journalctl", "-u", fs.Arg(0), "--no-pager", "-o", "short-iso", "-n", strconv.Itoa(*lines), "--since", "@" + strconv.FormatInt(s.Unix(), 10)}
+	remote := []string{"journalctl", "-u", fs.Arg(0), "--no-pager", "-o", "short-iso", "-n", strconv.Itoa(*lines), "--since", "@" + unixText(s)}
 	if *until != "" {
 		u, err := parseTime(*until, now)
 		if err != nil {
 			return Request{}, err
 		}
-		remote = append(remote, "--until", "@"+strconv.FormatInt(u.Unix(), 10))
+		remote = append(remote, "--until", "@"+unixText(u))
 	}
 	return Request{Kind: KindAstra, Remote: remote}, nil
 }
