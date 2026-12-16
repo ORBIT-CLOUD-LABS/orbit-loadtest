@@ -1,6 +1,6 @@
 # 분석 계정 Claude Code (#108)
 
-io 분석 계정(`orbit-analysis`)이 회차 결과를 분석할 때 쓰는 Claude Code 지침과 설정이다. 설치 스크립트(`deploy/io/install.sh --analysis`)가 분석 계정 홈에 root 소유 0644로 둔다. 분석 계정 권한·폴더는 [io 준비](../docs/io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query).
+io 분석 계정(`orbit-analysis`)이 회차 결과를 분석할 때 쓰는 Claude Code 지침과 설정이다. 설치 스크립트(`deploy/io/install.sh --analysis`)가 분석 계정 홈에 root 소유 0644로 두고, 설치본을 `/usr/local/share/orbit-analysis/`(root)에도 둔다. 분석 계정은 `~/.claude` 폴더 주인이라 파일을 바꿔 넣을 수 있으므로, 분석 실행기가 부를 때마다 설치본과 대조해 다르면 부르지 않는다. 분석 계정 권한·폴더는 [io 준비](../docs/io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query).
 
 | 파일 | io 위치 | 내용 |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ orbit-runserver ◀──────────────────┘ ana
 
 - 실행 서버는 `NoNewPrivileges=true`라 sudo로 분석 계정이 될 수 없다. 실행 서버 계정만 붙는 소켓(`app/init/orbit-analysis.socket`, 0600)과 분석 계정 유닛(`app/init/orbit-analysis@.service`)으로 부른다. 실행 서버가 할 수 있는 것은 요청 한 줄(일, RUN_ID, 작업 번호, 복구 상황)을 보내는 것뿐이고, 명령·인자·제한 시간은 유닛과 `app/cmd/orbit-analysis`에 고정이다.
 - `claude -p --output-format stream-json --verbose --permission-mode dontAsk --setting-sources user --max-turns <N>`. 작업 폴더는 `/var/lib/orbit-runserver/analysis/<RUN_ID>/`이고, 설정은 사용자 설정(이 `settings.json`)만 읽는다.
-- 제한 시간: 회차 분석 30분, 복구 고르기 10분(`orbit-analysis`가 Claude 프로세스 그룹을 끝냄), 유닛 `RuntimeMaxSec=40min`. 실패하거나 결과 파일 검사에 걸리면 실행 서버가 한 번 더 부른다.
+- 제한 시간: 회차 분석 30분, 복구 고르기 10분(`orbit-analysis`가 Claude 프로세스 그룹을 끝냄), 유닛 `RuntimeMaxSec=40min`. 실행 서버가 연결을 끊어도(재시작 등) 바로 끝낸다. 실패하거나 결과 파일 검사에 걸리면 실행 서버가 10초 쉰 뒤 한 번 더 부르고, 그 전에 실패한 회가 새로 쓴 계획·목록 추가 요청은 `rejected/`로 옮긴다.
 - 실행 서버는 기록의 도구 사용을 다시 본다(`internal/analysis` `Transcript.Violations`). 권한 설정이 막은 시도는 빼고, 실행된 것 가운데 조회 래퍼 밖 `Bash`, 쓰기 폴더 밖 `Write`·`Edit`, 그 밖의 도구가 하나라도 있으면 그 분석을 버리고 상시 시험을 멈춘다(다시 부르지 않음). 기록은 분석 계정이 쓰지 못하는 `/var/lib/orbit-runserver/analysis-log/`에 남는다.
 
 ## 사람이 볼 때

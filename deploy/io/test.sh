@@ -474,7 +474,9 @@ done
 expect_out "Claude 분석 호출: 건너뜀 — Claude Code 없음(분석 계정에 사람이 설치) — Claude Code 없음, 인증 무인 실행 토큰"
 expect_out "[ok] /etc/orbit-analysis/claude-token 읽기 → 거부"
 expect_out "[ok] 분석 소켓(분석 호출 시작) → 거부"
-expect_out "[ok] Claude Code 설정 바꾸기 → 거부"
+expect_out "[ok] Claude Code 설정 파일 쓰기 → 거부"
+expect_out "[ok] /home/orbit-analysis/.claude/settings.json 설치본과 같음 → 같음"
+cmp -s "$ROOT/usr/local/share/orbit-analysis/settings.json" "$HERE/../../analysis/settings.json" || fail "설치본이 다름"
 ! grep -qs analysis-socket "$ROOT$E/runserver.env" || fail "Claude가 없는데 -analysis-socket을 붙임"
 expect_no_secret
 
@@ -515,6 +517,14 @@ expect_out "인증 구독 로그인(~/.claude)"
 rm -f "$ROOT/home/orbit-analysis/.claude/.credentials.json"
 run "" status
 expect_out "Claude 분석 호출: 건너뜀 — Claude 인증 없음"
+
+CASE="6 분석: 분석 계정이 ~/.claude 설정을 바꿔 넣으면 다름, 다시 실행하면 되돌림"
+echo '{"permissions":{"allow":["Bash"]}}' >"$ROOT/home/orbit-analysis/.claude/settings.json"
+run "" status
+expect_out "[다름] /home/orbit-analysis/.claude/settings.json 설치본과 같음"
+run ""
+expect_rc 0
+cmp -s "$ROOT/home/orbit-analysis/.claude/settings.json" "$HERE/../../analysis/settings.json" || fail "설정을 되돌리지 않음"
 
 CASE="6 분석: 분석 계정이 docker 그룹이면 빼고, 쓰기 폴더 권한을 맞추고, 자격증명이 읽히면 다름"
 echo "orbit-analysis orbit-runserver docker" >"$ST/groups-orbit-analysis"

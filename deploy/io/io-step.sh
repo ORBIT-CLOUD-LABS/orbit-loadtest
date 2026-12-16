@@ -47,6 +47,9 @@ ANALYSIS_HOME=$R/home/orbit-analysis
 CLAUDE_BIN=$ANALYSIS_HOME/.local/bin/claude
 CLAUDE_DIR=$ANALYSIS_HOME/.claude
 CLAUDE_FILES="CLAUDE.md settings.json"
+# 지침·설정 설치본(root 소유). 분석 계정은 ~/.claude 폴더 주인이라 그 안 파일을 바꿔 넣을 수 있으므로,
+# 분석 실행기가 부를 때마다 ~/.claude의 파일을 이것과 대조한다(orbit-analysis -reference 기본값).
+ANALYSIS_SHARE=$R/usr/local/share/orbit-analysis
 # 실행 서버 자격증명을 새로 쓰면 남기는 표시. systemd는 LoadCredential 파일을 서비스가 뜰 때만 복사하므로
 # install이 이 표시를 보고 다시 시작한다.
 CREDS_CHANGED=$ETC/.credentials-changed
@@ -553,8 +556,13 @@ install_analysis_call() {
     act "분석 소켓 다시 시작" systemctl restart orbit-analysis.socket
   fi
   [ -d "$CLAUDE_DIR" ] || act "$CLAUDE_DIR 만들기 ($ANALYSIS_USER 0700)" mkd 0700 "$ANALYSIS_USER:$ANALYSIS_USER" "$CLAUDE_DIR"
+  [ -d "$ANALYSIS_SHARE" ] || act "$ANALYSIS_SHARE 만들기 (root 0755, 설치본)" mkd 0755 root:root "$ANALYSIS_SHARE"
   for f in $CLAUDE_FILES; do
-    if [ -e "$src/claude-$f" ] && ! cmp -s "$src/claude-$f" "$CLAUDE_DIR/$f"; then
+    [ -e "$src/claude-$f" ] || continue
+    if ! cmp -s "$src/claude-$f" "$ANALYSIS_SHARE/$f"; then
+      act "Claude Code $f 설치본 ($ANALYSIS_SHARE/$f, root 0644)" put 0644 root:root "$src/claude-$f" "$ANALYSIS_SHARE/$f"
+    fi
+    if ! cmp -s "$src/claude-$f" "$CLAUDE_DIR/$f"; then
       act "Claude Code $f 설치 ($CLAUDE_DIR/$f, root 0644)" put 0644 root:root "$src/claude-$f" "$CLAUDE_DIR/$f"
     fi
   done
@@ -640,7 +648,14 @@ analysis_isolation() {
   expect_denied "orbit-query kubectl delete" 실행됨 sudo -n -u "$QUERY_USER" /usr/local/bin/orbit-query kubectl delete pod x
   expect_denied "${CLAUDE_TOKEN#"$R"} 읽기" 읽힘 test -r "$CLAUDE_TOKEN"
   expect_denied "분석 소켓(분석 호출 시작)" 붙음 test -w "$ANALYSIS_SOCKET"
-  expect_denied "Claude Code 설정 바꾸기" 바뀜 test -w "$CLAUDE_DIR/settings.json"
+  expect_denied "Claude Code 설정 파일 쓰기" 됨 test -w "$CLAUDE_DIR/settings.json"
+  for f in $CLAUDE_FILES; do
+    if cmp -s "$CLAUDE_DIR/$f" "$ANALYSIS_SHARE/$f"; then
+      isolation "${CLAUDE_DIR#"$R"}/$f 설치본과 같음" 같음 같음
+    else
+      isolation "${CLAUDE_DIR#"$R"}/$f 설치본과 같음" 같음 "다름(다르면 분석을 부르지 않음, install.sh로 다시 설치)"
+    fi
+  done
 }
 
 # install [--bundle <폴더>] [--fault-host <주소>] [--vault-role-id <id>]

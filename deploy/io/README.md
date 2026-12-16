@@ -51,7 +51,8 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | `sudo -u orbit-query orbit-query kubectl delete pod x` | 거부 |
 | Claude 무인 실행 토큰 `/etc/orbit-analysis/claude-token` 읽기 | 거부 |
 | 분석 소켓 `/run/orbit-analysis.sock`(분석 호출 시작) | 거부 |
-| Claude Code 설정 `~/.claude/settings.json` 바꾸기 | 거부 |
+| Claude Code 설정 `~/.claude/settings.json` 쓰기 | 거부 |
+| `~/.claude/CLAUDE.md`·`settings.json`이 설치본(`/usr/local/share/orbit-analysis/`)과 같음 | 같음(다르면 분석 실행기가 부르지 않음. 다시 실행하면 되돌림) |
 
 `runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 플래그를 더하기만 하고 지우지 않는다. 손으로 넣은 플래그는 그대로 남는다.
 

@@ -367,7 +367,7 @@ io에서 시험 결과를 분석하는 계정(Claude Code, #108)은 지표·로�
 | 차량 컨테이너 조작 | `docker` 그룹 아님. `/etc/orbit-loadtest`(root:docker 0750)도 열지 못함 |
 | 래퍼 자격증명 읽기, 래퍼 계정으로 다른 명령 | `/etc/orbit-query`(orbit-query 0700), sudoers는 `/usr/local/bin/orbit-query` 하나 |
 | 분석 호출을 스스로 시작하기, Claude 무인 실행 토큰 읽기 | 분석 소켓 `/run/orbit-analysis.sock`(orbit-runserver 0600), 토큰 `/etc/orbit-analysis/claude-token`(root 0600, 유닛 `LoadCredential`로만 넘김) |
-| Claude Code 권한 넓히기 | `~/.claude/settings.json`·`CLAUDE.md`는 root 0644. Claude Code 설정이 그 밖의 셸·쓰기·웹 요청을 묻지 않고 거부하고, 실행 서버가 도구 사용 기록을 다시 검사한다 |
+| Claude Code 권한 넓히기 | `~/.claude/settings.json`·`CLAUDE.md`는 root 0644이고, 분석 실행기가 부를 때마다 설치본(`/usr/local/share/orbit-analysis/`, root)과 대조해 다르면 부르지 않는다(폴더 주인이라 파일을 바꿔 넣을 수는 있으므로). Claude Code 설정이 그 밖의 셸·쓰기·웹 요청을 묻지 않고 거부하고, 실행 서버가 도구 사용 기록을 다시 검사한다 |
 
 `deploy/io/install.sh <io> status`의 "분석 계정 권한 점검"이 위를 분석 계정으로 실제로 해 보고 `[ok]`·`[다름]`으로 보인다(읽기·연결만 함).
 
@@ -448,7 +448,7 @@ sudo visudo -cf /etc/sudoers.d/orbit-query
 
 #### 분석 호출 설치
 
-`install.sh --analysis`의 6 분석 단계가 실행기·소켓·유닛, 빈 토큰 파일, 분석 계정 `~/.claude/CLAUDE.md`·`settings.json`(root 0644)을 두고 소켓을 켠다. 비어 있으면 무인 실행 토큰을 숨긴 입력으로 묻는다(Enter로 건너뜀). 분석 계정에 Claude Code가 있고 인증(토큰 또는 구독 로그인)이 있으면 실행 서버에 `-analysis-socket /run/orbit-analysis.sock`을 붙이고 다시 시작한다. `status`의 6 분석 아래 `Claude 분석 호출` 줄이 설치·인증 상태를 읽기만 해서 보인다.
+`install.sh --analysis`의 6 분석 단계가 실행기·소켓·유닛, 빈 토큰 파일, 분석 계정 `~/.claude/CLAUDE.md`·`settings.json`(root 0644)과 그 설치본(`/usr/local/share/orbit-analysis/`)을 두고 소켓을 켠다. 비어 있으면 무인 실행 토큰을 숨긴 입력으로 묻는다(Enter로 건너뜀). 분석 계정에 Claude Code가 있고 인증(토큰 또는 구독 로그인)이 있으면 실행 서버에 `-analysis-socket /run/orbit-analysis.sock`을 붙이고 다시 시작한다. `status`의 6 분석 아래 `Claude 분석 호출` 줄이 설치·인증 상태를 읽기만 해서 보인다.
 
 #### Claude Code 설치와 인증 (사람이 함)
 
@@ -507,7 +507,7 @@ ls /var/lib/orbit-runserver/analysis/<RUN_ID>/ /var/lib/orbit-runserver/analysis
 ```bash
 sudo systemctl disable --now orbit-analysis.socket
 sudo rm -f /etc/systemd/system/orbit-analysis.socket '/etc/systemd/system/orbit-analysis@.service' /usr/local/bin/orbit-analysis
-sudo rm -rf /etc/orbit-analysis
+sudo rm -rf /etc/orbit-analysis /usr/local/share/orbit-analysis
 sudo systemctl daemon-reload
 sudo rm -f /etc/sudoers.d/orbit-query /usr/local/bin/orbit-query
 sudo rm -rf /etc/orbit-query
