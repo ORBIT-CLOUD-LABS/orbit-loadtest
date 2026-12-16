@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/redact"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
@@ -129,11 +130,13 @@ func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, s
 		now = e.Deps.Now
 	}
 	md, csv, err := ScenarioReport(ctx, e.Fleet, st, e.GrafanaURL, now())
+	// 보고서는 분석 계정(Claude)에게도 넘기므로 비밀값을 가리고 사설 IP를 VM 이름으로 바꿔 남긴다.
+	f := redact.Default()
 	if err == nil {
-		err = run.WriteFile(ReportFile, []byte(md))
+		err = run.WriteFile(ReportFile, []byte(f.String(md)))
 	}
 	if err == nil {
-		err = run.WriteFile(ReportCSVFile, []byte(csv))
+		err = run.WriteFile(ReportCSVFile, []byte(f.String(csv)))
 	}
 	if err != nil {
 		return fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)

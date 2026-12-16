@@ -115,7 +115,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 서비스 | `orbit-runserver` (systemd, 비정상 종료 시 5초 뒤 다시 시작) |
 | 계정 | `orbit-runserver` (시스템 계정, `docker` 그룹은 unit의 `SupplementaryGroups`로 받음) |
 | API | `127.0.0.1:8740` (io 로컬 주소에만 엶, 인증 없음. 바깥에서는 SSH 터널) |
-| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, `report.md`, `report.csv`) |
+| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, `report.md`, `report.csv`). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다 |
 | 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token` (root 0600, systemd가 서비스에만 넘김) |
 
 ### 설치
