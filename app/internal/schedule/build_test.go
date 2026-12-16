@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -132,4 +133,52 @@ func TestLimitProblems(t *testing.T) {
 	s := r.job.Scenario
 	s.Phases[1].Start = scenario.StartRule{Mode: scenario.StartOverlap, OverlapPercent: 50}
 	assert.Equal(t, 2, campaignsAtOnce(s))
+}
+
+// withTemplateFaults는 testdata의 틀 file을 장애를 더해 새 폴더에 쓰고 그 폴더를 돌려준다.
+func withTemplateFaults(t *testing.T, file string, add func(*scenario.Scenario)) string {
+	t.Helper()
+	s, err := scenario.Load(filepath.Join("testdata/scenarios", file))
+	require.NoError(t, err)
+	add(&s)
+	dir := t.TempDir()
+	require.NoError(t, scenario.Save(filepath.Join(dir, file), s))
+	return dir
+}
+
+// 상시 시험의 장애는 계획으로만 넣는다. 틀에 시나리오 장애가 있으면 계획 장애와 한 회차에 겹칠 수 있어 거부한다.
+func TestStandingRoundRefusesTemplateFaults(t *testing.T) {
+	c, cat, l := fixtures(t)
+	c.Standing.ScenarioDir = withTemplateFaults(t, "scenario-canary-phased.scenario", func(s *scenario.Scenario) {
+		s.Phases[0].Faults = []catalog.Step{scenario.NewFault("infra.vm-nic-down", "rp-ota-1", 5, 60)}
+	})
+	_, err := standingRound(c, cat, l, canaryRun(), "p")
+	assert.ErrorContains(t, err, "틀 scenario-canary-phased.scenario에 시나리오 장애가 있습니다")
+}
+
+// 기준 시험 시나리오에 장애(유지 20·35·50분)가 있으면 그대로 작업에 실리고, 장애 자동 복구가 없으면 기준 시험을 끈다.
+func TestBaselineScenarioFaults(t *testing.T) {
+	addFaults := func(s *scenario.Scenario) {
+		s.Steady.Faults = []catalog.Step{
+			scenario.NewFault("infra.service-stop", "rp-cdn-2:nginx", 20, 300),
+			scenario.NewFault("infra.vm-nic-down", "rp-ota-1", 35, 300),
+			scenario.NewFault("infra.deployment-zero", "cdn-sub/edge", 50, 300),
+		}
+	}
+	c, cat, _ := fixtures(t)
+	c.Baseline.Dir = withTemplateFaults(t, "scenario-constant-load.scenario", addFaults)
+	r, err := baselineRound(c, cat, BaselineRound{File: "scenario-constant-load.scenario", Fleet: "fleet-five-models", FirmwareSizeMB: 50})
+	require.NoError(t, err)
+	assert.Len(t, r.job.Scenario.Steady.Faults, 3)
+	assert.Nil(t, r.job.Fault)
+
+	rig := newRig(t)
+	rig.s.Config.Baseline.Dir = c.Baseline.Dir
+	rig.s.Config.Baseline.Rounds = []BaselineRound{{File: "scenario-constant-load.scenario", Fleet: "fleet-five-models", FirmwareSizeMB: 50}}
+	rig.s.Faults = nil
+	require.NoError(t, rig.s.Enable(true, false))
+	rig.step()
+	assert.Empty(t, rig.q.Jobs())
+	assert.Contains(t, rig.last(), runserver.ErrNoFaults.Error())
+	assert.False(t, rig.s.Status().Baseline)
 }

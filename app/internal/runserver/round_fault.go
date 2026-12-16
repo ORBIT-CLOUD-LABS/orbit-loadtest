@@ -44,6 +44,29 @@ var (
 // ErrNoFaults는 장애가 있는 작업인데 장애 넣기·자동 복구가 연결되지 않았을 때다. 넣은 장애를 되돌릴 수 없으므로 시작하지 않는다.
 var ErrNoFaults = errors.New("장애 넣기·자동 복구가 연결되지 않아 장애가 있는 회차를 시작하지 않습니다")
 
+// ErrTwoFaults는 회차 장애(ScenarioJob.Fault)와 시나리오 장애(#101)가 함께 있는 작업이다. 한 회차의 장애는
+// 하나라는 원칙(계획 검사·장애 기록지)을 지키려고 시작하지 않는다. 일정은 상시 시험 틀에 시나리오 장애를 두지 않는다.
+var ErrTwoFaults = errors.New("한 회차에는 장애를 하나만 넣습니다. 회차 장애와 시나리오 장애가 함께 있어 시작하지 않습니다")
+
+// serverStopping은 작업 ctx(Execute가 받은 것)가 서버 종료로 끝났는지다. 작업 취소(runqueue.ErrCanceled)는 아니다.
+// 장애 되돌리기는 작업이 끝나거나 취소돼도 끝까지 기다리고, 서버가 꺼질 때만 기다리지 않는다(다시 뜨면 이어 감).
+func serverStopping(ctx context.Context) bool {
+	return ctx.Err() != nil && !errors.Is(context.Cause(ctx), runqueue.ErrCanceled)
+}
+
+// CheckFaults는 작업의 장애를 넣을 수 있는지 본다. roundFaults·scenarioFaults는 회차 장애(Fault)와 시나리오
+// 장애(#101)를 넣고 되돌릴 곳이 연결됐는지다. 한 회차에는 장애 하나라는 원칙으로 둘이 함께 있으면 ErrTwoFaults다.
+// 실행기와 일정이 같이 쓴다.
+func (j ScenarioJob) CheckFaults(roundFaults, scenarioFaults bool) error {
+	switch {
+	case j.Fault != nil && j.Scenario.HasFaults():
+		return ErrTwoFaults
+	case j.Fault != nil && !roundFaults, j.Scenario.HasFaults() && !scenarioFaults:
+		return ErrNoFaults
+	}
+	return nil
+}
+
 // startFault는 f가 있으면 장애 흐름을 따로 돌리고, 회차가 끝날 때 부를 멈춤 함수를 돌려준다.
 // 멈춤 함수는 장애 흐름에 끝을 알리고 되돌리기가 끝날 때까지 기다린다.
 func (e *ScenarioExecutor) startFault(ctx context.Context, run *runqueue.Run, f *RoundFault, r *scenario.Runner) func() error {
@@ -59,7 +82,7 @@ func (e *ScenarioExecutor) startFault(ctx context.Context, run *runqueue.Run, f 
 	}()
 	return func() error {
 		cause := ErrRoundEnded
-		if ctx.Err() != nil && !errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
+		if serverStopping(ctx) {
 			cause = ErrServerStopping
 		}
 		cancel(cause)

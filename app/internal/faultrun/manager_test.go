@@ -282,7 +282,8 @@ func TestOpenResumesUnfinishedFault(t *testing.T) {
 	w := &world{injected: true}
 	m := &Manager{Injector: w, Signals: w, Dir: dir, Poll: time.Millisecond, Now: (&clock{now: start.Add(2 * time.Minute)}).Now}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// 뒤에서 도는 일이 기록 파일을 다 쓴 뒤에 TempDir을 지우게 끝을 기다린다.
+	t.Cleanup(func() { cancel(); m.wg.Wait() })
 	require.NoError(t, m.Open(ctx))
 
 	rec := wait(t, m, 3)
@@ -304,7 +305,8 @@ func TestRecoveringRejectedByScriptIsTreatedAsRecovered(t *testing.T) {
 	w := &world{recoverErr: exitErr(t, 2)}
 	m := &Manager{Injector: w, Dir: dir, Poll: time.Millisecond}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// 뒤에서 도는 일이 기록 파일을 다 쓴 뒤에 TempDir을 지우게 끝을 기다린다.
+	t.Cleanup(func() { cancel(); m.wg.Wait() })
 	require.NoError(t, m.Open(ctx))
 
 	rec := wait(t, m, 1)
@@ -323,7 +325,7 @@ func TestOpenInjectingRecoversOnlyIfScriptWasCalled(t *testing.T) {
 			w := &world{}
 			m := &Manager{Injector: w, Dir: dir, Poll: time.Millisecond}
 			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			t.Cleanup(func() { cancel(); m.wg.Wait() })
 			require.NoError(t, m.Open(ctx))
 
 			rec := wait(t, m, 1)

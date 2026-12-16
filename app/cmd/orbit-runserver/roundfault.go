@@ -118,15 +118,39 @@ func (r roundFaults) waitRecovered(ctx context.Context, rec faultrun.Record, log
 		}
 	})
 	defer stop()
-	done, err := r.runs.Wait(wctx, rec.ID)
+	done, err := waitDone(wctx, r.runs, rec.ID)
 	if err != nil {
 		return err
 	}
-	if done.State == faultrun.StateFailed {
-		return fmt.Errorf("인프라 장애 #%d %s 복구 실패(다음 장애를 막음): %s", done.ID, done.Label, done.Error)
-	}
 	logf("인프라 장애 #%d %s", done.ID, done.State)
 	return nil
+}
+
+// waitDone은 id 장애가 끝날 때까지 기다린다. 복구에 실패했으면 오류다.
+func waitDone(ctx context.Context, runs faultRuns, id int64) (faultrun.Record, error) {
+	done, err := runs.Wait(ctx, id)
+	if err != nil {
+		return done, err
+	}
+	if done.State == faultrun.StateFailed {
+		return done, fmt.Errorf("인프라 장애 #%d %s 복구 실패(다음 장애를 막음): %s", done.ID, done.Label, done.Error)
+	}
+	return done, nil
+}
+
+// scenarioFaults는 시나리오 장애(#101)를 회차 장애와 같은 자동 복구로 넣고 기다리는 runserver.ScenarioFaults다.
+// 길이 뒤 되돌리기·감지·핀·기록지는 faultrun이 맡는다. 앞 장애가 끝나지 않았거나 막혀 있으면 faultrun이
+// 거부하고(ErrBusy·ErrBlocked) 실행기가 건너뛰어 기록한다.
+type scenarioFaults struct{ runs faultRuns }
+
+func (s scenarioFaults) Inject(ctx context.Context, f faults.InfraFault, owner string) (int64, error) {
+	rec, err := s.runs.Inject(ctx, f, owner)
+	return rec.ID, err
+}
+
+func (s scenarioFaults) Wait(ctx context.Context, id int64) error {
+	_, err := waitDone(ctx, s.runs, id)
+	return err
 }
 
 // faultGate는 일정이 보는 인프라 장애 막힘 상태다.

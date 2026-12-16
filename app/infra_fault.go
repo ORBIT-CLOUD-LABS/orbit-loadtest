@@ -73,20 +73,50 @@ func (a *App) InjectInfraFault(part, target string, durationSec int) (faults.Inf
 	if a.config().UseRunServer {
 		return a.serverInjectInfra(f)
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, time.Duration(durationSec)*time.Second+10*time.Minute)
+	return a.injectInfraDirect(f, "", nil)
+}
+
+// injectInfraDirect는 앱 직접 실행으로 장애를 넣고 핀을 남긴 뒤, 길이가 지나 복구 짝을 부를 때까지 돌아오지 않는다.
+// who는 기록 줄 앞에 붙일 넣은 쪽(비면 붙이지 않음)이다. injected가 있으면 넣었을 때(nil) 또는 넣지 못했을 때(오류)
+// 한 번 부른다.
+func (a *App) injectInfraDirect(f faults.InfraFault, who string, injected func(error)) (faults.InfraResult, error) {
+	if who != "" {
+		who += " · "
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, time.Duration(f.DurationSec)*time.Second+10*time.Minute)
 	defer cancel()
+	called := false
 	res, err := a.injector().InjectInfra(ctx, f, func(out string) {
-		a.infraLog(f.Label()+" 넣음: "+out, false)
+		a.infraLog(who+f.Label()+" 넣음: "+out, false)
 		if _, perr := a.AddPin(faults.PinCategory(f.Target.Pair), "인프라 장애 "+f.Label(), 0); perr != nil {
 			a.infraLog("핀을 남기지 못했습니다: "+perr.Error(), true)
 		}
+		if injected != nil {
+			called = true
+			injected(nil)
+		}
 	})
 	if err != nil {
-		a.infraLog(err.Error(), true)
+		a.infraLog(who+err.Error(), true)
 	} else {
-		a.infraLog(f.Label()+" 되돌림: "+res.RecoveryOutput, false)
+		a.infraLog(who+f.Label()+" 되돌림: "+res.RecoveryOutput, false)
+	}
+	if injected != nil && !called {
+		injected(err)
 	}
 	return res, err
+}
+
+// scenarioFault는 앱 직접 실행에서 시나리오 장애(#101)를 넣는 scenario.Deps.Fault다. 인프라 카드와 같은 경로(#97)로
+// 넣고 핀을 남기면 돌아오고, 길이가 지나 복구 짝을 부르는 것은 뒤에서 이어 간다. 그래서 그동안 앱을 닫으면 복구가
+// 불리지 않는다(인프라 카드와 같음). 앞 장애가 남아 있으면 장애 스크립트가 거부해 오류가 된다.
+// 넣기와 되돌리기는 앱 수명(a.ctx)을 따르므로 실행기의 ctx는 쓰지 않는다.
+func (a *App) scenarioFault(_ context.Context, f faults.InfraFault, owner string) error {
+	done := make(chan error, 1)
+	go func() {
+		_, _ = a.injectInfraDirect(f, owner, func(err error) { done <- err })
+	}()
+	return <-done
 }
 
 // serverInjectInfra는 실행 서버에 장애를 넣는다. 넣은 사람은 이 앱 이름(계정@컴퓨터)으로 남는다.

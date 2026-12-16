@@ -63,6 +63,7 @@ func (a *App) startScenarioRunner() {
 			a.shareScenario(s)
 			return a.store.SaveScenarioRun(s)
 		},
+		Fault: a.scenarioFault,
 	}, saved)
 	go func() {
 		t := time.NewTicker(scenarioTick)

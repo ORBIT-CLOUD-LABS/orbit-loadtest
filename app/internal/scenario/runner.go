@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 )
@@ -35,6 +36,10 @@ type Deps struct {
 	// Log는 실행 기록이 한 줄 붙을 때마다 불린다. State.Log는 최근 200줄만 남으므로 전부 남기려면
 	// 여기서 받는다. 실행기 잠금 안에서 부르므로 실행기를 다시 부르지 않는다. nil이면 부르지 않는다.
 	Log func(LogEntry)
+	// Fault는 시나리오 장애 하나를 넣는다. 넣으면(또는 거부되면) 돌아오고, 길이가 지나면 되돌리는 것은 넣은 쪽이
+	// 맡는다(실행 서버는 faultrun, 앱 직접 실행은 앱). 앞 장애가 끝나지 않았으면 오류를 돌려준다. owner는 기록에
+	// 남길 넣은 쪽이다. nil이면 장애가 있는 시나리오를 시작하지 않는다.
+	Fault func(ctx context.Context, f faults.InfraFault, owner string) error
 }
 
 // 실행기가 보내는 이벤트 이름이다.
@@ -119,6 +124,8 @@ type PhaseState struct {
 	Failed        int64        `json:"failed"`
 	RemindersSent []bool       `json:"remindersSent,omitempty"`
 	PinsSent      []bool       `json:"pinsSent,omitempty"`
+	// FaultsSent는 단계 장애마다 때가 되어 처리했는지(넣었거나 건너뜀)다. 다시 켜도 같은 장애를 다시 넣지 않는다.
+	FaultsSent []bool `json:"faultsSent,omitempty"`
 	// TimedOut은 제한 시간이 지나 끝낸 단계다. 모든 차량이 목표 버전이 된 것은 아니다.
 	TimedOut       bool      `json:"timedOut,omitempty"`
 	LastProgress   int       `json:"lastProgress"`
@@ -207,6 +214,8 @@ type Runner struct {
 	deps Deps
 	mu   sync.Mutex
 	st   State
+	// faults는 넣고 있는 시나리오 장애다(fault_runner.go).
+	faults sync.WaitGroup
 }
 
 // NewRunner는 저장해 둔 상태(없으면 빈 상태)로 실행기를 만든다.
@@ -257,6 +266,9 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	if p := s.Validate(); len(p) > 0 {
 		return fmt.Errorf("시나리오 확인 필요: %s", p[0])
 	}
+	if s.HasFaults() && r.deps.Fault == nil {
+		return errors.New("장애 넣기가 연결되지 않아 장애가 있는 시나리오를 실행하지 않습니다")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.st.Running {
@@ -273,7 +285,7 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 		err = r.startSteady(ctx, now)
 	} else {
 		for i, ph := range s.Phases {
-			r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders)), PinsSent: make([]bool, len(ph.Pins))})
+			r.st.Phases = append(r.st.Phases, PhaseState{Index: i, Version: ph.Version, Status: PhaseWaiting, RemindersSent: make([]bool, len(ph.Reminders)), PinsSent: make([]bool, len(ph.Pins)), FaultsSent: make([]bool, len(ph.Faults))})
 		}
 		err = r.startPhase(ctx, 0)
 	}
@@ -420,14 +432,22 @@ func (r *Runner) Tick(ctx context.Context) {
 	snap, err := r.deps.Snapshot(ctx)
 	if err != nil {
 		r.st.Error = "io 현황 읽기 실패: " + err.Error()
+		// 장애는 io 현황과 관계없이 정한 때에 넣는다. 읽기 실패가 이어져 2분 넘게 밀리면 건너뛰게 되기 때문이다.
+		r.injectFaults(ctx, r.deps.Now())
 		return
 	}
 	r.st.Error = ""
 	now := r.deps.Now()
 	if r.st.Steady != nil {
 		r.tickSteady(ctx, snap, now)
-		return
+	} else {
+		r.tickPhases(ctx, snap, now)
 	}
+	r.injectFaults(ctx, now)
+}
+
+// tickPhases는 단계별 배포의 진행을 세고, 손 작업 알림·핀·자동 일시 중지·다음 단계 시작을 처리한다. r.mu를 잡고 부른다.
+func (r *Runner) tickPhases(ctx context.Context, snap fleet.Snapshot, now time.Time) {
 	s := r.st.Scenario
 	vs := vehiclesOf(s, snap)
 	on := online(vs)

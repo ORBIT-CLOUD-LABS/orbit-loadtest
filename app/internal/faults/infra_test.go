@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
-	"slices"
 	"testing"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
-	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
 // scriptRunner는 받은 스크립트를 남기고, fail에 든 스크립트는 실패로 답한다.
@@ -42,6 +40,7 @@ func TestOptionsComeFromCatalog(t *testing.T) {
 		assert.Equal(t, catalog.PartInfraFault, p.Kind)
 		rec, _ := catalog.FindPart(p.Recovery)
 		assert.Equal(t, rec.Name, k.RecoveryName)
+		assert.Equal(t, p.Recovery, k.Recovery)
 	}
 	assert.Contains(t, ids, "infra.vm-poweroff")
 	assert.Len(t, o.Targets, len(catalog.Targets()))
@@ -193,10 +192,6 @@ func TestPinCategory(t *testing.T) {
 	assert.Equal(t, "CDN", cat("rp-cdn-1"))
 	assert.Equal(t, "CDN", cat("cdn-sub/edge"))
 	assert.Equal(t, "SERVER", cat("ota-main-2:k3s"))
-	// 핀은 모르는 분류를 거부하므로 모든 대상이 핀 분류 안에 들어야 한다
-	for _, tg := range catalog.Targets() {
-		assert.True(t, slices.Contains(scenario.PinCategories, PinCategory(tg.Pair)), tg.Name)
-	}
 }
 
 func TestInfraSSHWithKey(t *testing.T) {
