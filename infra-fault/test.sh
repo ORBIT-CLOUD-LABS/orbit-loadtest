@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# orbit-fault.sh 동작 시험. virsh·ssh·kubectl·logger·flock을 가짜로 바꿔 실제로는 아무것도 건드리지 않는다.
+# 실행: bash infra-fault/test.sh
+set -uo pipefail
+
+SCRIPT=$(cd "$(dirname "$0")" && pwd)/orbit-fault.sh
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+
+# 가짜 명령: 부른 인자를 calls에 적고, 몇 가지 조회에는 정해 둔 답을 준다
+mkdir -p "$WORK/bin"
+for name in virsh ssh kubectl logger flock; do
+  cat >"$WORK/bin/$name" <<EOF
+#!/usr/bin/env bash
+echo "$name \$*" >>"\$FAKE_CALLS"
+[ -e "\$FAKE_FAIL" ] && [ "\$(cat "\$FAKE_FAIL")" = "$name" ] && exit 1
+case "$name \$*" in
+  *" domiflist "*) printf ' Interface  Type     Source   Model    MAC\n-----\n vnet0  bridge  br0  virtio  52:54:00:aa:bb:01\n vnet1  bridge  br-out  virtio  52:54:00:aa:bb:02\n' ;;
+  *" domstate "*) echo "shut off" ;;
+  *" get pods "*) printf 'pod/orbit-server-abc\npod/orbit-server-def\n' ;;
+  *" get deployment/"*) echo 3 ;;
+esac
+exit 0
+EOF
+  chmod +x "$WORK/bin/$name"
+done
+
+reset() {
+  rm -rf "$WORK/state" "$WORK/log"
+  mkdir -p "$WORK/state" "$WORK/log"
+  : >"$WORK/calls"
+  rm -f "$WORK/fail"
+}
+
+# call <명령>: SSH 강제 명령처럼 부른다. 출력은 out, 종료 코드는 rc
+call() {
+  : >"$WORK/calls"
+  out=$(PATH="$WORK/bin:$PATH" FAKE_CALLS="$WORK/calls" FAKE_FAIL="$WORK/fail" \
+    ORBIT_FAULT_STATE_DIR="$WORK/state" ORBIT_FAULT_LOG="$WORK/log/fault.log" ORBIT_FAULT_CONF_DIR=/etc/orbit-fault \
+    SSH_ORIGINAL_COMMAND="$1" SSH_CONNECTION="10.0.0.9 50000 10.0.0.1 22" \
+    bash "$SCRIPT" io 2>&1)
+  rc=$?
+}
+
+fail() { echo "FAIL [$CASE] $*"; FAILS=$((FAILS + 1)); }
+expect_rc() { [ "$rc" = "$1" ] || fail "종료 코드 $rc, 기대 $1. 출력: $out"; }
+expect_called() { grep -qF -- "$1" "$WORK/calls" || fail "부르지 않음: $1. 부른 것: $(cat "$WORK/calls")"; }
+expect_no_action() {
+  if grep -qvE '^(logger|flock) ' "$WORK/calls"; then fail "거부했는데 실행함: $(cat "$WORK/calls")"; fi
+}
+expect_state() { grep -qF -- "$1" "$WORK/state/active" 2>/dev/null || fail "상태에 없음: $1"; }
+expect_no_state() { [ ! -e "$WORK/state/active" ] || fail "상태가 남음: $(cat "$WORK/state/active")"; }
+expect_log() { grep -qF -- "$1" "$WORK/log/fault.log" || fail "기록에 없음: $1. 기록: $(cat "$WORK/log/fault.log")"; }
+
+CASE="서비스 멈춤과 복구"
+reset
+call "infra.service-stop rp-cdn-2:nginx"
+expect_rc 0
+expect_called "ssh -i /etc/orbit-fault/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 orbit-fault@rp-cdn-2 sudo -n systemctl stop nginx"
+expect_called "logger -t orbit-fault -- caller=io from=10.0.0.9"
+expect_state "recovery recovery.service-start"
+expect_log 'caller=io from=10.0.0.9 command="infra.service-stop rp-cdn-2:nginx" result=ok'
+call "status"
+expect_rc 0
+[[ $out == *"target rp-cdn-2:nginx"* ]] || fail "status에 대상이 없음: $out"
+call "infra.vm-poweroff fw-1"
+expect_rc 2
+expect_no_action
+expect_log 'result=rejected detail="풀리지 않은 장애가 있음: infra.service-stop rp-cdn-2:nginx"'
+call "recovery.vm-start rp-cdn-2"
+expect_rc 2
+expect_no_action
+call "recovery.service-start rp-cdn-1:nginx"
+expect_rc 2
+expect_no_action
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+expect_called "orbit-fault@rp-cdn-2 sudo -n systemctl start nginx"
+expect_no_state
+call "status"
+[ "$out" = none ] || fail "status가 none이 아님: $out"
+
+CASE="목록 밖 동작·대상·형식 거부"
+# shellcheck disable=SC2016 # $(id)는 펼치지 않고 그대로 보낸다
+for cmd in "" "bash" "sh -c id" "infra.service-stop rp-cdn-2:nginx; id" 'infra.vm-poweroff $(id)' \
+  "infra.vm-poweroff vault" "infra.vm-poweroff log" "infra.vm-poweroff metric" "infra.vm-poweroff secure" \
+  "infra.vm-poweroff astra" "infra.service-stop astra:nginx" "infra.service-stop rp-cdn-2:ssh" \
+  "infra.vm-poweroff rp-cdn-2:nginx" "infra.service-stop rp-cdn-2" "infra.pod-delete ota-main/postgres" \
+  "infra.vm-reboot fw-1" "recovery.vm-start fw-1" "infra.vm-poweroff fw-1 fw-2" "INFRA.VM-POWEROFF FW-1" \
+  "scp -t /tmp" "infra.vm-poweroff ../fw-1"; do
+  reset
+  call "$cmd"
+  CASE="거부: '$cmd'"
+  expect_rc 2
+  expect_no_action
+  expect_no_state
+  expect_log "result=rejected"
+done
+
+CASE="VM 강제 종료와 켜기 (astra)"
+reset
+call "infra.vm-poweroff fw-1"
+expect_rc 0
+expect_called "virsh -c qemu:///system destroy fw-1"
+call "recovery.vm-start fw-1"
+expect_rc 0
+expect_called "virsh -c qemu:///system start fw-1"
+expect_no_state
+
+CASE="NIC 끊기와 잇기 (다른 물리 호스트)"
+reset
+call "infra.vm-nic-down ota-main-1"
+expect_rc 0
+expect_called "virsh -c qemu+ssh://orbit-fault@sol/system?keyfile=/etc/orbit-fault/id_ed25519 domif-setlink ota-main-1 52:54:00:aa:bb:01 down"
+expect_state "mac 52:54:00:aa:bb:01"
+call "recovery.vm-nic-up ota-main-1"
+expect_rc 0
+expect_called "domif-setlink ota-main-1 52:54:00:aa:bb:01 up"
+expect_no_state
+
+CASE="파드 삭제와 준비 기다리기"
+reset
+call "infra.pod-delete ota-sub/orbit-server"
+expect_rc 0
+expect_called "kubectl --kubeconfig /etc/orbit-fault/kube/orbit-ota-sub.yaml -n ota get pods -l app=orbit-server -o name"
+expect_called "kubectl --kubeconfig /etc/orbit-fault/kube/orbit-ota-sub.yaml -n ota delete pod/orbit-server-abc --grace-period=0 --force --wait=false"
+call "recovery.pod-ready ota-sub/orbit-server"
+expect_rc 0
+expect_called "-n ota rollout status deployment/orbit-server --timeout=300s"
+expect_no_state
+
+CASE="Deployment 0개와 되돌리기"
+reset
+call "infra.deployment-zero cdn-main/edge"
+expect_rc 0
+for d in edge-seoul edge-daejeon edge-busan; do
+  expect_called "kubectl --kubeconfig /etc/orbit-fault/kube/orbit-cdn-main.yaml -n cdn scale deployment/$d --replicas=0"
+  expect_state "replicas $d 3"
+done
+call "recovery.deployment-restore cdn-main/edge"
+expect_rc 0
+for d in edge-seoul edge-daejeon edge-busan; do
+  expect_called "-n cdn scale deployment/$d --replicas=3"
+done
+expect_no_state
+
+CASE="실행 실패하면 상태를 남기고 복구로 푼다"
+reset
+echo ssh >"$WORK/fail"
+call "infra.service-stop fw-2:keepalived"
+expect_rc 1
+expect_state "fault infra.service-stop"
+expect_log 'result=failed'
+call "infra.vm-poweroff fw-1"
+expect_rc 2
+rm -f "$WORK/fail"
+call "recovery.service-start fw-2:keepalived"
+expect_rc 0
+expect_no_state
+
+CASE="list"
+reset
+call "list"
+expect_rc 0
+[[ $out == *"fault infra.service-stop recovery.service-start service"* ]] || fail "list에 장애가 없음: $out"
+[[ $out == *"target ota-main-3:k3s service"* ]] || fail "list에 대상이 없음: $out"
+[[ $out != *vault* ]] || fail "list에 vault가 있음"
+
+if [ "$FAILS" -eq 0 ]; then echo "ok"; else echo "${FAILS}개 실패"; exit 1; fi
