@@ -103,7 +103,7 @@ func TestNewScenarioRunnerWithoutOTAOrGrafana(t *testing.T) {
 		Snapshot: func(context.Context) (fleet.Snapshot, error) { return fleet.Snapshot{}, nil },
 	}, scenario.State{})
 	err := r.Start(context.Background(), "a.scenario", oneModelScenario())
-	assert.ErrorIs(t, err, errNoOTA)
+	assert.ErrorIs(t, err, ErrNoOTAToken)
 }
 
 func TestNewScenarioDepsFromConfig(t *testing.T) {

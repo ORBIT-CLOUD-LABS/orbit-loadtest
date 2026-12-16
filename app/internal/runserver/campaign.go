@@ -92,13 +92,7 @@ func DeleteCampaigns(ctx context.Context, c CampaignAdmin, snapshot SnapshotFunc
 	if err := os.MkdirAll(reportDir, 0o755); err != nil {
 		return CampaignCleanup{}, fmt.Errorf("결과 저장 폴더를 쓸 수 없어 지우지 않았습니다: %w", err)
 	}
-	res, err := cleanupCampaigns(ctx, c, ids, func() (map[int64]InFlight, error) {
-		snap, err := snapshot(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("io 차량 현황 읽기 실패: %w", err)
-		}
-		return InFlightByCampaign(snap.Vehicles), nil
-	}, force)
+	res, err := cleanupCampaigns(ctx, c, ids, snapshot, force)
 	if err != nil {
 		return CampaignCleanup{}, err
 	}
@@ -109,7 +103,7 @@ func DeleteCampaigns(ctx context.Context, c CampaignAdmin, snapshot SnapshotFunc
 	return out, nil
 }
 
-func cleanupCampaigns(ctx context.Context, c CampaignAdmin, ids []int64, inFlight func() (map[int64]InFlight, error), force bool) ([]CampaignDeletion, error) {
+func cleanupCampaigns(ctx context.Context, c CampaignAdmin, ids []int64, snapshot SnapshotFunc, force bool) ([]CampaignDeletion, error) {
 	cs, err := c.Campaigns(ctx, "")
 	if err != nil {
 		return nil, err
@@ -133,7 +127,8 @@ func cleanupCampaigns(ctx context.Context, c CampaignAdmin, ids []int64, inFligh
 		}
 		out = append(out, d)
 	}
-	flights, err := inFlight()
+	// 비활성으로 바꾸기를 모두 끝낸 뒤 io 현황을 읽어, 바꾸는 사이에 시작한 차량도 센다.
+	snap, err := snapshot(ctx)
 	if err != nil {
 		// 이미 비활성으로 바꾼 캠페인이 있을 수 있으므로 결과를 버리지 않고 지우지 않은 이유만 남긴다.
 		for i := range out {
@@ -143,6 +138,7 @@ func cleanupCampaigns(ctx context.Context, c CampaignAdmin, ids []int64, inFligh
 		}
 		return out, nil
 	}
+	flights := InFlightByCampaign(snap.Vehicles)
 	for i := range out {
 		d := &out[i]
 		if d.Error != "" {
@@ -185,7 +181,7 @@ func deleteCampaignError(err error) string {
 }
 
 // writeCampaignStats는 지운 캠페인의 지우기 직전 서버 집계를 dir/campaigns-deleted-<시각>.csv에 쓴다.
-// 앱이 쓰는 파일과 열이 같다. 지운 것이 없으면 쓰지 않고 빈 경로를 돌려준다.
+// 앱이 쓰는 파일과 열이 같다(앱은 같은 초에 다시 쓰면 덮어쓴다). 지운 것이 없으면 쓰지 않고 빈 경로를 돌려준다.
 func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (string, error) {
 	rows := [][]string{{"campaign_id", "name", "status_before", "target_vehicles", "succeeded", "failed", "in_progress", "downloading", "installing", "failure_reasons", "deleted_at"}}
 	for _, d := range ds {
@@ -210,11 +206,20 @@ func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (strin
 	}
 	// 같은 초에 두 번 정리하면 앞 파일을 덮어써 지운 캠페인의 집계를 잃으므로, 있으면 뒤에 번호를 붙인다.
 	base := filepath.Join(dir, "campaigns-deleted-"+now.Format("20060102-150405"))
-	path := base + ".csv"
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	for n := 2; errors.Is(err, os.ErrExist); n++ {
-		path = base + "-" + strconv.Itoa(n) + ".csv"
+	var (
+		path string
+		f    *os.File
+		err  error
+	)
+	for n := 1; ; n++ {
+		path = base + ".csv"
+		if n > 1 {
+			path = base + "-" + strconv.Itoa(n) + ".csv"
+		}
 		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if !errors.Is(err, os.ErrExist) {
+			break
+		}
 	}
 	if err != nil {
 		return "", err

@@ -60,14 +60,14 @@ type ArtifactAdmin interface {
 	RegisterArtifact(ctx context.Context, a ota.NewArtifact) (int64, error)
 }
 
-// 등록 결과 상태다.
+// 펌웨어 등록 결과 상태(Registration.State)다.
 const (
-	Registered = "registered"
-	Skipped    = "skipped"
-	Failed     = "failed"
+	FirmwareRegistered = "registered"
+	FirmwareSkipped    = "skipped"
+	FirmwareFailed     = "failed"
 )
 
-// Registration은 파일 하나의 등록 결과다. State는 Registered, Skipped, Failed다.
+// Registration은 파일 하나의 등록 결과다. State는 FirmwareRegistered, FirmwareSkipped, FirmwareFailed다.
 type Registration struct {
 	Name       string `json:"name"`
 	Model      string `json:"model"`
@@ -96,15 +96,15 @@ func RegisterFirmware(ctx context.Context, c ArtifactAdmin, files []firmware.Fil
 		r := Registration{Name: f.Name, Model: f.Model, Version: f.Version}
 		switch {
 		case have[f.Model+" "+f.Version]:
-			r.State = Skipped
+			r.State = FirmwareSkipped
 		case f.Signature == "" || f.KeyID == "":
-			r.State, r.Error = Failed, "서명이 없습니다. Vault로 서명해 다시 만들어 주십시오"
+			r.State, r.Error = FirmwareFailed, "서명이 없습니다. Vault로 서명해 다시 만들어 주십시오"
 		default:
 			id, err := c.RegisterArtifact(ctx, ota.NewArtifact{Path: f.Path, Model: f.Model, Version: f.Version, SHA256: f.SHA256, KeyID: f.KeyID, Signature: f.Signature})
 			if err != nil {
-				r.State, r.Error = Failed, registerError(err)
+				r.State, r.Error = FirmwareFailed, registerError(err)
 			} else {
-				r.State, r.ArtifactID = Registered, id
+				r.State, r.ArtifactID = FirmwareRegistered, id
 				have[f.Model+" "+f.Version] = true
 			}
 		}

@@ -2,7 +2,6 @@ package runserver
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,7 +26,7 @@ type Annotator interface {
 
 // ScenarioDeps는 실행기를 앱 없이 채우는 데 필요한 것이다.
 type ScenarioDeps struct {
-	// OTA는 관리자 토큰으로 만든 OTA 서버 클라이언트다(Config.OTA). nil이면 서버를 부르는 동작이 실패한다.
+	// OTA는 관리자 토큰으로 만든 OTA 서버 클라이언트다(Config.OTA). nil이면 서버를 부르는 동작이 ErrNoOTAToken으로 실패한다.
 	OTA scenario.OTA
 	// Grafana는 단계 핀을 남길 곳이다(Config.Grafana). nil이면 핀을 남기지 않는다.
 	Grafana Annotator
@@ -54,9 +53,6 @@ func NewScenarioDeps(c Config, snapshot SnapshotFunc) ScenarioDeps {
 	return d
 }
 
-// errNoOTA는 OTA 클라이언트 없이 서버를 부를 때다.
-var errNoOTA = errors.New("OTA 서버 클라이언트가 없습니다(관리자 토큰 확인)")
-
 // NewScenarioRunner는 앱의 Wails 이벤트·키체인 대신 d로 채운 시나리오 실행기다.
 // saved는 이어 갈 실행 상태이고, 처음이면 빈 값이다. 돌리려면 RunScenario를 부른다.
 func NewScenarioRunner(d ScenarioDeps, saved scenario.State) *scenario.Runner {
@@ -67,7 +63,7 @@ func NewScenarioRunner(d ScenarioDeps, saved scenario.State) *scenario.Runner {
 	deps := scenario.Deps{
 		OTA: func() (scenario.OTA, error) {
 			if d.OTA == nil {
-				return nil, errNoOTA
+				return nil, ErrNoOTAToken
 			}
 			return d.OTA, nil
 		},

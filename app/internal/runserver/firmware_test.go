@@ -131,7 +131,7 @@ func TestRegisterFirmware(t *testing.T) {
 	for i, r := range out {
 		states[i] = r.State
 	}
-	assert.Equal(t, []string{Skipped, Registered, Failed, Failed, Skipped}, states)
+	assert.Equal(t, []string{FirmwareSkipped, FirmwareRegistered, FirmwareFailed, FirmwareFailed, FirmwareSkipped}, states)
 	assert.Equal(t, "서명이 없습니다. Vault로 서명해 다시 만들어 주십시오", out[2].Error)
 	assert.Contains(t, out[3].Error, "서명이 맞지 않습니다")
 	assert.Equal(t, []string{"K6-A 2.0.0", "K6-B 1.0.0"}, c.posted)

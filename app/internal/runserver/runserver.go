@@ -53,9 +53,8 @@ func (c Config) Grafana() (grafana.Client, bool) {
 
 // Signer는 Vault 서명 클라이언트다. 처음 서명할 때 로그인한다.
 func (v Vault) Signer() *vaultsign.Client {
-	pat := v.GitHubPAT
 	return &vaultsign.Client{
 		Addr: v.Addr, CACert: v.CACert, TokenFile: v.TokenFile,
-		PAT: func() (string, error) { return pat, nil },
+		PAT: func() (string, error) { return v.GitHubPAT, nil },
 	}
 }
