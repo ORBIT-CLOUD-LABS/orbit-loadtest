@@ -153,9 +153,12 @@ func (s *Server) scheduleOff(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, s.Schedule.Status())
 }
 
-// APIVersion은 이 API의 판 번호다. 요청·응답 모양을 앱이 못 읽게 바꾸면 올린다.
+// APIVersion은 이 API의 판 번호다. 요청·응답 모양이나 붙는 길을 앱이 못 쓰게 바꾸면 올린다.
 // 앱(internal/runclient)은 이 번호가 자기와 같은 서버에만 붙는다.
-const APIVersion = 1
+//
+//	1: io 127.0.0.1:8740 TCP
+//	2: io 유닉스 소켓(/run/orbit-runserver/api.sock, docker 그룹만). 분석 계정이 작업을 넣지 못하게(#107)
+const APIVersion = 2
 
 // Health는 GET /v1/health 응답이다.
 type Health struct {

@@ -129,8 +129,10 @@ done
 printf '#!/usr/bin/env bash\necho %s\n' "$v" >"$out"
 EOF
 stub curl <<'EOF'
-url='' w=0 stdin=0
+url='' w=0 stdin=0 sock='' prev=''
 for a in "$@"; do
+  [ "$prev" = --unix-socket ] && sock=$a
+  prev=$a
   case $a in
     -w) w=1 ;;
     -K | @-) stdin=1 ;;
@@ -142,9 +144,10 @@ ok() { if [ "$w" = 1 ]; then printf '%s' "${1:-200}"; else printf '%s' "${2:-}";
 case $url in
   https://ota.orbit-labs.space/) ok 200 ;;
   https://grafana.orbit-labs.space/api/health) ok 200 ;;
-  http://127.0.0.1:8740/v1/health)
+  http://localhost/v1/health)
+    [ "$sock" = /run/orbit-runserver/api.sock ] || exit 7
     [ -e "$ST/active-orbit-runserver" ] || exit 7
-    echo '{"version":"v1","api":1}' ;;
+    echo '{"version":"v1","api":2}' ;;
   http://192.168.100.107:9093/*)
     [ -e "$ST/am-ok" ] || exit 28
     echo '[{"labels":{"alertname":"Watchdog"}}]' ;;
@@ -220,7 +223,7 @@ expect_called "modprobe sch_netem"
 expect_called "useradd --system --no-create-home --shell /usr/sbin/nologin orbit-runserver"
 expect_called "systemctl restart orbit-runserver"
 expect_called "go build"
-expect_out '/v1/health: {"version":"v1","api":1}'
+expect_out '/v1/health: {"version":"v1","api":2}'
 expect_out "2 실행 서버: 설치됨"
 expect_out "3 알림 감시: 건너뜀 — io → metric VM 9093 접속 안 됨(orbit-infrastructure 방화벽 대기)"
 expect_out "4 인프라 장애: 건너뜀 — astra 주소 없음(--fault-host)"

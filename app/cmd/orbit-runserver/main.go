@@ -1,6 +1,7 @@
 // Command orbit-runserver는 io에 상주하는 부하 시험 실행 서버다. 시나리오 작업을 큐로 받아 하나씩
 // 끝까지 돌리고(핀·자동 일시 중지·다음 단계 포함), 끝나면 보고서를 남긴다. 상태는 -data 폴더에 남겨
-// 다시 떠도 돌던 작업을 이어 간다. API는 로컬 주소에만 열고, 바깥에서는 SSH 터널로 붙는다.
+// 다시 떠도 돌던 작업을 이어 간다. API는 io의 유닉스 소켓에만 열어 소켓 그룹(docker)만 붙고,
+// 바깥에서는 SSH 터널(소켓 전달)로 붙는다.
 // 설치·갱신 절차는 docs/io-setup.md "실행 서버"다.
 package main
 
@@ -10,7 +11,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -39,7 +39,8 @@ var version = "dev"
 const shutdownTimeout = 10 * time.Second
 
 type options struct {
-	listen           string
+	socket           string
+	socketGroup      string
 	dataDir          string
 	otaURL           string
 	otaTokenFile     string
@@ -65,7 +66,8 @@ func parseFlags(args []string) (options, error) {
 	def := store.DefaultConfig()
 	var o options
 	fs := flag.NewFlagSet("orbit-runserver", flag.ContinueOnError)
-	fs.StringVar(&o.listen, "listen", "127.0.0.1:8740", "API 주소. 로컬 주소(127.0.0.1, ::1, localhost)만 받는다")
+	fs.StringVar(&o.socket, "socket", "/run/orbit-runserver/api.sock", "API 유닉스 소켓 경로. 인증이 없어 TCP로는 열지 않는다")
+	fs.StringVar(&o.socketGroup, "socket-group", "docker", "API 소켓 그룹. 이 그룹만 붙는다(실행 서버 계정이 속한 그룹). 비면 실행 서버 계정 그룹")
 	fs.StringVar(&o.dataDir, "data", "/var/lib/orbit-runserver", "작업·실행 상태·보고서를 남기는 폴더")
 	fs.StringVar(&o.otaURL, "ota-url", def.OTAURL, "OTA 서버 주소")
 	fs.StringVar(&o.otaTokenFile, "ota-token-file", "", "OTA 관리자 토큰 파일 (필수)")
@@ -90,8 +92,8 @@ func parseFlags(args []string) (options, error) {
 	if err := fs.Parse(args); err != nil || o.showVersion {
 		return o, err
 	}
-	if err := checkLoopback(o.listen); err != nil {
-		return o, err
+	if o.socket == "" {
+		return o, errors.New("-socket이 필요합니다")
 	}
 	if o.otaTokenFile == "" {
 		return o, errors.New("-ota-token-file이 필요합니다")
@@ -116,21 +118,6 @@ func infraSSH(o options) (faults.InfraSSH, bool, error) {
 		return faults.InfraSSH{}, false, nil
 	}
 	return faults.InfraSSH{Host: o.faultHost, Key: o.faultKeyFile, KnownHosts: filepath.Join(o.dataDir, "orbit-fault-known_hosts")}, true, nil
-}
-
-// checkLoopback은 API를 로컬 주소에만 여는지 본다. API에 인증이 없어 바깥 주소로 열면 안 된다.
-func checkLoopback(addr string) error {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return fmt.Errorf("-listen %q: %w", addr, err)
-	}
-	if host == "localhost" {
-		return nil
-	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		return nil
-	}
-	return fmt.Errorf("-listen %q: 로컬 주소(127.0.0.1, ::1, localhost)에만 열 수 있습니다. 바깥에서는 SSH 터널로 붙습니다", addr)
 }
 
 // readSecret은 비밀값 파일의 첫 내용을 읽는다. path가 비면 빈 문자열이다.
@@ -255,7 +242,7 @@ func run() error {
 		rounds.Settle = sched.Settle
 	}
 	api.Schedule = sched
-	ln, err := net.Listen("tcp", o.listen)
+	ln, err := listenSocket(o.socket, o.socketGroup)
 	if err != nil {
 		return err
 	}
@@ -265,7 +252,7 @@ func run() error {
 	queued := make(chan struct{})
 	go func() { q.Run(ctx); close(queued) }()
 	go sched.Run(ctx)
-	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "",
+	slog.Info("실행 서버 시작", "version", version, "socket", o.socket, "socket_group", o.socketGroup, "data", o.dataDir, "grafana_pins", grafanaToken != "",
 		"auto_round", rounds.Ready(), "criteria", o.criteriaFile, "discord", webhook != "", "infra_faults", infraOK,
 		"schedule", o.scheduleFile)
 

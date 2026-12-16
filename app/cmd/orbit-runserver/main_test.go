@@ -14,19 +14,11 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/schedule"
 )
 
-func TestCheckLoopback(t *testing.T) {
-	for _, ok := range []string{"127.0.0.1:8740", "[::1]:8740", "localhost:8740", "127.0.0.2:1"} {
-		assert.NoError(t, checkLoopback(ok), ok)
-	}
-	for _, bad := range []string{":8740", "0.0.0.0:8740", "192.168.100.50:8740", "io.orbit-labs.space:8740", "127.0.0.1"} {
-		assert.Error(t, checkLoopback(bad), bad)
-	}
-}
-
 func TestParseFlags(t *testing.T) {
 	o, err := parseFlags([]string{"-ota-token-file", "/run/credentials/x/ota-admin-token"})
 	require.NoError(t, err)
-	assert.Equal(t, "127.0.0.1:8740", o.listen)
+	assert.Equal(t, "/run/orbit-runserver/api.sock", o.socket)
+	assert.Equal(t, "docker", o.socketGroup, "팀 계정이 속한 docker 그룹만 API에 붙는다")
 	assert.Equal(t, "/etc/orbit-loadtest/agent.env", o.envFile)
 	assert.NotEmpty(t, o.images.Agent)
 
@@ -36,8 +28,10 @@ func TestParseFlags(t *testing.T) {
 	assert.ErrorContains(t, err, "-vault-secret-id-file")
 	_, err = parseFlags(nil)
 	assert.ErrorContains(t, err, "-ota-token-file")
-	_, err = parseFlags([]string{"-ota-token-file", "t", "-listen", "0.0.0.0:8740"})
-	assert.ErrorContains(t, err, "로컬 주소")
+	_, err = parseFlags([]string{"-ota-token-file", "t", "-listen", "127.0.0.1:8740"})
+	assert.Error(t, err, "TCP 주소로는 열지 않는다")
+	_, err = parseFlags([]string{"-ota-token-file", "t", "-socket", ""})
+	assert.ErrorContains(t, err, "-socket")
 }
 
 func TestNewSchedulerWithoutFileCannotBeEnabled(t *testing.T) {

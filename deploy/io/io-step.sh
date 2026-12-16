@@ -33,7 +33,9 @@ GRAFANA_URL=https://grafana.orbit-labs.space
 VAULT_ADDR=https://vault.orbit-labs.space:8200
 ALERTMANAGER_URL=http://192.168.100.107:9093
 DISCORD_PROBE=https://discord.com/api/v10/gateway
-HEALTH_URL=http://127.0.0.1:8740/v1/health
+# 실행 서버 API 소켓(unit RuntimeDirectory, orbit-runserver -socket 기본값). root는 그룹과 상관없이 붙는다.
+API_SOCKET=/run/orbit-runserver/api.sock
+HEALTH_URL=http://localhost/v1/health
 
 # unit이 LoadCredential로 읽는 파일. 하나라도 없으면 systemd가 서비스를 띄우지 않는다.
 CREDS="ota-admin-token grafana-token vault-secret-id cdn-edge-token discord-webhook-url orbit-fault-key"
@@ -91,7 +93,7 @@ netem_loaded() { lsmod 2>/dev/null | grep -q '^sch_netem'; }
 agent_env_ok() { grep -q '^OTA_SERVER_URL=.' "$AGENT_ENV" 2>/dev/null && grep -q '^ENROLLMENT_KEY=.' "$AGENT_ENV"; }
 # health_body: /v1/health 응답. 서버 버전이 있으면 0
 health_body() {
-  body=$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null || true)
+  body=$(curl -fsS -m 3 --unix-socket "$API_SOCKET" "$HEALTH_URL" 2>/dev/null || true)
   case $body in *'"version"'*) return 0 ;; *) return 1 ;; esac
 }
 # add_why <이유>: 부른 쪽의 why에 이유를 덧붙인다
