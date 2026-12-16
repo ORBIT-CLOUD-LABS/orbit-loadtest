@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 
 # 차량 ID 는 에이전트 VEHICLE_ID 형식이다. SQL 에 그대로 넣으므로 이 형식만 받는다.
-VEHICLE_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+VEHICLE_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 
 MATCHED = "matched"
 LOST = "lost"
@@ -57,8 +57,8 @@ class AgentResult:
 def parse_time(text: str) -> datetime:
     """RFC3339(Go RFC3339Nano 포함)·ISO8601 시각을 읽는다. 시간대가 없으면 이 컴퓨터의 시간대로 본다."""
     text = text.strip().replace("Z", "+00:00")
-    # Python 3.10 이하의 fromisoformat 은 소수점 아래 6자리까지만 읽는다
-    text = re.sub(r"(\.\d{6})\d+", r"\1", text)
+    # Python 3.10 의 fromisoformat 은 소수점 아래 3·6자리만 읽는다. Go RFC3339Nano 는 0~9자리라 6자리로 맞춘다
+    text = re.sub(r"\.(\d+)", lambda m: "." + (m.group(1) + "000000")[:6], text)
     t = datetime.fromisoformat(text)
     return t if t.tzinfo else t.astimezone()
 
@@ -78,7 +78,7 @@ def read_agent_csv(path: Path, campaigns: set[int], start: datetime | None, end:
                 failure_reason=row.get("failure_reason", "").strip().upper(),
                 finished_at=row["finished_at"].strip(),
             )
-            if not VEHICLE_ID.match(r.vehicle_id):
+            if not VEHICLE_ID.fullmatch(r.vehicle_id):
                 raise ValueError(f"차량 ID 형식이 아님: {r.vehicle_id!r}")
             if campaigns and r.campaign_id not in campaigns:
                 continue
@@ -94,6 +94,11 @@ def read_agent_csv(path: Path, campaigns: set[int], start: datetime | None, end:
 # --- 서버 DB 읽기 -------------------------------------------------------------
 
 
+def db_target() -> tuple[str, str]:
+    """DB VM 주소와 DB 이름. 기본값은 k6/scripts/cleanup.sh 와 같다."""
+    return os.environ.get("DB_HOST", "192.168.100.106"), os.environ.get("DB_NAME", "vehicle")
+
+
 def run_sql(sql: str) -> str:
     """DB VM 에서 mysql 을 실행해 탭으로 나뉜 결과(머리글 포함)를 돌려준다.
 
@@ -102,8 +107,7 @@ def run_sql(sql: str) -> str:
     """
     jump = os.environ.get("JUMP_HOST", "orbit-astra")
     user = os.environ.get("REMOTE_USER", "orbit")
-    host = os.environ.get("DB_HOST", "192.168.100.106")
-    name = os.environ.get("DB_NAME", "vehicle")
+    host, name = db_target()
     remote = f"sudo mysql --batch {shlex.quote(name)}"
     target = f"{user}@{host}"
     if jump:
@@ -174,7 +178,9 @@ RAW_HEADERS = {
 
 
 def save_raw(raw_dir: Path, tables: dict[str, list[dict[str, str]]], stats: dict[int, dict | None], source: dict) -> None:
-    raw_dir.mkdir(parents=True, exist_ok=True)
+    # 같은 결과 폴더를 다시 쓸 때 이전 실행(DB·API)의 원자료가 섞이지 않게 비운다
+    shutil.rmtree(raw_dir, ignore_errors=True)
+    raw_dir.mkdir(parents=True)
     for name, rows in tables.items():
         write_rows(raw_dir / name, rows, RAW_HEADERS[name])
     # 서버에 없는 캠페인(404)도 null 로 남겨 다시 돌릴 때 같은 결과가 나오게 한다
@@ -236,7 +242,8 @@ def classify(agent: list[AgentResult], tables: dict[str, list[dict[str, str]]]) 
     for a in agent:
         s = server.get((a.vehicle_id, a.campaign_id))
         vehicle = vehicles.get(a.vehicle_id, {})
-        target = campaigns.get(a.campaign_id, {}).get("target_version", "")
+        campaign = campaigns.get(a.campaign_id, {})
+        target = campaign.get("target_version", "")
         current = vehicle.get("current_version", "")
         if s is None:
             status = LOST
@@ -246,7 +253,7 @@ def classify(agent: list[AgentResult], tables: dict[str, list[dict[str, str]]]) 
             status = VERSION_MISMATCH
         else:
             status = MATCHED
-        rows.append(Row(a, vehicle.get("model", "") or campaigns.get(a.campaign_id, {}).get("model", ""), s, target, current, status))
+        rows.append(Row(a, vehicle.get("model", "") or campaign.get("model", ""), s, target, current, status))
 
     reported = {(a.vehicle_id, a.campaign_id) for a in agent}
     agent_vehicles = {a.vehicle_id for a in agent}
@@ -377,22 +384,26 @@ def main(argv: list[str] | None = None) -> int:
     vehicle_ids = sorted({a.vehicle_id for a in agent})
 
     raw_dir = args.out / "server"
-    fetched = {"fetched_at": datetime.now().astimezone().isoformat(timespec="seconds"), "campaign_ids": campaign_ids}
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    fetched = {"fetched_at": now, "campaign_ids": campaign_ids}
     if args.from_raw:
+        # 원자료에 없는 캠페인을 "서버에 없는 캠페인"으로 세지 않게, 원자료를 읽을 때 조회한 캠페인 안에서만 다시 돌린다
+        saved = args.from_raw / SOURCE_FILE
+        fetched_ids = json.loads(saved.read_text(encoding="utf-8")).get("campaign_ids") if saved.exists() else None
+        if fetched_ids is not None and (extra := sorted(set(campaign_ids) - set(fetched_ids))):
+            print(f"원자료에 조회하지 않은 캠페인이 있습니다: {', '.join(map(str, extra))}", file=sys.stderr)
+            return 1
         if args.from_raw.resolve() != raw_dir.resolve():
-            shutil.copytree(args.from_raw, raw_dir, dirs_exist_ok=True)
+            shutil.rmtree(raw_dir, ignore_errors=True)
+            shutil.copytree(args.from_raw, raw_dir)
         source = "원자료 " + str(args.from_raw)
     elif args.api_url:
         stats = fetch_stats(args.api_url, os.environ["ADMIN_TOKEN"], campaign_ids)
         save_raw(raw_dir, {}, stats, {"api_url": args.api_url, **fetched})
         source = f"캠페인 통계 API {args.api_url} (server/ 에 저장)"
     else:
-        tables = fetch_db(campaign_ids, vehicle_ids)
-        save_raw(raw_dir, tables, {}, {
-            "db_host": os.environ.get("DB_HOST", "192.168.100.106"),
-            "db_name": os.environ.get("DB_NAME", "vehicle"),
-            **fetched,
-        })
+        host, name = db_target()
+        save_raw(raw_dir, fetch_db(campaign_ids, vehicle_ids), {}, {"db_host": host, "db_name": name, **fetched})
         source = "서버 DB (server/ 에 저장)"
     tables, stats = load_raw(raw_dir)
 
@@ -403,14 +414,16 @@ def main(argv: list[str] | None = None) -> int:
             f"{args.start.isoformat() if args.start else '처음'} ~ {args.end.isoformat() if args.end else '끝'}" if (args.start or args.end) else "",
         ])),
         f"서버 기록: {source}",
-        f"만든 시각: {datetime.now().astimezone().isoformat(timespec='seconds')}",
+        f"만든 시각: {now}",
     ]
     sections = []
     args.out.mkdir(parents=True, exist_ok=True)
-    if len(tables) == len(RAW_HEADERS):
+    if RESULTS_FILE in tables:
         rows, server_only, missing = classify(agent, tables)
         (args.out / "updates.csv").write_text(rows_csv(rows), encoding="utf-8")
         sections.append(db_section(rows, server_only, missing))
+    else:
+        (args.out / "updates.csv").unlink(missing_ok=True)  # 이전 DB 실행의 건별 결과가 남지 않게 한다
     if stats:
         sections.append(api_section(agent, stats))
     if not sections:
