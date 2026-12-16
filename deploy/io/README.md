@@ -1,0 +1,74 @@
+# io 설치 스크립트
+
+Mac에서 명령 하나로 io를 부하 시험을 돌릴 수 있는 상태로 만든다(#144). 다시 실행하면 갱신하고, 다른 저장소 준비가 끝난 단계는 다음 실행 때 이어서 붙는다.
+astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure 범위라 하지 않는다. 손 절차는 [io 준비](../../docs/io-setup.md)에 참고로 남아 있다.
+
+```bash
+./deploy/io/install.sh <io SSH 호스트>             # 점검 → 빌드·복사 → 자격증명 → 설치 → 확인
+./deploy/io/install.sh <io SSH 호스트> --dry-run   # 바꿀 것만 보인다
+./deploy/io/install.sh <io SSH 호스트> status      # 요약과 다른 저장소 약속 점검만
+```
+
+| 옵션 | 하는 일 |
+| --- | --- |
+| `--fault-host <주소>` | io에서 닿는 astra 주소. 실행 서버 인프라 장애 키가 없으면 만들고 공개키를 보인다. 이 키로 `orbit-fault list`가 되면 `-fault-host`를 붙인다 |
+| `--vault-role-id <id>` | 자동 회차 AppRole role id. `vault-secret-id`가 채워져 있고 Vault CA가 있으면 `-vault-role-id`를 붙인다 |
+| `--ask-optional` | 비어 있는 선택 값(Vault secret id, CDN Edge 토큰, 판정 알림 웹훅, 알림 감시 장애 채널 웹훅)도 묻는다. Enter로 건너뛴다 |
+| `--astra <SSH 호스트>` | astra에 들어가 `sudo -n -u orbit-fault kubectl auth can-i`로 장애 스크립트 kubeconfig 권한을 읽어 본다 |
+
+필요한 것: Mac에 Go(`app/go.mod`), io에 SSH 접속과 sudo 권한. io는 Ubuntu다. `~/.orbit/vault-ca.crt`가 있으면 io에 없을 때만 올린다.
+
+## 단계
+
+| 단계 | 하는 일 | 건너뛰는 조건 |
+| --- | --- | --- |
+| 점검 | Ubuntu, Docker(없으면 공식 apt 저장소로 설치), 접속 계정 `docker` 그룹, `/etc/orbit-loadtest`, `agent.env`, `sch_netem`(모듈·부팅 설정), io → OTA·Grafana 접속 | 고칠 수 없으면(Ubuntu 아님, OTA·Grafana 접속 안 됨, 등록 키 없는 `agent.env`) 이유를 보이고 멈춘다 |
+| 빌드·복사 | `orbit-runserver`를 `GOOS=linux`로 빌드해 올린다 | io의 `orbit-runserver -version`이 `git describe --always --dirty`와 같으면 건너뜀. `-dirty`는 늘 다시 올린다 |
+| 자격증명 | 비어 있는 필수 값(OTA 관리자 토큰, Grafana 토큰, 새 io면 차량 등록 키)만 숨긴 입력으로 묻고 정한 소유·권한으로 쓴다. 나머지 실행 서버 파일은 빈 파일 | 이미 채운 값은 묻지도 덮어쓰지도 않는다 |
+| 2 실행 서버 | 계정, 자격증명 파일 6개, 실행 파일, unit, `runserver.env`. 바뀐 것이 있을 때만 다시 시작하고 `/v1/health`를 본다 | 자격증명 파일이 하나라도 없으면 unit을 적용하지 않고 멈춘다 |
+| 3 알림 감시 | `watchdog/` 스크립트·타이머 설치 | io → metric VM 9093, io → `discord.com:443`, 장애 채널 웹훅 중 하나라도 없으면 |
+| 4 인프라 장애 | `-fault-host` | `--fault-host`가 없거나 실행 서버 키로 astra `orbit-fault list`가 안 되면 |
+| 5 자동 회차·일정 | `-vault-role-id`, `/etc/orbit-loadtest/schedule.json`·`criteria.json`이 있으면 `-schedule-file`·`-criteria-file` | 값·파일이 없으면 |
+| 6 분석 | 하지 않음 | 조회 래퍼(`orbit-query`)는 #107 뒤 같은 형식으로 더한다 |
+
+끝에 단계별 설치됨·건너뜀·이유, 지금 돌릴 수 있는 시험, 다른 저장소 약속 점검을 보인다. `status`는 이것만 다시 보인다.
+
+`runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 플래그를 더하기만 하고 지우지 않는다. 손으로 넣은 플래그는 그대로 남는다.
+
+## 다른 저장소 약속 점검
+
+읽기만 하고 아무것도 바꾸지 않는다(장애를 넣거나 서비스를 멈추지 않는다). 결과는 `[ok]`·`[다름]`·`[못 봄]`과 어느 저장소 몫인지로 보인다.
+
+| 항목 | 약속 | 몫 |
+| --- | --- | --- |
+| io → metric VM `192.168.100.107:9093` | Alertmanager에서 Watchdog 알림이 보인다 | orbit-infrastructure (ufw) |
+| io → `discord.com:443` | 나가기가 열려 있다 | orbit-infrastructure |
+| astra `orbit-fault` 강제 명령 키 | 실행 서버 키로 `orbit-fault list`에 부품·대상 목록이 나온다 | orbit-infrastructure, 이 저장소 astra 등록 |
+| `orbit-fault` kubeconfig | 파드 삭제·Deployment scale만 되고 secret 조회·Deployment 삭제는 안 된다(`--astra`일 때만, io 키로는 볼 수 없음) | orbit-infrastructure, orbit-gitops RBAC |
+| Vault AppRole | io에서 role id·secret id로 로그인된다(받은 토큰은 찍지 않고 15분 TTL로 끝남) | orbit-infrastructure |
+| `orbit_vip_owner` | `pair` label에 `fw`·`rp-core`·`rp-ota`·`rp-cdn`이 있다 | orbit-infrastructure (#228/#233) |
+| `kube_deployment_status_replicas_available` | `cluster` label에 `ota-main`·`ota-sub`·`cdn-main`·`cdn-sub`가 있다 | orbit-gitops |
+| `kube_pod_container_info` | namespace `ota`·`cdn`에 `image` label이 있다 | orbit-gitops |
+
+Grafana 조회는 io의 Grafana 토큰으로 데이터 소스 프록시(`uid prometheus`)를 읽는다.
+
+## 비밀값
+
+- Mac에서 `read -s`로 받아 SSH 표준 입력으로 io 단계 스크립트에 넘기고, 단계 스크립트가 임시 파일에 쓴 뒤 권한을 정하고 옮긴다. 명령줄 인자·환경 변수·로그·화면에 남지 않는다.
+- io sudo 비밀번호가 필요하면 Mac에서 같은 방식으로 한 번 받아, 부를 때마다 `sudo -S`의 표준 입력 첫 줄로만 넘긴다. NOPASSWD면 묻지 않는다.
+- Grafana 토큰·Vault secret id를 쓰는 조회는 `curl -K -`·`--data-binary @-`로 표준 입력에 넘긴다.
+
+## 파일
+
+| 파일 | 하는 일 |
+| --- | --- |
+| `install.sh` | Mac 진입 스크립트(bash 3.2). io에 임시 폴더를 만들어 단계 스크립트·unit·알림 감시 파일·실행 파일을 올리고, 끝나면 지운다 |
+| `io-step.sh` | io에서 root로 도는 단계(`check`, `needs`, `write-secret`, `install`, `status`, `version`) |
+| `test.sh` | 가짜 ssh·sudo·systemctl·docker·curl로 돌리는 시험 |
+
+## 시험
+
+```bash
+shellcheck deploy/io/*.sh
+bash deploy/io/test.sh
+```

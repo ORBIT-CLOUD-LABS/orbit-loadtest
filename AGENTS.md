@@ -19,6 +19,7 @@ Phase1 작업은 orbit `docs/phase1.md` 를 먼저 읽는다.
 | io 알림 경로 감시(`watchdog/`) 수정 | [watchdog/README.md](watchdog/README.md) |
 | k6 시나리오·fixture 작성 | [docs/requirements.md](docs/requirements.md) §k6 부하 실험, orbit `docs/api.md` |
 | 관리 앱(`app/`) 수정 | [app/README.md](app/README.md), [docs/io-setup.md](docs/io-setup.md) |
+| io 설치 스크립트(`deploy/io/`) 수정 | [deploy/io/README.md](deploy/io/README.md), [docs/io-setup.md](docs/io-setup.md) |
 | io·astra 설치, 실환경 확인, 남은 확인 항목 추가 | [docs/install-checklist.md](docs/install-checklist.md) |
 | 인프라 장애 스크립트(`infra-fault/`) 수정 | [infra-fault/README.md](infra-fault/README.md), [docs/io-setup.md](docs/io-setup.md) §인프라 장애 키 |
 | 장애 시험 집계 스크립트(`ha/`) 수정 | [ha/README.md](ha/README.md) |
@@ -30,7 +31,7 @@ Phase1 작업은 orbit `docs/phase1.md` 를 먼저 읽는다.
 | --- | --- |
 | 모니터링 VM 의 Prometheus·Loki·Grafana·Alertmanager 설정, 수집 대상, 보존 기간, 대시보드, 알림 규칙 | 클러스터 안 수집기(Alloy, kube-state-metrics) 배포 선언: orbit-gitops |
 | k6 부하 실험 시나리오·fixture·실행 스크립트 (`k6/`) | VM·호스트의 node_exporter 설치: orbit-infrastructure |
-| 부하 시험 관리 Mac 앱 (`app/`, Go + Wails)과 io 준비 문서 (`docs/io-setup.md`) | 차량 에이전트 코드·이미지: orbit-vehicle-agent |
+| 부하 시험 관리 Mac 앱 (`app/`, Go + Wails)과 io 준비 문서 (`docs/io-setup.md`)·설치 스크립트 (`deploy/io/`) | 차량 에이전트 코드·이미지: orbit-vehicle-agent |
 | io 에서 도는 알림 경로 감시 (`watchdog/`, Python + systemd timer) | metric VM 방화벽(ufw) 규칙: orbit-infrastructure |
 | 장애 시험 합격 기준 집계 스크립트 (`ha/`) | 서버 메트릭 노출(`/actuator/prometheus`): orbit-server |
 | astra에 설치하는 인프라 장애 스크립트 (`infra-fault/`) | astra·VM의 `orbit-fault` 계정·키·sudoers 배포: orbit-infrastructure |

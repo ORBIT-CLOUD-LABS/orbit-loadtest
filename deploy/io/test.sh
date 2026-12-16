@@ -1,0 +1,411 @@
+#!/usr/bin/env bash
+# install.sh·io-step.sh 동작 시험. ssh·sudo·systemctl·docker·curl 등을 가짜로 바꿔 실제 io·astra에는 붙지 않는다.
+# 가짜 ssh는 io 명령을 이 컴퓨터에서 돌리고, io 경로는 ORBIT_IO_ROOT 아래 임시 폴더로 바뀐다.
+# 실행: bash deploy/io/test.sh
+set -uo pipefail
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+FAILS=0
+ROOT=$WORK/root
+ST=$WORK/state
+CALLS=$WORK/calls
+
+# 시험 입력에 쓰는 비밀값. 출력·가짜 명령 인자에 나오면 안 된다.
+ENROLL=enroll-SECRET-1111
+OTA=ota-SECRET-2222
+GRAF=grafana-SECRET-3333
+HOOK=https://discord.com/api/webhooks/1/hook-SECRET-4444
+PW=sudo-SECRET-5555
+
+mkdir -p "$WORK/bin"
+stub() {
+  # stub <이름> <본문>: 부른 인자를 calls에 적고 본문을 돈다
+  {
+    echo '#!/usr/bin/env bash'
+    echo "echo \"$1 \$*\" >>\"\$FAKE_CALLS\""
+    echo "ST=\$FAKE_STATE"
+    cat
+  } >"$WORK/bin/$1"
+  chmod +x "$WORK/bin/$1"
+}
+
+stub ssh <<'EOF'
+host='' cmd=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o | -i | -F | -p | -L | -O) shift 2 ;;
+    -*) shift ;;
+    *) host=$1; shift; cmd="$*"; break ;;
+  esac
+done
+case $host in
+  orbit-fault@*)
+    [ -e "$ST/fault-ok" ] || exit 255
+    printf 'fault infra.vm-poweroff recovery.vm-start vm\ntarget fw-1 vm\ntarget ota-main/orbit-server workload\n'
+    ;;
+  io | astra) exec bash -c "$cmd" ;;
+  *) exit 255 ;;
+esac
+EOF
+
+stub sudo <<'EOF'
+pw_ok=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    -n) [ -z "${FAKE_SUDO_PW:-}" ] || exit 1; shift ;;
+    -S) IFS= read -r line; [ -z "${FAKE_SUDO_PW:-}" ] || [ "$line" = "$FAKE_SUDO_PW" ] || pw_ok=0; shift ;;
+    -k) shift ;;
+    -p | -u) shift 2 ;;
+    *) break ;;
+  esac
+done
+[ "$pw_ok" = 1 ] || { echo "Sorry, try again." >&2; exit 1; }
+SUDO_USER=alice exec "$@"
+EOF
+
+stub kubectl <<'EOF'
+case "$*" in
+  *"can-i get secrets"* | *"can-i delete deployments"* | *"can-i create pods"*) echo no ;;
+  *) echo yes ;;
+esac
+EOF
+
+stub id <<'EOF'
+case $1 in
+  -u) echo 0 ;;
+  -nG) cat "$ST/groups" ;;
+esac
+EOF
+stub getent <<'EOF'
+[ -e "$ST/user-$2" ]
+EOF
+stub useradd <<'EOF'
+touch "$ST/user-${*: -1}"
+EOF
+stub usermod <<'EOF'
+echo "alice docker" >"$ST/groups"
+EOF
+stub chown <<'EOF'
+case "${FAKE_CHOWN_FAIL:-}" in "") ;; *) case "$*" in *"$FAKE_CHOWN_FAIL"*) exit 1 ;; esac ;; esac
+exit 0
+EOF
+stub systemctl <<'EOF'
+case $1 in
+  is-active) [ "$2" = --quiet ] && shift; [ -e "$ST/active-$2" ] ;;
+  is-enabled) [ "$2" = --quiet ] && shift; [ -e "$ST/enabled-$2" ] ;;
+  enable) if [ "$2" = --now ]; then touch "$ST/enabled-$3" "$ST/active-$3"; else touch "$ST/enabled-$2"; fi ;;
+  restart) touch "$ST/active-$2" ;;
+  daemon-reload) ;;
+esac
+EOF
+stub docker <<'EOF'
+echo 27.0
+EOF
+stub lsmod <<'EOF'
+[ -e "$ST/netem" ] && echo "sch_netem 20480 0"
+exit 0
+EOF
+stub modprobe <<'EOF'
+touch "$ST/netem"
+EOF
+stub ssh-keygen <<'EOF'
+while [ $# -gt 0 ]; do [ "$1" = -f ] && f=$2; shift; done
+echo PRIVATE-KEY >"$f"
+echo "ssh-ed25519 AAAAfake orbit-fault@io-runserver" >"$f.pub"
+EOF
+stub git <<'EOF'
+echo "$FAKE_VERSION"
+EOF
+stub go <<'EOF'
+while [ $# -gt 0 ]; do
+  case $1 in
+    -o) out=$2; shift 2 ;;
+    -ldflags) v=${2#*main.version=}; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf '#!/usr/bin/env bash\necho %s\n' "$v" >"$out"
+EOF
+stub curl <<'EOF'
+url='' w=0 stdin=0
+for a in "$@"; do
+  case $a in
+    -w) w=1 ;;
+    -K | @-) stdin=1 ;;
+    http*) url=$a ;;
+  esac
+done
+[ "$stdin" = 1 ] && cat >"$ST/curl-stdin"
+ok() { if [ "$w" = 1 ]; then printf '%s' "${1:-200}"; else printf '%s' "${2:-}"; fi; }
+case $url in
+  https://ota.orbit-labs.space/) ok 200 ;;
+  https://grafana.orbit-labs.space/api/health) ok 200 ;;
+  http://127.0.0.1:8740/v1/health)
+    [ -e "$ST/active-orbit-runserver" ] || exit 7
+    echo '{"version":"v1","api":1}' ;;
+  http://192.168.100.107:9093/*)
+    [ -e "$ST/am-ok" ] || exit 28
+    echo '[{"labels":{"alertname":"Watchdog"}}]' ;;
+  https://discord.com/*) [ -e "$ST/discord-ok" ] && ok 200 || ok 000 ;;
+  https://vault.orbit-labs.space:8200/*) ok 200 ;;
+  *label/pair/values*) echo "{\"status\":\"success\",\"data\":$(cat "$ST/pairs")}" ;;
+  *label/cluster/values*) echo '{"status":"success","data":["ota-main","ota-sub","cdn-main"]}' ;;
+  */api/v1/query*) echo '{"status":"success","data":{"result":[{"metric":{"namespace":"ota"}},{"metric":{"namespace":"cdn"}}]}}' ;;
+  *) exit 6 ;;
+esac
+EOF
+for name in apt-get dpkg; do stub "$name" </dev/null; done
+
+reset() {
+  rm -rf "$ROOT" "$ST"
+  # 실제 io에 원래 있는 폴더
+  mkdir -p "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin" "$ROOT/var/lib" "$ROOT/opt" "$ST"
+  echo 'ID=ubuntu' >"$ROOT/etc/os-release"
+  echo "alice sudo" >"$ST/groups"
+  echo '["fw","rp-core","rp-ota","rp-cdn"]' >"$ST/pairs"
+  touch "$ST/active-docker"
+  unset FAKE_SUDO_PW FAKE_CHOWN_FAIL
+  FAKE_VERSION=abc1234
+}
+
+# run <입력> <install.sh 인자...>: 출력은 out, 종료 코드는 rc
+run() {
+  local input=$1
+  shift
+  : >"$CALLS"
+  out=$(printf '%s' "$input" | env PATH="$WORK/bin:$PATH" HOME="$WORK/home" FAKE_CALLS="$CALLS" FAKE_STATE="$ST" \
+    FAKE_VERSION="$FAKE_VERSION" FAKE_SUDO_PW="${FAKE_SUDO_PW:-}" FAKE_CHOWN_FAIL="${FAKE_CHOWN_FAIL:-}" \
+    ORBIT_IO_ROOT="$ROOT" bash "$HERE/install.sh" io "$@" 2>&1)
+  rc=$?
+}
+
+fail() { echo "FAIL [$CASE] $*"; FAILS=$((FAILS + 1)); }
+expect_rc() { [ "$rc" = "$1" ] || fail "종료 코드 $rc, 기대 $1. 출력: $out"; }
+expect_out() { printf '%s\n' "$out" | grep -qF -- "$1" || fail "출력에 없음: $1. 출력: $out"; }
+expect_no_out() { ! printf '%s\n' "$out" | grep -qF -- "$1" || fail "출력에 있음: $1"; }
+expect_file() { [ "$(cat "$ROOT$1" 2>/dev/null)" = "$2" ] || fail "$1 내용: $(cat "$ROOT$1" 2>/dev/null), 기대: $2"; }
+expect_called() { grep -qF -- "$1" "$CALLS" || fail "부르지 않음: $1"; }
+expect_not_called() { ! grep -qF -- "$1" "$CALLS" || fail "불렀음: $1"; }
+expect_no_secret() {
+  local s
+  for s in "$ENROLL" "$OTA" "$GRAF" "$HOOK" "$PW"; do
+    ! printf '%s\n' "$out" | grep -qF -- "$s" || fail "출력에 비밀값: $s"
+    ! grep -qF -- "$s" "$CALLS" || fail "명령 인자에 비밀값: $s"
+  done
+}
+snapshot() { (cd "$ROOT" && find . -print0 | sort -z | xargs -0 ls -ld 2>/dev/null | awk '{print $1, $5, $NF}'; find . -type f -exec cksum {} +) | sort; }
+
+E=/etc/orbit-loadtest
+
+CASE="새 io 설치"
+reset
+run "$ENROLL
+$OTA
+$GRAF
+"
+expect_rc 0
+expect_file $E/agent.env "OTA_SERVER_URL=https://ota.orbit-labs.space
+ENROLLMENT_KEY=$ENROLL"
+expect_file $E/ota-admin-token "$OTA"
+expect_file $E/grafana-token "$GRAF"
+for f in vault-secret-id cdn-edge-token discord-webhook-url orbit-fault-key; do
+  [ -e "$ROOT$E/$f" ] && [ ! -s "$ROOT$E/$f" ] || fail "빈 $f 파일이 없음"
+done
+[ -x "$ROOT/usr/local/bin/orbit-runserver" ] || fail "실행 파일이 없음"
+cmp -s "$ROOT/etc/systemd/system/orbit-runserver.service" "$HERE/../../app/init/orbit-runserver.service" || fail "unit이 다름"
+expect_called "usermod -aG docker alice"
+expect_called "modprobe sch_netem"
+expect_called "useradd --system --no-create-home --shell /usr/sbin/nologin orbit-runserver"
+expect_called "systemctl restart orbit-runserver"
+expect_called "go build"
+expect_out '/v1/health: {"version":"v1","api":1}'
+expect_out "2 실행 서버: 설치됨"
+expect_out "3 알림 감시: 건너뜀 — io → metric VM 9093 접속 안 됨(orbit-infrastructure 방화벽 대기)"
+expect_out "4 인프라 장애: 건너뜀 — astra 주소 없음(--fault-host)"
+expect_out "관리 앱 실행 서버 모드로 시나리오 작업(기준 시험) 넣기"
+expect_out "[ok] orbit_vip_owner pair label"
+expect_out "[다름] kube_deployment_status_replicas_available cluster label — 약속: ota-main ota-sub cdn-main cdn-sub / 실제: 빠짐: cdn-sub"
+expect_out "[ok] kube_pod_container_info image label"
+expect_out "[다름] io → metric VM 9093"
+expect_no_secret
+grep -qF "Authorization: Bearer $GRAF" "$ST/curl-stdin" || fail "Grafana 토큰을 표준 입력으로 넘기지 않음"
+before=$(snapshot)
+
+CASE="다시 실행하면 바뀌는 것 없음"
+run ""
+expect_rc 0
+expect_out "모두 채워져 있음"
+expect_out "io와 같은 버전(abc1234), 건너뜀"
+expect_out "바뀐 것 없음, 다시 시작하지 않음"
+expect_not_called "systemctl restart"
+expect_not_called "go build"
+[ "$(snapshot)" = "$before" ] || fail "파일이 바뀜: $(diff <(echo "$before") <(snapshot))"
+expect_file $E/ota-admin-token "$OTA"
+
+CASE="새 버전이면 실행 파일만 바꾸고 다시 시작"
+FAKE_VERSION=def5678
+run ""
+expect_rc 0
+expect_called "go build"
+expect_called "systemctl restart orbit-runserver"
+expect_not_called "systemctl daemon-reload"
+[ "$("$ROOT/usr/local/bin/orbit-runserver")" = def5678 ] || fail "실행 파일이 바뀌지 않음"
+
+CASE="선택 자격증명을 새로 쓰면 다시 시작"
+run "
+cdn-edge-SECRET
+
+" --ask-optional
+expect_rc 0
+expect_file $E/cdn-edge-token "cdn-edge-SECRET"
+expect_called "systemctl restart orbit-runserver"
+[ ! -e "$ROOT$E/.credentials-changed" ] || fail "다시 시작한 뒤 표시가 남음"
+run ""
+expect_not_called "systemctl restart"
+
+CASE="status는 요약만"
+before=$(snapshot)
+run "" status
+expect_rc 0
+expect_out "[요약]"
+expect_out "1 앱: 설치됨"
+expect_out "6 분석(orbit-query): 건너뜀"
+expect_not_called "systemctl restart"
+expect_not_called "systemctl enable"
+expect_no_out "[점검]"
+[ "$(snapshot)" = "$before" ] || fail "status가 파일을 바꿈"
+
+CASE="약속과 다른 VIP 쌍 이름"
+echo '["fw","rp-core"]' >"$ST/pairs"
+run "" status
+expect_out "[다름] orbit_vip_owner pair label — 약속: fw rp-core rp-ota rp-cdn / 실제: 빠짐: rp-ota rp-cdn"
+
+CASE="dry-run은 아무것도 바꾸지 않음"
+reset
+before=$(snapshot)
+run "" --dry-run
+expect_rc 0
+expect_out "(dry-run) alice를 docker 그룹에 넣기"
+expect_out "(dry-run) 물을 값: 차량 등록 키"
+expect_out "(dry-run) unit 설치"
+expect_out "(dry-run) orbit-runserver 다시 시작"
+expect_not_called "usermod"
+expect_not_called "useradd"
+expect_not_called "systemctl restart"
+expect_not_called "go build"
+[ "$(snapshot)" = "$before" ] || fail "dry-run이 파일을 바꿈: $(diff <(echo "$before") <(snapshot))"
+
+CASE="필수 값이 비면 멈춤"
+reset
+run "$ENROLL
+
+"
+expect_rc 1
+expect_out "필수 값이 비었습니다: ota-admin-token"
+[ ! -e "$ROOT/etc/systemd/system/orbit-runserver.service" ] || fail "unit을 적용함"
+
+CASE="자격증명 파일을 만들지 못하면 unit을 적용하지 않음"
+reset
+FAKE_CHOWN_FAIL=orbit-fault-key
+run "$ENROLL
+$OTA
+$GRAF
+"
+expect_rc 1
+[ ! -e "$ROOT/etc/systemd/system/orbit-runserver.service" ] || fail "unit을 적용함"
+expect_not_called "systemctl restart"
+
+CASE="agent.env에 등록 키가 없으면 덮어쓰지 않고 멈춤"
+reset
+mkdir -p "$ROOT$E"
+echo "OTA_SERVER_URL=https://ota.orbit-labs.space" >"$ROOT$E/agent.env"
+run ""
+expect_rc 1
+expect_out "ENROLLMENT_KEY 값이 없습니다"
+expect_file $E/agent.env "OTA_SERVER_URL=https://ota.orbit-labs.space"
+
+CASE="sudo 비밀번호는 표준 입력으로만"
+reset
+FAKE_SUDO_PW=$PW
+run "$PW
+$ENROLL
+$OTA
+$GRAF
+"
+expect_rc 0
+expect_file $E/ota-admin-token "$OTA"
+expect_out "2 실행 서버: 설치됨"
+expect_no_secret
+FAKE_SUDO_PW=''
+
+CASE="조건이 맞으면 알림 감시와 인프라 장애를 다음 실행에 붙임"
+reset
+run "$ENROLL
+$OTA
+$GRAF
+" --fault-host astra.test
+expect_rc 0
+expect_out "실행 서버 인프라 장애 키 만듦"
+expect_out "ssh-ed25519 AAAAfake orbit-fault@io-runserver"
+expect_out "astra orbit-fault 접속 안 됨, -fault-host를 붙이지 않음"
+expect_no_out "-fault-host astra.test"
+touch "$ST/fault-ok" "$ST/am-ok" "$ST/discord-ok"
+run "
+
+
+$HOOK/slack
+" --fault-host astra.test --ask-optional
+expect_rc 1
+expect_out "끝에 /slack을 붙이지 않습니다"
+run "
+
+
+$HOOK
+" --fault-host astra.test --ask-optional
+expect_rc 0
+expect_file $E/runserver.env "ORBIT_RUNSERVER_ARGS=-fault-host astra.test"
+expect_called "systemctl restart orbit-runserver"
+expect_called "systemctl enable --now orbit-alert-watchdog.timer"
+expect_out "3 알림 감시: 설치됨"
+expect_out "4 인프라 장애: 켜짐 (-fault-host astra.test)"
+expect_out "[ok] astra orbit-fault 강제 명령 키"
+expect_out "vault-secret-id: 건너뜀(빈 파일)"
+grep -qx "DISCORD_WEBHOOK_URL=$HOOK" "$ROOT$E/alert-watchdog.env" || fail "알림 감시 웹훅을 쓰지 않음"
+expect_no_secret
+run ""
+expect_rc 0
+expect_out "바뀐 것 없음, 다시 시작하지 않음"
+expect_not_called "systemctl enable --now orbit-alert-watchdog.timer"
+
+CASE="astra kubeconfig 점검"
+run "" status --astra astra
+expect_rc 0
+expect_out "[ok] ota-main: delete pods -n ota → yes"
+expect_out "[ok] cdn-sub: get secrets -n cdn → no"
+expect_out "[ok] cdn-main: patch deployments/scale -n kube-system → yes"
+
+CASE="허용하지 않는 문자"
+run "" --fault-host 'x;rm'
+expect_rc 1
+expect_out "허용하지 않는 문자"
+
+CASE="io-step.sh 값이 원본과 같음"
+REPO=$(cd "$HERE/../.." && pwd)
+step_value() { sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$HERE/io-step.sh"; }
+unit_creds=$(sed -n 's/^LoadCredential=\([^:]*\):.*/\1/p' "$REPO/app/init/orbit-runserver.service" | tr '\n' ' ')
+[ "$(step_value CREDS) " = "$unit_creds" ] || fail "CREDS($(step_value CREDS))가 unit LoadCredential($unit_creds)과 다름"
+fault_clusters=$(sed -n '/^WORKLOADS="/,/"$/p' "$REPO/infra-fault/orbit-fault.sh" | tr -s ' "' '\n' | sed -n 's|^\([a-z-]*\)/.*|\1|p' | sort -u | tr '\n' ' ')
+[ "$(step_value CLUSTERS | tr ' ' '\n' | sort | tr '\n' ' ')" = "$fault_clusters" ] || fail "CLUSTERS가 orbit-fault.sh WORKLOADS의 클러스터($fault_clusters)와 다름"
+for u in "OTA_URL $(step_value OTA_URL)" "GRAFANA_URL $(step_value GRAFANA_URL)"; do
+  grep -qF "\"${u#* }\"" "$REPO/app/internal/store/store.go" || fail "$u가 app/internal/store 기본값에 없음"
+done
+grep -qF "\"$(step_value VAULT_ADDR)\"" "$REPO/app/internal/vaultsign/vaultsign.go" || fail "VAULT_ADDR가 vaultsign.DefaultAddr와 다름"
+
+if [ "$FAILS" = 0 ]; then
+  echo "ok"
+else
+  echo "${FAILS}개 실패"
+  exit 1
+fi
