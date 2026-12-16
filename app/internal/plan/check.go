@@ -265,26 +265,39 @@ func checkFaultChoice(st catalog.Step, fc FaultChoice) []string {
 // 묶음 차량 상태를 지워(fleet 상태 지우기) 시작 버전으로 되돌린다고 본다(#105). 묶음이 꺼져 있어도
 // 셀 수 있게 io가 아니라 구성으로 센다.
 func (c Checker) countTargets(run *Run, p *problems) {
-	lf, ok := c.Layout.Find(run.Fleet)
-	if !ok {
-		p.add(CheckTargetCount, "차량 묶음 %s의 구성이 없습니다", run.Fleet)
-		return
-	}
-	fleet, _ := c.Catalog.Find(run.Fleet) // resolve에서 Usable이 있는 것을 확인했다
-	groups, err := lf.Groups(*fleet.Fleet)
+	n, err := c.LayoutTargetCount(run.Fleet, run.Plan.Scenario.Target)
 	if err != nil {
 		p.add(CheckTargetCount, "%v", err)
 		return
 	}
-	for _, g := range groups {
-		if run.Plan.Scenario.Target.matches(g) {
-			run.TargetVehicles += g.Count
-		}
-	}
+	run.TargetVehicles = n
 	run.Vehicles = run.TargetVehicles
 	if run.TargetVehicles == 0 {
 		p.add(CheckTargetCount, "차량 묶음 %s에 대상 조건에 맞는 차량이 없습니다", run.Fleet)
 	}
+}
+
+// LayoutTargetCount는 묶음 구성으로 센 묶음 fleetID의 대상 차량 수다. 묶음을 모두 켰을 때 io에 켜질 대상 차량 수다.
+func (c Checker) LayoutTargetCount(fleetID string, t Target) (int, error) {
+	lf, ok := c.Layout.Find(fleetID)
+	if !ok {
+		return 0, fmt.Errorf("차량 묶음 %s의 구성이 없습니다", fleetID)
+	}
+	it, ok := c.Catalog.Find(fleetID)
+	if !ok || it.Fleet == nil {
+		return 0, fmt.Errorf("목록에 없는 차량 묶음 %s", fleetID)
+	}
+	groups, err := lf.Groups(*it.Fleet)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, g := range groups {
+		if t.matches(g) {
+			n += g.Count
+		}
+	}
+	return n, nil
 }
 
 // checkVehicleLimit는 이번 회차에 쓸 대상 차량 수(신규 실행이면 줄인 수)가 상한 안인지 본다.
