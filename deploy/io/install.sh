@@ -62,9 +62,17 @@ remote_dir=''
 sudo_pw=''
 nopasswd=0
 work=$(mktemp -d)
+# SSH 연결 하나를 여러 호출이 함께 쓴다. 소켓 경로는 길이 제한(104자) 때문에 /tmp 아래 짧게 둔다.
+mux=$(mktemp -d /tmp/orbit-ssh.XXXXXX)
+ssh() { command ssh -o ControlMaster=auto -o ControlPath="$mux/%C" -o ControlPersist=60 "$@"; }
 cleanup() {
   rm -rf "$work"
   [ -z "$remote_dir" ] || ssh "$host" "rm -rf $remote_dir" </dev/null >/dev/null 2>&1 || true
+  local h
+  for h in "$host" $astra; do
+    command ssh -o ControlPath="$mux/%C" -O exit "$h" >/dev/null 2>&1 || true
+  done
+  rm -rf "$mux"
 }
 trap cleanup EXIT
 
@@ -111,7 +119,7 @@ build() {
   local version installed
   version=$(git -C "$REPO" describe --always --dirty)
   installed=$(ssh "$host" "bash $remote_dir/$STEP version" </dev/null || true)
-  if [ "$installed" = "$version" ] && case $version in *-dirty) false ;; *) true ;; esac; then
+  if [ "$installed" = "$version" ] && [ "${version%-dirty}" = "$version" ]; then
     echo "[빌드] io와 같은 버전($version), 건너뜀"
     return 0
   fi
@@ -128,8 +136,9 @@ build() {
 
 # credentials: 비어 있는 필수 값(OTA·Grafana, 새 io면 차량 등록 키)만 묻는다. 이미 채운 값은 묻지 않는다.
 credentials() {
-  local names name label
-  names=$(if [ "$ask_optional" = 1 ]; then root needs --optional; else root needs; fi </dev/null) || die "자격증명 상태를 읽지 못했습니다"
+  local names name label opt=''
+  [ "$ask_optional" = 0 ] || opt=--optional
+  names=$(root needs $opt </dev/null) || die "자격증명 상태를 읽지 못했습니다"
   echo "[자격증명]"
   [ -n "$names" ] || { echo "  모두 채워져 있음"; return 0; }
   for name in $names; do
@@ -164,26 +173,37 @@ credentials() {
 astra_kube() {
   [ -n "$astra" ] || return 0
   echo "[astra orbit-fault kubeconfig 점검] (읽기만 함, 몫: orbit-infrastructure·orbit-gitops RBAC)"
-  local c app check verb ns want got
+  local c app checks='' verb res ns want got
   for c in ota-main ota-sub cdn-main cdn-sub; do
     case $c in ota-*) app=ota ;; *) app=cdn ;; esac
-    # 동작 namespace 기대: orbit-fault.sh가 쓰는 파드 조회·삭제, Deployment 조회·scale만 되고 나머지는 거부.
+    # 기대: orbit-fault.sh가 쓰는 파드 조회·삭제, Deployment 조회·scale만 되고 나머지는 거부.
     # traefik은 kube-system에 있어 그곳에서도 같은 동작이 되어야 한다.
-    for check in "get:pods:$app:yes" "delete:pods:$app:yes" "get:deployments:$app:yes" "patch:deployments/scale:$app:yes" \
-      "get:pods:kube-system:yes" "delete:pods:kube-system:yes" "get:deployments:kube-system:yes" "patch:deployments/scale:kube-system:yes" \
-      "get:secrets:$app:no" "delete:deployments:$app:no" "create:pods:$app:no"; do
-      IFS=: read -r verb got ns want <<EOF2
-$check
-EOF2
-      verb="$verb $got"
-      got=$(ssh "$astra" "sudo -n -u orbit-fault kubectl --kubeconfig /etc/orbit-fault/kube/orbit-$c.yaml auth can-i $verb -n $ns" </dev/null 2>/dev/null || true)
-      case $got in yes | no) ;; *) got="못 봄(astra sudo -n 또는 kubeconfig 없음)" ;; esac
-      if [ "$got" = "$want" ]; then
-        echo "  [ok] $c: $verb -n $ns → $got"
-      else
-        echo "  [다름] $c: $verb -n $ns — 약속: $want / 실제: $got"
-      fi
+    for ns in "$app" kube-system; do
+      checks="$checks$c get pods $ns yes
+$c delete pods $ns yes
+$c get deployments $ns yes
+$c patch deployments/scale $ns yes
+"
     done
+    checks="$checks$c get secrets $app no
+$c delete deployments $app no
+$c create pods $app no
+"
+  done
+  # 검사 목록을 한 번에 보내 astra에서 차례로 묻는다(auth can-i는 읽기만 한다)
+  # shellcheck disable=SC2016
+  printf '%s' "$checks" | ssh "$astra" 'while read -r c verb res ns want; do
+    got=$(sudo -n -u orbit-fault kubectl --kubeconfig "/etc/orbit-fault/kube/orbit-$c.yaml" auth can-i "$verb" "$res" -n "$ns" </dev/null 2>/dev/null)
+    echo "$c $verb $res $ns $want ${got:-x}"
+  done' >"$work/can-i" 2>/dev/null || true
+  printf '%s' "$checks" | while read -r c verb res ns want; do
+    got=$(grep "^$c $verb $res $ns $want " "$work/can-i" | awk '{print $6}')
+    case $got in yes | no) ;; *) got="못 봄(astra sudo -n 또는 kubeconfig 없음)" ;; esac
+    if [ "$got" = "$want" ]; then
+      echo "  [ok] $c: $verb $res -n $ns → $got"
+    else
+      echo "  [다름] $c: $verb $res -n $ns — 약속: $want / 실제: $got"
+    fi
   done
 }
 
