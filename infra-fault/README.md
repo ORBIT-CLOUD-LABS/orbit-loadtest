@@ -27,7 +27,7 @@ io에서 `ssh orbit-fault <명령>`으로 부른다. 스크립트는 `SSH_ORIGIN
 - VM은 [orbit-infrastructure docs/vms.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/vms.md)의 물리 호스트에 있다. fw·rp는 astra에서 `qemu:///system`으로, 클러스터 VM은 `qemu+ssh://orbit-fault@<sol|mercury|vesper|terra>/system`으로 다룬다.
 - 워크로드는 `orbit-server`(namespace `ota`), `edge`(`cdn`, `edge-seoul`·`edge-daejeon`·`edge-busan`), `traefik`(`kube-system`)이다. kubeconfig는 `/etc/orbit-fault/kube/orbit-<클러스터>.yaml`.
 - 대상은 목록에 있는 것만 받는다. vault·log·metric·secure·astra·io는 목록에 없다.
-- 장애 길이는 스크립트가 재지 않는다. 부른 쪽(실행 서버)이 시간이 되면 복구 부품을 부른다.
+- 장애 길이는 스크립트가 재지 않는다. 부른 쪽(실행 서버, 관리 앱의 인프라 카드)이 시간이 되면 복구 부품을 부른다.
 
 ## 한 번에 장애 하나
 
