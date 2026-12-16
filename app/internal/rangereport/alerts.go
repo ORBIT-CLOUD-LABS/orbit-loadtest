@@ -39,7 +39,7 @@ const firingAlerts = `ALERTS{alertstate="firing",alertname!="Watchdog"}`
 // Alertmanager API는 지금 울리는 알림만 주므로, 지난 구간은 Prometheus의 ALERTS 시계열로 다시 만든다.
 // silence·inhibit로 통지되지 않은 알림도 들어간다.
 func Alerts(ctx context.Context, src Source, r Range) ([]Alert, error) {
-	window := fmt.Sprintf("[%s:%ds]", promDuration(r.To.Sub(r.From)), int(alertStep.Seconds()))
+	window := fmt.Sprintf("[%s:%ds]", PromDuration(r.To.Sub(r.From)), int(alertStep.Seconds()))
 	first, err := src.PromInstant(ctx, "min_over_time(timestamp("+firingAlerts+")"+window+")", r.To)
 	if err != nil {
 		return nil, err

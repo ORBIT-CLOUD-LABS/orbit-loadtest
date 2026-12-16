@@ -112,6 +112,6 @@ func TestBuildLogsUnavailable(t *testing.T) {
 }
 
 func TestPromDurationMinimum(t *testing.T) {
-	assert.Equal(t, "60s", promDuration(10*time.Second))
-	assert.Equal(t, "3601s", promDuration(time.Hour+500*time.Millisecond))
+	assert.Equal(t, "60s", PromDuration(10*time.Second))
+	assert.Equal(t, "3601s", PromDuration(time.Hour+500*time.Millisecond))
 }

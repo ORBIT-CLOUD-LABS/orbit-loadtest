@@ -44,7 +44,7 @@ const server = `job="orbit-server"`
 // Build는 구간 요약 Markdown을 만든다. 조회 하나가 실패해도 그 칸에 이유를 적고 나머지를 이어서 만든다.
 // launches는 이 구간에 돌던 차량 띄우기 기록(묶음·실제로 넣은 접속 주소)이고 시험 조건에 적는다.
 func Build(ctx context.Context, src Source, r Range, pins, launches []Pin, grafanaURL string, now time.Time) string {
-	b := &builder{ctx: ctx, src: src, at: r.To, dur: promDuration(r.To.Sub(r.From))}
+	b := &builder{ctx: ctx, src: src, at: r.To, dur: PromDuration(r.To.Sub(r.From))}
 	loc := now.Location()
 	tf := func(t time.Time) string { return t.In(loc).Format("2006-01-02 15:04:05") }
 
@@ -498,8 +498,8 @@ func terms(field string, size int) map[string]any {
 	return map[string]any{"terms": map[string]any{"field": field, "size": size}}
 }
 
-// promDuration은 구간 길이를 PromQL 범위로 바꾼다. 최소 1분이다.
-func promDuration(d time.Duration) string {
+// PromDuration은 구간 길이를 PromQL 범위로 바꾼다. 최소 1분이다.
+func PromDuration(d time.Duration) string {
 	s := int64(math.Ceil(d.Seconds()))
 	if s < 60 {
 		s = 60
