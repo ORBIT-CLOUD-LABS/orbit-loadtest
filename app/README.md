@@ -18,6 +18,7 @@ Mac 앱 ─▶ Grafana API (시험 구간 annotation)
 - 앱은 io에 따로 서버를 두지 않는다. 모든 조작은 SSH로 `docker` 명령을 부른다. 연결 하나를 2분 동안 다시 쓴다(`~/.ssh/orbit-loadtest-*`).
 - 앱이 만든 Docker 객체에는 `orbit.loadtest=1` 라벨이 붙고, 앱은 이 라벨이 붙은 것만 다룬다.
 - io 준비는 [../docs/io-setup.md](../docs/io-setup.md).
+- io 실행 서버용 흐름(펌웨어 만들기·서명·등록, 서버 펌웨어·캠페인 삭제, 서버 차량 기록 지우기, 시나리오 실행기 연결)은 `internal/runserver`에 앱과 따로 있다. Wails·키체인을 쓰지 않고 자격증명을 `runserver.Config`로 받는다. 앱의 같은 흐름(`app.go`, `firmware_register.go`, `firmware_delete.go`, `campaign_delete.go`, `scenario.go`)을 고치면 이쪽도 함께 본다.
 
 ## 차량 ID
 
