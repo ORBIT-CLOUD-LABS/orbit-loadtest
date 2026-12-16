@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -8,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runclient"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 )
 
@@ -66,4 +69,15 @@ func TestServerRunDecodesState(t *testing.T) {
 	r, err = serverRun(runapi.JobDetail{Job: job(2, runqueue.StatusQueued, false)})
 	require.NoError(t, err)
 	assert.Nil(t, r.State, "시작 전 작업은 상태가 없다")
+}
+
+func TestCheckHintExplainsUnreachableSocket(t *testing.T) {
+	err := checkHint(errors.New("실행 서버 요청 실패: EOF"))
+	assert.ErrorContains(t, err, runclient.RemoteSocket)
+	assert.ErrorContains(t, err, "docker 그룹")
+
+	ver := fmt.Errorf("%w: 서버 1", runclient.ErrVersion)
+	assert.Equal(t, ver, checkHint(ver), "판이 다르다는 오류는 그대로 둔다")
+	apiErr := &runclient.APIError{Status: 500, Message: "x"}
+	assert.Equal(t, error(apiErr), checkHint(apiErr), "서버가 답한 오류는 그대로 둔다")
 }

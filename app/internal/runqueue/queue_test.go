@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 	"time"
 
@@ -257,4 +261,31 @@ func TestQueueFiles(t *testing.T) {
 	assert.Equal(t, "# 다시 만든 결과", string(b))
 	assert.Error(t, q.WriteFile(a.ID, "job.json", nil))
 	assert.ErrorIs(t, q.WriteFile(99, "report.md", nil), ErrNotFound)
+}
+
+func TestQueueFilesAreGroupReadable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("유닉스 권한")
+	}
+	dir := t.TempDir()
+	f := newFakeExec()
+	f.onStart = func(r *Run) {
+		require.NoError(t, r.WriteFile("verdict.md", []byte("# 판정")))
+		r.Logf("시작")
+	}
+	q, err := Open(dir, f)
+	require.NoError(t, err)
+	stop := start(q)
+	defer stop()
+	a, _ := q.Submit("a", "kim", nil)
+	waitRun(t, f)
+
+	// 분석 계정은 실행 서버 그룹으로 보고서를 읽기만 한다
+	for _, name := range []string{"verdict.md", jobFile, logFile} {
+		st, err := os.Stat(filepath.Join(dir, strconv.FormatInt(a.ID, 10), name))
+		require.NoError(t, err, name)
+		assert.NotZero(t, st.Mode().Perm()&0o040, "%s: 그룹 읽기", name)
+		assert.Zero(t, st.Mode().Perm()&0o022, "%s: 그룹·다른 계정 쓰기 없음", name)
+	}
+	f.release <- nil
 }

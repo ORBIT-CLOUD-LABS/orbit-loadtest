@@ -52,6 +52,7 @@ const Usage = `사용법: orbit-query <조회> ...
   grafana <경로>                                     Grafana API GET (검색·대시보드·annotation·데이터 소스 조회만)
   search [-size N] <인덱스> <Lucene 쿼리>            Elasticsearch 검색 (최근 순)
   kubectl get|logs <인자...>                         astra의 읽기 전용 kubeconfig로 kubectl
+                                                    (클러스터는 --context ota-main|ota-sub|cdn-main|cdn-sub)
   journal [-since T] [-until T] [-lines N] <유닛>   astra 서비스 로그 (journalctl)
 
 T는 RFC3339, 유닉스 초, 또는 지금부터 얼마 전(1h, 30m)이다.
@@ -199,7 +200,9 @@ func parseSearch(args []string) (Request, error) {
 var safeArg = regexp.MustCompile(`^[A-Za-z0-9._:/=,@%+-]{1,253}$`)
 
 // kubectlFlags는 받는 kubectl 플래그와 값을 받는지다. 대상·자격증명을 바꾸는 플래그(--kubeconfig,
-// --server, --token, --as, --context 등)와 끝나지 않는 플래그(-f, -w)는 목록에 없어 거부된다.
+// --server, --token, --as 등)와 끝나지 않는 플래그(-f, -w)는 목록에 없어 거부된다. --context는 astra의
+// 읽기 전용 kubeconfig 안에서 클러스터만 고르므로 kubectlContexts 값만 받는다.
+// astra 강제 명령(infra-query/orbit-query-astra.sh)도 같은 목록으로 한 번 더 본다.
 var kubectlFlags = map[string]bool{
 	"-n": true, "--namespace": true, "-A": false, "--all-namespaces": false,
 	"-l": true, "--selector": true, "--field-selector": true,
@@ -207,7 +210,11 @@ var kubectlFlags = map[string]bool{
 	"-c": true, "--container": true, "--all-containers": false, "--prefix": false,
 	"--tail": true, "--since": true, "--since-time": true, "--timestamps": false,
 	"-p": false, "--previous": false, "--limit-bytes": true,
+	"--context": true,
 }
+
+// kubectlContexts는 astra 읽기 전용 kubeconfig의 context(클러스터) 이름이다.
+var kubectlContexts = map[string]bool{"ota-main": true, "ota-sub": true, "cdn-main": true, "cdn-sub": true}
 
 var kubectlOutputs = map[string]bool{"wide": true, "yaml": true, "json": true, "name": true}
 
@@ -238,8 +245,15 @@ func parseKubectl(args []string) (Request, error) {
 			i++
 			value = args[i]
 		}
+		// 값 자리에 플래그를 넣으면 kubectl이 그 값을 다음 플래그처럼 읽을 수 있다
+		if takesValue && (value == "" || strings.HasPrefix(value, "-")) {
+			return Request{}, fmt.Errorf("%w: kubectl %s 값 %q", ErrNotAllowed, name, value)
+		}
 		if (name == "-o" || name == "--output") && !kubectlOutputs[value] {
 			return Request{}, fmt.Errorf("%w: kubectl -o는 wide·yaml·json·name만 받습니다", ErrNotAllowed)
+		}
+		if name == "--context" && !kubectlContexts[value] {
+			return Request{}, fmt.Errorf("%w: kubectl --context는 ota-main·ota-sub·cdn-main·cdn-sub만 받습니다", ErrNotAllowed)
 		}
 	}
 	return Request{Kind: KindAstra, Remote: append([]string{"kubectl"}, args...)}, nil

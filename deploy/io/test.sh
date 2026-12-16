@@ -18,6 +18,8 @@ OTA=ota-SECRET-2222
 GRAF=grafana-SECRET-3333
 HOOK=https://discord.com/api/webhooks/1/hook-SECRET-4444
 PW=sudo-SECRET-5555
+QGRAF=viewer-SECRET-6666
+ESPW=es-SECRET-7777
 
 mkdir -p "$WORK/bin"
 stub() {
@@ -44,6 +46,11 @@ case $host in
   orbit-fault@*)
     [ -e "$ST/fault-ok" ] || exit 255
     printf 'fault infra.vm-poweroff recovery.vm-start vm\ntarget fw-1 vm\ntarget ota-main/orbit-server workload\n'
+    ;;
+  orbit-query@*)
+    [ -e "$ST/query-ok" ] || exit 255
+    [ "$cmd" = "-- kubectl get namespaces -o name" ] || exit 2
+    printf 'namespace/ota\nnamespace/cdn\n'
     ;;
   io | astra) exec bash -c "$cmd" ;;
   *) exit 255 ;;
@@ -75,17 +82,40 @@ EOF
 stub id <<'EOF'
 case $1 in
   -u) echo 0 ;;
-  -nG) cat "$ST/groups" ;;
+  -nG) cat "$ST/groups-$2" 2>/dev/null ;;
 esac
 EOF
 stub getent <<'EOF'
 [ -e "$ST/user-$2" ]
 EOF
 stub useradd <<'EOF'
-touch "$ST/user-${*: -1}"
+u=${*: -1}
+touch "$ST/user-$u"
+g=''
+while [ $# -gt 0 ]; do [ "$1" = --groups ] && g=$2; shift; done
+echo "$u $g" >"$ST/groups-$u"
 EOF
 stub usermod <<'EOF'
-echo "alice docker" >"$ST/groups"
+# usermod -aG <그룹> <계정>
+echo "$(cat "$ST/groups-$3" 2>/dev/null) $2" >"$ST/groups-$3"
+EOF
+stub gpasswd <<'EOF'
+# gpasswd -d <계정> <그룹>
+sed -i.bak "s/ $3$//; s/ $3 / /" "$ST/groups-$2"
+EOF
+stub visudo <<'EOF'
+grep -q '^orbit-analysis ALL=(orbit-query) NOPASSWD: /usr/local/bin/orbit-query$' "${*: -1}"
+EOF
+# runuser -u <계정> -- <명령>: 분석 계정 권한을 흉내 낸다. leak가 있으면 실행 서버 자격증명이 읽히는 io다
+stub runuser <<'EOF'
+shift 3
+case "$*" in
+  "test -r "*/etc/orbit-loadtest/* | "test -r "*/etc/orbit-query/*) [ -e "$ST/leak" ] ;;
+  "test -r "* | "test -w "*) [ -e "${*: -1}" ] ;;
+  curl*) [ -e "$ST/leak" ] || exit 7 ;;
+  sudo*) exit 2 ;;
+  *) exit 1 ;;
+esac
 EOF
 stub chown <<'EOF'
 case "${FAKE_CHOWN_FAIL:-}" in "") ;; *) case "$*" in *"$FAKE_CHOWN_FAIL"*) exit 1 ;; esac ;; esac
@@ -129,8 +159,10 @@ done
 printf '#!/usr/bin/env bash\necho %s\n' "$v" >"$out"
 EOF
 stub curl <<'EOF'
-url='' w=0 stdin=0
+url='' w=0 stdin=0 sock='' prev=''
 for a in "$@"; do
+  [ "$prev" = --unix-socket ] && sock=$a
+  prev=$a
   case $a in
     -w) w=1 ;;
     -K | @-) stdin=1 ;;
@@ -142,9 +174,10 @@ ok() { if [ "$w" = 1 ]; then printf '%s' "${1:-200}"; else printf '%s' "${2:-}";
 case $url in
   https://ota.orbit-labs.space/) ok 200 ;;
   https://grafana.orbit-labs.space/api/health) ok 200 ;;
-  http://127.0.0.1:8740/v1/health)
+  http://localhost/v1/health)
+    [ "$sock" = /run/orbit-runserver/api.sock ] || exit 7
     [ -e "$ST/active-orbit-runserver" ] || exit 7
-    echo '{"version":"v1","api":1}' ;;
+    echo '{"version":"v1","api":2}' ;;
   http://192.168.100.107:9093/*)
     [ -e "$ST/am-ok" ] || exit 28
     echo '[{"labels":{"alertname":"Watchdog"}}]' ;;
@@ -163,7 +196,7 @@ reset() {
   # 실제 io에 원래 있는 폴더
   mkdir -p "$ROOT/etc/systemd/system" "$ROOT/usr/local/bin" "$ROOT/var/lib" "$ROOT/opt" "$ST"
   echo 'ID=ubuntu' >"$ROOT/etc/os-release"
-  echo "alice sudo" >"$ST/groups"
+  echo "alice sudo" >"$ST/groups-alice"
   echo '["fw","rp-core","rp-ota","rp-cdn"]' >"$ST/pairs"
   touch "$ST/active-docker"
   unset FAKE_SUDO_PW FAKE_CHOWN_FAIL
@@ -190,11 +223,13 @@ expect_called() { grep -qF -- "$1" "$CALLS" || fail "부르지 않음: $1"; }
 expect_not_called() { ! grep -qF -- "$1" "$CALLS" || fail "불렀음: $1"; }
 expect_no_secret() {
   local s
-  for s in "$ENROLL" "$OTA" "$GRAF" "$HOOK" "$PW"; do
+  for s in "$ENROLL" "$OTA" "$GRAF" "$HOOK" "$PW" "$QGRAF" "$ESPW"; do
     ! printf '%s\n' "$out" | grep -qF -- "$s" || fail "출력에 비밀값: $s"
     ! grep -qF -- "$s" "$CALLS" || fail "명령 인자에 비밀값: $s"
   done
 }
+# has_mode <경로> <8진 권한>: 권한이 정확히 그 값이면 참
+has_mode() { [ -n "$(find "$1" -maxdepth 0 -perm "$2")" ]; }
 snapshot() { (cd "$ROOT" && find . -print0 | sort -z | xargs -0 ls -ld 2>/dev/null | awk '{print $1, $5, $NF}'; find . -type f -exec cksum {} +) | sort; }
 
 E=/etc/orbit-loadtest
@@ -220,7 +255,7 @@ expect_called "modprobe sch_netem"
 expect_called "useradd --system --no-create-home --shell /usr/sbin/nologin orbit-runserver"
 expect_called "systemctl restart orbit-runserver"
 expect_called "go build"
-expect_out '/v1/health: {"version":"v1","api":1}'
+expect_out '/v1/health: {"version":"v1","api":2}'
 expect_out "2 실행 서버: 설치됨"
 expect_out "3 알림 감시: 건너뜀 — io → metric VM 9093 접속 안 됨(orbit-infrastructure 방화벽 대기)"
 expect_out "4 인프라 장애: 건너뜀 — astra 주소 없음(--fault-host)"
@@ -385,6 +420,87 @@ expect_rc 0
 expect_out "[ok] ota-main: delete pods -n ota → yes"
 expect_out "[ok] cdn-sub: get secrets -n cdn → no"
 expect_out "[ok] cdn-main: patch deployments/scale -n kube-system → yes"
+
+CASE="6 분석: 계정·래퍼·sudoers·쓰기 폴더, 자격증명은 숨긴 입력"
+reset
+run "$ENROLL
+$OTA
+$GRAF
+$QGRAF
+$ESPW
+" --analysis --es-url https://es.test:9200 --es-user reader --query-host astra.test
+expect_rc 0
+expect_called "useradd --create-home --shell /bin/bash --groups orbit-runserver orbit-analysis"
+expect_called "useradd --system --no-create-home --shell /usr/sbin/nologin orbit-query"
+grep -q "./cmd/orbit-query" "$CALLS" || fail "조회 래퍼를 빌드하지 않음"
+[ -x "$ROOT/usr/local/bin/orbit-query" ] || fail "조회 래퍼가 없음"
+expect_file /etc/sudoers.d/orbit-query "orbit-analysis ALL=(orbit-query) NOPASSWD: /usr/local/bin/orbit-query"
+cfg() { python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); a,b=sys.argv[2].split("."); print(c[a][b])' "$ROOT/etc/orbit-query/config.json" "$1"; }
+[ "$(cfg grafana.token)" = "$QGRAF" ] || fail "Grafana Viewer 토큰을 쓰지 않음"
+[ "$(cfg grafana.url)" = https://grafana.orbit-labs.space ] || fail "Grafana 주소: $(cfg grafana.url)"
+[ "$(cfg elasticsearch.password)" = "$ESPW" ] || fail "ES 비밀번호를 쓰지 않음"
+[ "$(cfg elasticsearch.url) $(cfg elasticsearch.username)" = "https://es.test:9200 reader" ] || fail "ES 주소·계정"
+[ "$(cfg astra.host) $(cfg astra.user) $(cfg astra.identityFile)" = "astra.test orbit-query /etc/orbit-query/astra_ed25519" ] || fail "astra 설정"
+has_mode "$ROOT/etc/orbit-query/config.json" 600 || fail "설정 파일이 0600이 아님"
+has_mode "$ROOT/etc/orbit-query" 700 || fail "설정 폴더가 0700이 아님"
+for d in analysis plans/claude requests/catalog requests/recovery; do
+  has_mode "$ROOT/var/lib/orbit-runserver/$d" 2770 || fail "$d 폴더가 2770이 아님"
+done
+expect_out 'command="/usr/local/sbin/orbit-query-astra.sh io" ssh-ed25519 AAAAfake'
+expect_out "6 분석(orbit-query): 설치됨, 조회 일부 못 함 — astra 조회 강제 명령 안 됨"
+expect_out "[ok] docker 그룹 → 아님"
+expect_out "[ok] /etc/orbit-loadtest/orbit-fault-key 읽기 → 거부"
+expect_out "[ok] /etc/orbit-query/config.json 읽기 → 거부"
+expect_out "[ok] 실행 서버 API 소켓(작업 넣기) → 거부"
+expect_out "[ok] /var/lib/orbit-runserver/requests/recovery 쓰기 → 됨"
+expect_out "[ok] orbit-query kubectl delete → 거부"
+expect_no_secret
+
+CASE="6 분석: astra 강제 명령이 붙으면 설치됨, 다시 실행하면 묻지 않음"
+touch "$ST/query-ok"
+run "" status
+expect_out "6 분석(orbit-query): 설치됨"
+expect_out "분석 계정의 조회 래퍼 조회"
+run ""
+expect_rc 0
+expect_out "모두 채워져 있음"
+expect_not_called "useradd"
+expect_not_called "visudo"
+expect_no_out "조회 래퍼 astra 키 만듦"
+
+CASE="6 분석: 분석 계정이 docker 그룹이면 빼고, 쓰기 폴더 권한을 맞추고, 자격증명이 읽히면 다름"
+echo "orbit-analysis orbit-runserver docker" >"$ST/groups-orbit-analysis"
+touch "$ST/leak"
+chmod 0750 "$ROOT/var/lib/orbit-runserver/plans/claude"
+run ""
+expect_called "gpasswd -d orbit-analysis docker"
+expect_out "분석 쓰기 폴더 $ROOT/var/lib/orbit-runserver/plans/claude 권한 맞추기 (2770)"
+has_mode "$ROOT/var/lib/orbit-runserver/plans/claude" 2770 || fail "손으로 만든 계획 폴더 권한을 맞추지 않음"
+expect_out "[다름] /etc/orbit-loadtest/vault-secret-id 읽기 — 기대: 거부 / 실제: 읽힘"
+expect_out "[다름] 실행 서버 API 소켓(작업 넣기) — 기대: 거부 / 실제: 붙음"
+rm -f "$ST/leak"
+
+CASE="6 분석: 켜지 않으면 건너뜀, dry-run은 바꾸지 않음"
+reset
+run "$ENROLL
+$OTA
+$GRAF
+"
+expect_out "6 분석(orbit-query): 건너뜀 — 켜지 않음(--analysis)"
+expect_not_called "useradd --create-home"
+before=$(snapshot)
+run "" --dry-run --analysis
+expect_rc 0
+expect_out "(dry-run) orbit-analysis 계정 만들기"
+expect_out "(dry-run) 분석 쓰기 폴더"
+expect_out "(dry-run) 물을 값: 조회 래퍼 Grafana 보기 전용(Viewer)"
+expect_not_called "useradd"
+[ "$(snapshot)" = "$before" ] || fail "dry-run이 파일을 바꿈: $(diff <(echo "$before") <(snapshot))"
+
+CASE="--es-url에는 --es-user"
+run "" --es-url https://es.test:9200
+expect_rc 1
+expect_out "--es-url에는 --es-user가 필요합니다"
 
 CASE="허용하지 않는 문자"
 run "" --fault-host 'x;rm'

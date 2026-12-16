@@ -46,17 +46,27 @@ func (c *runServerConn) open(ctx context.Context, host string) (*runclient.Clien
 		return c.client, nil
 	}
 	c.closeLocked()
-	t, err := remote.SSH{Host: host}.Forward(ctx, runclient.RemoteAddr)
+	t, err := remote.SSH{Host: host}.Forward(ctx, runclient.RemoteSocket)
 	if err != nil {
 		return nil, err
 	}
 	cl := &runclient.Client{BaseURL: "http://" + t.LocalAddr}
 	if _, err := cl.Check(ctx); err != nil {
 		t.Close()
-		return nil, err
+		return nil, checkHint(err)
 	}
 	c.host, c.tunnel, c.client = host, t, cl
 	return cl, nil
+}
+
+// checkHint는 터널은 열렸는데 실행 서버가 답하지 않을 때 흔한 이유를 붙인다. ssh는 io 쪽 소켓에
+// 붙지 못해도 로컬 포트를 열어 두므로, 소켓이 없거나 권한이 없으면 첫 요청에서야 끊긴다.
+func checkHint(err error) error {
+	var apiErr *runclient.APIError
+	if errors.Is(err, runclient.ErrVersion) || errors.As(err, &apiErr) {
+		return err
+	}
+	return fmt.Errorf("%w (io의 %s에 붙지 못함: 실행 서버가 꺼졌거나, API 판 2 전 서버(deploy/io/install.sh로 갱신)이거나, 접속 계정이 docker 그룹이 아님)", err, runclient.RemoteSocket)
 }
 
 func (c *runServerConn) close() {

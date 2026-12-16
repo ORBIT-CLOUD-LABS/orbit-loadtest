@@ -35,8 +35,15 @@ ExecStart=/usr/local/bin/orbit-runserver \
   -fault-key-file ${CREDENTIALS_DIRECTORY}/orbit-fault-key \
   $ORBIT_RUNSERVER_ARGS
 # 작업·실행 상태·보고서를 /var/lib/orbit-runserver에 남긴다. 다시 떠도 이어 간다.
+# 분석 계정(orbit-analysis)은 orbit-runserver 그룹으로 보고서를 읽기만 한다(#107). 그래서 새 파일·폴더는
+# 그룹 읽기까지만 열고 다른 계정에는 닫는다(UMask).
 StateDirectory=orbit-runserver
 StateDirectoryMode=0750
+UMask=0027
+# API 소켓 /run/orbit-runserver/api.sock(-socket 기본값). 소켓은 docker 그룹(-socket-group 기본값)에 0660으로
+# 열어 팀 계정만 붙고 분석 계정은 붙지 못한다. 폴더는 다른 계정도 지나갈 수 있게 0755로 둔다.
+RuntimeDirectory=orbit-runserver
+RuntimeDirectoryMode=0755
 Restart=on-failure
 RestartSec=5s
 # SIGTERM을 받으면 돌던 작업을 그대로 두고 끝낸다(다시 뜨면 이어 감).

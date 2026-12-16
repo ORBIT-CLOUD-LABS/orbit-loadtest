@@ -16,6 +16,10 @@ usage() {
   --vault-role-id <id>   자동 회차 AppRole role id. secret id·Vault CA가 있으면 붙인다
   --ask-optional         비어 있는 선택 값(Vault secret id, CDN Edge 토큰, 판정 알림 웹훅, 알림 감시 웹훅)도 묻는다
   --astra <SSH 호스트>   astra에 sudo로 들어가 orbit-fault kubeconfig 권한을 읽어 본다(auth can-i, 바꾸지 않음)
+  --analysis             6 분석: 분석 계정·조회 래퍼·sudoers·쓰기 폴더를 설치하고 Grafana Viewer 토큰을 묻는다
+  --es-url <주소>        조회 래퍼 Elasticsearch 주소 (--es-user와 함께, 비밀번호는 묻는다)
+  --es-user <계정>       조회 래퍼 Elasticsearch 읽기 전용 계정
+  --query-host <주소>    io에서 닿는 astra 주소(조회 강제 명령). 없으면 --fault-host
 EOF
 }
 
@@ -23,17 +27,22 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
 
 host='' mode=install dry=0 fault_host='' role_id='' ask_optional=0 astra=''
+analysis=0 es_url='' es_user='' query_host=''
 while [ $# -gt 0 ]; do
   case $1 in
     -h | --help) usage; exit 0 ;;
     --dry-run) dry=1; shift ;;
     --ask-optional) ask_optional=1; shift ;;
-    --fault-host | --vault-role-id | --astra)
+    --analysis) analysis=1; shift ;;
+    --fault-host | --vault-role-id | --astra | --es-url | --es-user | --query-host)
       [ $# -ge 2 ] || { usage >&2; exit 2; }
       case $1 in
         --fault-host) fault_host=$2 ;;
         --vault-role-id) role_id=$2 ;;
         --astra) astra=$2 ;;
+        --es-url) es_url=$2 ;;
+        --es-user) es_user=$2 ;;
+        --query-host) query_host=$2 ;;
       esac
       shift 2
       ;;
@@ -53,9 +62,11 @@ die() {
   exit 1
 }
 # 원격 명령줄에 그대로 들어가는 값은 셸 특수 문자를 받지 않는다
-for v in "$host" "$fault_host" "$role_id" "$astra"; do
+for v in "$host" "$fault_host" "$role_id" "$astra" "$es_user" "$query_host"; do
   case $v in *[!A-Za-z0-9.:@_-]*) die "허용하지 않는 문자가 있습니다: $v" ;; esac
 done
+case $es_url in *[!A-Za-z0-9.:/_-]*) die "허용하지 않는 문자가 있습니다: $es_url" ;; esac
+[ -z "$es_url" ] || [ -n "$es_user" ] || die "--es-url에는 --es-user가 필요합니다"
 
 STEP=io-step.sh
 remote_dir=''
@@ -115,29 +126,39 @@ upload() {
 }
 
 # build: 커밋 버전이 io와 같으면 건너뛴다. 커밋하지 않은 변경(-dirty)이 있으면 늘 다시 올린다.
+# 조회 래퍼(orbit-query)는 같은 커밋으로 함께 빌드하고, io는 6 분석을 켰을 때만 설치한다.
+# --analysis면 버전이 같아도 래퍼를 올린다(io에 없거나 다르면 바꿈).
 build() {
-  local version installed
+  local version installed cmds="orbit-runserver orbit-query" c
   version=$(git -C "$REPO" describe --always --dirty)
   installed=$(ssh "$host" "bash $remote_dir/$STEP version" </dev/null || true)
   if [ "$installed" = "$version" ] && [ "${version%-dirty}" = "$version" ]; then
-    echo "[빌드] io와 같은 버전($version), 건너뜀"
-    return 0
+    cmds=orbit-query
+    if [ "$analysis" = 0 ]; then
+      echo "[빌드] io와 같은 버전($version), 건너뜀"
+      return 0
+    fi
   fi
   if [ "$dry" = 1 ]; then
-    echo "[빌드] (dry-run) orbit-runserver $version 빌드·복사 (io: ${installed:-없음})"
+    echo "[빌드] (dry-run) $cmds $version 빌드·복사 (io: ${installed:-없음})"
     return 0
   fi
   command -v go >/dev/null 2>&1 || die "go가 없습니다. app/go.mod의 Go를 설치하세요"
-  echo "[빌드] orbit-runserver $version (io: ${installed:-없음})"
-  (cd "$REPO/app" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-X main.version=$version" -o "$work/orbit-runserver" ./cmd/orbit-runserver) || die "빌드 실패"
-  upload "$work/orbit-runserver" orbit-runserver
+  for c in $cmds; do
+    echo "[빌드] $c $version (io: ${installed:-없음})"
+    (cd "$REPO/app" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-X main.version=$version" -o "$work/$c" "./cmd/$c") || die "빌드 실패: $c"
+    upload "$work/$c" "$c"
+  done
 }
 
 # credentials: 비어 있는 필수 값(OTA·Grafana, 새 io면 차량 등록 키)만 묻는다. 이미 채운 값은 묻지 않는다.
 credentials() {
   local names name label opt=''
   [ "$ask_optional" = 0 ] || opt=--optional
+  [ "$analysis" = 0 ] || opt="$opt --analysis"
+  [ -z "$es_user" ] || opt="$opt --es"
+  # shellcheck disable=SC2086 # 옵션 여러 개를 나눠 넘긴다
   names=$(root needs $opt </dev/null) || die "자격증명 상태를 읽지 못했습니다"
   echo "[자격증명]"
   [ -n "$names" ] || { echo "  모두 채워져 있음"; return 0; }
@@ -149,6 +170,8 @@ credentials() {
       vault-secret-id) label="Vault AppRole secret id (선택, Enter로 건너뜀)" ;;
       cdn-edge-token) label="CDN Edge 토큰 (선택, Enter로 건너뜀)" ;;
       discord-webhook-url) label="판정 알림 Discord 웹훅 URL (선택, Enter로 건너뜀)" ;;
+      query-grafana-token) label="조회 래퍼 Grafana 보기 전용(Viewer) 서비스 계정 토큰 (분석, Enter로 건너뜀)" ;;
+      query-es-password) label="조회 래퍼 Elasticsearch 읽기 계정 비밀번호 (분석, Enter로 건너뜀)" ;;
       watchdog-webhook) label="알림 감시 장애 채널 Discord 웹훅, 끝에 /slack 없음 (선택, Enter로 건너뜀)" ;;
       *) die "모르는 값 이름: $name" ;;
     esac
@@ -227,6 +250,9 @@ credentials
 install_args="--bundle $remote_dir"
 [ -z "$fault_host" ] || install_args="$install_args --fault-host $fault_host"
 [ -z "$role_id" ] || install_args="$install_args --vault-role-id $role_id"
+[ "$analysis" = 0 ] || install_args="$install_args --analysis"
+[ -z "$es_url" ] || install_args="$install_args --es-url $es_url --es-user $es_user"
+[ -z "$query_host" ] || install_args="$install_args --query-host $query_host"
 # shellcheck disable=SC2086
 root install $install_args </dev/null || exit 1
 root status </dev/null
