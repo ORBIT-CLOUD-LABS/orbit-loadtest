@@ -70,8 +70,8 @@ type Scheduler struct {
 	// rest·poll은 시험에서 휴지·확인 간격을 줄일 때 쓴다. 0이면 Config 값이다.
 	rest, poll time.Duration
 	mu         sync.Mutex
-	st   State
-	wake chan struct{}
+	st         State
+	wake       chan struct{}
 }
 
 // ErrNoConfig는 일정 설정 파일 없이 일정을 켜려 할 때다.
@@ -232,7 +232,8 @@ func (s *Scheduler) step(ctx context.Context) {
 		return
 	}
 	st := s.state()
-	if !st.Enabled() || s.now().Before(st.NextAt) {
+	// 설정 파일을 빼고 다시 떴으면 남은 상태가 켜져 있어도 넣지 않는다.
+	if !st.Enabled() || s.now().Before(st.NextAt) || (!s.Config.HasBaseline() && !s.Config.HasStanding()) {
 		return
 	}
 	if _, err := os.Stat(s.Config.StopFile); err == nil {
@@ -289,7 +290,7 @@ func (s *Scheduler) next(ctx context.Context, st State) (round, bool) {
 	}
 	for _, t := range tracks {
 		switch {
-		case t == TrackBaseline && st.Baseline:
+		case t == TrackBaseline && st.Baseline && s.Config.HasBaseline():
 			rounds := s.Config.Baseline.Rounds
 			br := rounds[st.BaselineNext%len(rounds)]
 			r, err := baselineRound(s.Config, s.Catalog, br)
@@ -299,7 +300,7 @@ func (s *Scheduler) next(ctx context.Context, st State) (round, bool) {
 				continue
 			}
 			return r, true
-		case t == TrackStanding && st.Standing:
+		case t == TrackStanding && st.Standing && s.Config.HasStanding():
 			if r, ok := s.nextStanding(ctx, st); ok {
 				return r, true
 			}
