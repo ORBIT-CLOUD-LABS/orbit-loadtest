@@ -93,6 +93,10 @@ func TestQueryCommand(t *testing.T) {
 		"sudo -u orbit-query /usr/local/bin/orbit-query prom query up\nrm x",
 		`sudo -u orbit-query /usr/local/bin/orbit-query prom query 'up`,
 		`sudo -u orbit-query /usr/local/bin/orbit-query shell`,
+		// \로 따옴표 구분을 속여 ;를 따옴표 안처럼 보이게 하는 경우
+		`sudo -u orbit-query /usr/local/bin/orbit-query prom query \'; rm x; echo \'`,
+		`sudo -u orbit-query /usr/local/bin/orbit-query prom query "\\" ; rm x "`,
+		`sudo -u orbit-query /usr/local/bin/orbit-query prom query up \`,
 	}
 	for _, c := range bad {
 		assert.Error(t, QueryCommand(c), c)

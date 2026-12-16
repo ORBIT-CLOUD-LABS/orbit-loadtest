@@ -141,8 +141,10 @@ func (t Transcript) Denied() int {
 	return len(t.Result.PermissionDenials)
 }
 
-// readOnlyTools는 파일을 읽기만 하거나 Claude 안에서만 도는 도구다.
-var readOnlyTools = []string{"Read", "Glob", "Grep", "LS", "TodoWrite", "Task", "Agent"}
+// readOnlyTools는 파일을 읽기만 하거나 Claude 안에서만 도는 도구다(할 일 목록, 하위 에이전트, 도구 찾기).
+// 하위 에이전트의 도구 사용도 같은 기록에 나오므로 따로 검사된다.
+var readOnlyTools = []string{"Read", "Glob", "Grep", "LS", "TodoWrite", "Task", "Agent", "ToolSearch",
+	"TaskCreate", "TaskUpdate", "TaskList", "TaskGet"}
 
 // Violations는 실행된 도구 사용 가운데 허용 밖인 것이다. 권한 설정(analysis/settings.json)이 막은 시도는
 // 실행되지 않았으므로 빼고, 실행된 것만 본다. 허용은 조회 명령(QueryCommand)과 분석 쓰기 경로(Dirs.Writable)
@@ -189,6 +191,7 @@ var queryKinds = []string{"prom", "grafana", "search", "kubectl", "journal"}
 
 // QueryCommand는 Bash 명령이 조회 래퍼 하나만 부르는지 본다. 따옴표 밖의 명령 잇기·파이프·방향 바꾸기와
 // 따옴표 밖·큰따옴표 안의 명령 치환은 받지 않는다(PromQL의 `a|b`처럼 따옴표 안 문자는 그대로 둔다).
+// 작은따옴표 밖의 \는 셸처럼 다음 글자 하나를 문자 그대로로 보고 건너뛴다(`\'`·`"\\"`로 따옴표 구분을 속이지 못하게).
 func QueryCommand(cmd string) error {
 	cmd = strings.TrimSpace(cmd)
 	rest, ok := strings.CutPrefix(cmd, queryPrefix)
@@ -200,8 +203,15 @@ func QueryCommand(cmd string) error {
 		return fmt.Errorf("모르는 조회 %q", kind)
 	}
 	var quote rune
-	prev := rune(0)
+	prev, escaped := rune(0), false
 	for _, c := range rest {
+		if escaped {
+			if c == '\n' {
+				return errors.New("줄바꿈·명령 치환은 받지 않음")
+			}
+			escaped, prev = false, 0
+			continue
+		}
 		switch {
 		case quote == '\'':
 			if c == '\'' {
@@ -209,8 +219,10 @@ func QueryCommand(cmd string) error {
 			}
 		case c == '\n' || c == '`' || (c == '(' && prev == '$'):
 			return errors.New("줄바꿈·명령 치환은 받지 않음")
+		case c == '\\':
+			escaped = true
 		case quote == '"':
-			if c == '"' && prev != '\\' {
+			if c == '"' {
 				quote = 0
 			}
 		case c == '\'' || c == '"':
@@ -220,7 +232,7 @@ func QueryCommand(cmd string) error {
 		}
 		prev = c
 	}
-	if quote != 0 {
+	if quote != 0 || escaped {
 		return errors.New("닫히지 않은 따옴표")
 	}
 	return nil
