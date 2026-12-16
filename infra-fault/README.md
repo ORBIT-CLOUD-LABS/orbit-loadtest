@@ -1,0 +1,55 @@
+# 인프라 장애 스크립트
+
+io가 astra에 SSH로 부르는 장애 스크립트(`orbit-fault.sh`)다. fw·rp·클러스터에 장애를 넣으려면 방화벽 안쪽 권한이 필요한데, io는 방화벽 바깥에 있어서 astra가 대신 실행한다.
+io의 전용 키는 이 스크립트만 실행할 수 있고(`authorized_keys`의 `command=`) 셸은 받지 않는다. 설치는 [docs/io-setup.md](../docs/io-setup.md#인프라-장애-키-astra).
+
+## 명령
+
+io에서 `ssh orbit-fault <명령>`으로 부른다. 스크립트는 `SSH_ORIGINAL_COMMAND`를 단어로 나눠 읽고, 소문자·숫자·`.:/-` 밖의 글자가 있으면 거부한다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `list` | 받는 동작(`fault <부품> <복구 부품> <대상 갈래>`)과 대상(`target <이름> <갈래>`) |
+| `status` | 풀리지 않은 장애. 없으면 `none` |
+| `<장애 부품> <대상>` | 장애 넣기. 풀리지 않은 장애가 있으면 거부 |
+| `<복구 부품> <대상>` | 지금 장애 되돌리기. 지금 장애의 복구 짝·대상이 아니면 거부 |
+
+부품 ID와 대상 이름은 관리 앱의 상시 시험 목록(`app/internal/catalog`)과 같다. `catalog/faultscript_test.go`가 `list` 출력과 catalog를 대조하므로 한쪽을 바꾸면 다른 쪽도 고친다.
+
+| 장애 부품 | 복구 부품 | 대상 | 실제 명령 (astra에서) |
+| --- | --- | --- | --- |
+| `infra.vm-poweroff` | `recovery.vm-start` | VM (`fw-1`) | `virsh destroy` / `virsh start` |
+| `infra.vm-nic-down` | `recovery.vm-nic-up` | VM | 안쪽 NIC(`br0`)에 `virsh domif-setlink ... down` / `up` |
+| `infra.service-stop` | `recovery.service-start` | `<VM>:<서비스>` (`rp-cdn-2:nginx`) | VM에 SSH로 `sudo -n systemctl stop` / `start` |
+| `infra.pod-delete` | `recovery.pod-ready` | `<클러스터>/<워크로드>` (`ota-main/orbit-server`) | 파드 하나 `kubectl delete --force` / `kubectl rollout status` |
+| `infra.deployment-zero` | `recovery.deployment-restore` | `<클러스터>/<워크로드>` | `kubectl scale --replicas=0` / 적어 둔 개수로 |
+
+- VM은 [orbit-infrastructure docs/vms.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/vms.md)의 물리 호스트에 있다. fw·rp는 astra에서 `qemu:///system`으로, 클러스터 VM은 `qemu+ssh://orbit-fault@<sol|mercury|vesper|terra>/system`으로 다룬다.
+- 워크로드는 `orbit-server`(namespace `ota`), `edge`(`cdn`, `edge-seoul`·`edge-daejeon`·`edge-busan`), `traefik`(`kube-system`)이다. kubeconfig는 `/etc/orbit-fault/kube/orbit-<클러스터>.yaml`.
+- 대상은 목록에 있는 것만 받는다. vault·log·metric·secure·astra·io는 목록에 없다.
+- 장애 길이는 스크립트가 재지 않는다. 부른 쪽(실행 서버)이 시간이 되면 복구 부품을 부른다.
+
+## 한 번에 장애 하나
+
+장애를 넣으면 `/var/lib/orbit-fault/active`에 장애·대상·복구 짝·부른 쪽·시각(NIC 끊기는 MAC, Deployment 0개는 원래 개수)을 적고, 복구가 끝나면 지운다. 이 파일이 있으면 다음 장애를 거부한다.
+장애 명령이 실패해도 반쯤 들어갔을 수 있어 파일을 남긴다. 복구 부품은 여러 번 불러도 같은 결과가 되므로 그대로 복구를 부르면 풀린다.
+
+## 기록
+
+부를 때마다 `/var/log/orbit-fault/fault.log`와 journal(`journalctl -t orbit-fault`)에 한 줄씩 남긴다. 거부한 호출도 남긴다.
+
+```text
+2026-12-16T15:00:00+0900 caller=io from=<io 주소> command="infra.service-stop rp-cdn-2:nginx" result=ok
+```
+
+`result`는 `ok`, `rejected`(목록 밖·형식·장애 중), `failed`(실행 실패)다. 종료 코드는 0, 2, 1이다.
+
+## 시험
+
+실제 명령(virsh·ssh·kubectl·logger·flock)을 가짜로 바꿔 돌린다.
+
+```bash
+bash infra-fault/test.sh
+shellcheck infra-fault/*.sh
+cd app && go test ./internal/catalog/   # catalog와 대조
+```
