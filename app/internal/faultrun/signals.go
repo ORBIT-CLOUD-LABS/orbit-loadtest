@@ -1,0 +1,167 @@
+package faultrun
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
+)
+
+// Snapshot은 감지 신호를 한 번 읽은 값이다.
+type Snapshot struct {
+	// VIP는 쌍마다 VIP 주인이다(orbit_vip_owner가 1인 줄의 label). 주인이 없으면 "없음"이다.
+	VIP map[string]string `json:"vip,omitempty"`
+	// Pods는 Deployment마다 준비된 파드 수다(kube_deployment_status_replicas_available).
+	Pods map[string]float64 `json:"pods,omitempty"`
+}
+
+// Empty는 읽은 신호가 하나도 없는지다.
+func (s Snapshot) Empty() bool { return len(s.VIP) == 0 && len(s.Pods) == 0 }
+
+// Changed는 base(넣기 전)와 비교해 장애가 보이는지다. VIP 주인이 바뀌었거나 파드가 줄었으면 참이다.
+// 부하로 파드가 늘어나는 것(HPA)은 장애로 보지 않는다.
+func (s Snapshot) Changed(base Snapshot) bool { return s.diff(base) != "" }
+
+// Restored는 base(넣기 전)로 돌아왔는지다. VIP 주인이 같고 파드가 넣기 전 수 이상이면 참이다.
+// 넣기 전에 있던 신호가 지금 읽히지 않으면 돌아오지 않은 것으로 본다.
+func (s Snapshot) Restored(base Snapshot) bool { return s.diff(base) == "" }
+
+// diff는 base와 다른 점을 한 줄로 적는다. 같으면 빈 문자열이다.
+func (s Snapshot) diff(base Snapshot) string {
+	var out []string
+	for _, pair := range slices.Sorted(maps.Keys(base.VIP)) {
+		if now, was := s.VIP[pair], base.VIP[pair]; now != was {
+			out = append(out, fmt.Sprintf("VIP %s 주인 %s → %s", pair, was, orNone(now)))
+		}
+	}
+	for _, d := range slices.Sorted(maps.Keys(base.Pods)) {
+		now, ok := s.Pods[d]
+		if was := base.Pods[d]; !ok || now < was {
+			out = append(out, fmt.Sprintf("%s 파드 %.0f → %.0f", d, was, now))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "읽히지 않음"
+	}
+	return s
+}
+
+// Signals는 장애 대상의 감지 신호를 읽는다.
+type Signals interface {
+	Read(ctx context.Context, f faults.InfraFault) (Snapshot, error)
+}
+
+// Prom은 Prometheus 즉시 조회다. grafana.Client(Grafana 데이터 소스 프록시)가 채운다.
+type Prom interface {
+	PromInstant(ctx context.Context, query string, at time.Time) ([]grafana.PromSample, error)
+}
+
+// PromSignals는 Prometheus(Grafana 경유)에서 감지 신호를 읽는다. 구간 리포트(rangereport)와 같은 길이다.
+type PromSignals struct {
+	Prom Prom
+	// Now가 nil이면 time.Now다.
+	Now func() time.Time
+}
+
+// vipOwnerMetric은 쌍마다 VIP를 가진 VM이 1인 지표다(orbit-infrastructure keepalived 수집).
+const vipOwnerMetric = "orbit_vip_owner"
+
+// Read는 대상 쌍의 VIP 주인과, 대상이 클러스터면 그 클러스터의 Deployment별 준비된 파드 수를 읽는다.
+func (p PromSignals) Read(ctx context.Context, f faults.InfraFault) (Snapshot, error) {
+	now := time.Now
+	if p.Now != nil {
+		now = p.Now
+	}
+	at := now()
+	s := Snapshot{}
+	if f.Target.Pair != "" {
+		res, err := p.Prom.PromInstant(ctx, fmt.Sprintf(`%s{pair=%q}`, vipOwnerMetric, f.Target.Pair), at)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("VIP 주인 읽기: %w", err)
+		}
+		if len(res) > 0 {
+			s.VIP = map[string]string{f.Target.Pair: vipOwner(res)}
+		}
+	}
+	if q := podQuery(f.Target); q != "" {
+		res, err := p.Prom.PromInstant(ctx, q, at)
+		if err != nil {
+			return Snapshot{}, fmt.Errorf("파드 수 읽기: %w", err)
+		}
+		for _, r := range res {
+			if s.Pods == nil {
+				s.Pods = map[string]float64{}
+			}
+			s.Pods[r.Metric["deployment"]] = r.Value
+		}
+	}
+	return s, nil
+}
+
+// vipOwner는 값이 1인 줄의 label(지표 이름·쌍 제외)을 이어 주인 이름으로 쓴다. 둘이면 함께 적는다.
+func vipOwner(res []grafana.PromSample) string {
+	var owners []string
+	for _, r := range res {
+		if r.Value != 1 {
+			continue
+		}
+		var labels []string
+		for _, k := range slices.Sorted(maps.Keys(r.Metric)) {
+			if k != "__name__" && k != "pair" {
+				labels = append(labels, k+"="+r.Metric[k])
+			}
+		}
+		owners = append(owners, strings.Join(labels, ","))
+	}
+	if len(owners) == 0 {
+		return "없음"
+	}
+	slices.Sort(owners)
+	return strings.Join(owners, " + ")
+}
+
+// workloadDeployments는 워크로드 대상의 Deployment 이름 조건이다(장애 스크립트 workload_deployments와 같다).
+var workloadDeployments = map[string]string{
+	"orbit-server": "orbit-server",
+	"edge":         "edge-.*",
+	"traefik":      "traefik",
+}
+
+// podQuery는 대상이 클러스터(VM·k3s·워크로드)면 그 클러스터의 Deployment별 준비된 파드 수 조회다.
+// 워크로드면 그 워크로드의 Deployment만 본다. 클러스터가 아니면(fw·rp) 빈 문자열이다.
+func podQuery(t catalog.Target) string {
+	if t.Pair != "ota" && t.Pair != "cdn" {
+		return ""
+	}
+	cluster, sel := clusterOf(t), ""
+	if t.Class == catalog.TargetWorkload {
+		sel = fmt.Sprintf(`,deployment=~%q`, workloadDeployments[t.Name[len(cluster)+1:]])
+	}
+	return fmt.Sprintf(`sum by (deployment) (kube_deployment_status_replicas_available{cluster=%q,namespace=~"ota|cdn|kube-system"%s})`, cluster, sel)
+}
+
+// clusterOf는 클러스터 대상의 클러스터 이름이다(ota-main-2 → ota-main, ota-main-2:k3s → ota-main,
+// ota-main/edge → ota-main).
+func clusterOf(t catalog.Target) string {
+	name := t.Name
+	if i := strings.IndexAny(name, ":/"); i >= 0 {
+		if name[i] == '/' {
+			return name[:i]
+		}
+		name = name[:i]
+	}
+	if i := strings.LastIndex(name, "-"); i >= 0 {
+		return name[:i]
+	}
+	return name
+}
