@@ -1,26 +1,31 @@
 package main
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
-	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 )
 
-func TestInfraPinCategory(t *testing.T) {
-	cat := func(name string) string {
-		tg, ok := catalog.FindTarget(name)
-		assert.True(t, ok, name)
-		return infraPinCategory(tg.Pair)
+func TestRecoveryNote(t *testing.T) {
+	timed, err := faults.NewInfraFault("infra.vm-poweroff", "rp-cdn-1", 60)
+	require.NoError(t, err)
+	assert.Contains(t, recoveryNote(true, timed), "앱을 닫아도 됩니다")
+	assert.Contains(t, recoveryNote(false, timed), "그동안 앱을 닫으면 복구가 불리지 않습니다")
+
+	untimed, err := faults.NewInfraFault("infra.pod-delete", "ota-main/orbit-server", 0)
+	require.NoError(t, err)
+	assert.NotContains(t, recoveryNote(false, untimed), "앱을 닫으면")
+}
+
+func TestInfraStatusText(t *testing.T) {
+	assert.Equal(t, "none", infraStatusText(InfraFaultView{Server: true}))
+	v := InfraFaultView{
+		Active:  &faultrun.Record{Label: "VM 강제 종료 rp-cdn-1 60초", State: faultrun.StateInjected},
+		Blocked: &faultrun.Record{Label: "서비스 멈춤 rp-cdn-2:nginx 30초", Error: "서비스 시작 실패"},
 	}
-	assert.Equal(t, "NETWORK", cat("fw-1"))
-	assert.Equal(t, "CDN", cat("rp-cdn-1"))
-	assert.Equal(t, "CDN", cat("cdn-sub/edge"))
-	assert.Equal(t, "SERVER", cat("ota-main-2:k3s"))
-	// AddPin은 모르는 분류를 거부하므로 모든 대상이 핀 분류 안에 들어야 한다
-	for _, tg := range catalog.Targets() {
-		assert.True(t, slices.Contains(PinCategories, infraPinCategory(tg.Pair)), tg.Name)
-	}
+	assert.Equal(t, "진행 중 VM 강제 종료 rp-cdn-1 60초 (injected) · 복구 실패로 막힘 서비스 멈춤 rp-cdn-2:nginx 30초: 서비스 시작 실패", infraStatusText(v))
 }

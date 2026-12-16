@@ -2,17 +2,27 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runclient"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
 // ---- 인프라 장애 ----
-// 앱 → io(SSH) → astra 장애 스크립트(전용 키, 강제 명령). 종류·대상은 catalog 목록만 고를 수 있다.
-// 길이 뒤 복구는 앱이 부른다. io에서 도는 복구 타이머는 자동 복구(#98)가 맡는다.
+// 실행 서버 모드: 앱 → 실행 서버 API → io에서 astra 장애 스크립트. 길이 뒤 복구·감지·핀·기록지는 실행 서버가
+// 맡으므로 앱을 닫아도 된다(internal/faultrun). 복구가 실패하면 실행 서버가 다음 장애를 막고 앱이 경고한다.
+// 앱 직접 실행(실행 서버 사용 꺼짐): 앱 → io(SSH) → 장애 스크립트. 길이 뒤 복구를 앱이 부르므로 그동안 앱을
+// 닫으면 복구가 불리지 않고, 감지·복구 시각과 기록지도 남기지 않는다(넣을 때 핀 하나만).
 
 // eventInfraFault는 인프라 장애 진행 줄(넣음·핀·복구)을 화면 기록으로 보낸다.
 const eventInfraFault = "infra-fault:log"
@@ -37,22 +47,37 @@ func (a *App) InfraFaultImpact(part, target string, durationSec int) (string, er
 	if err != nil {
 		return "", err
 	}
-	return f.Impact(), nil
+	return f.Impact() + "\n" + recoveryNote(a.config().UseRunServer, f), nil
 }
 
-// InjectInfraFault는 인프라 장애를 넣고, 넣으면 Grafana 핀을 남긴 뒤, 길이가 지나면
-// 복구 짝을 부른다. 끝날 때까지 돌아오지 않는다. 오류도 기록 줄로 보낸다.
+// recoveryNote는 누가 되돌리는지다. 실행 서버면 앱을 닫아도 되고, 앱 직접 실행이면 앱이 켜져 있어야 한다.
+func recoveryNote(server bool, f faults.InfraFault) string {
+	if server {
+		return "실행 서버(io)가 되돌리므로 앱을 닫아도 됩니다. 감지·복구 시각을 장애 기록지와 Grafana 핀으로 남깁니다."
+	}
+	if f.DurationSec > 0 {
+		return "앱이 되돌리므로 그동안 앱을 닫으면 복구가 불리지 않습니다. 설정에서 '실행 서버 사용'을 켜면 io가 되돌리고 기록지를 남깁니다."
+	}
+	return "앱이 되돌립니다. 감지·복구 시각은 실행 서버 모드에서만 기록지로 남습니다."
+}
+
+// InjectInfraFault는 인프라 장애를 넣는다. 실행 서버 모드면 넣기만 기다리고 돌아오며, 길이 뒤 복구는
+// 실행 서버가 한다(진행은 InfraFaultView로 읽는다). 앱 직접 실행이면 넣고 핀을 남긴 뒤 길이가 지나
+// 복구 짝을 부를 때까지 돌아오지 않는다. 오류도 기록 줄로 보낸다.
 func (a *App) InjectInfraFault(part, target string, durationSec int) (faults.InfraResult, error) {
 	f, err := faults.NewInfraFault(part, target, durationSec)
 	if err != nil {
 		a.infraLog(err.Error(), true)
 		return faults.InfraResult{}, err
 	}
+	if a.config().UseRunServer {
+		return a.serverInjectInfra(f)
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, time.Duration(durationSec)*time.Second+10*time.Minute)
 	defer cancel()
 	res, err := a.injector().InjectInfra(ctx, f, func(out string) {
 		a.infraLog(f.Label()+" 넣음: "+out, false)
-		if _, perr := a.AddPin(infraPinCategory(f.Target.Pair), "인프라 장애 "+f.Label(), 0); perr != nil {
+		if _, perr := a.AddPin(faults.PinCategory(f.Target.Pair), "인프라 장애 "+f.Label(), 0); perr != nil {
 			a.infraLog("핀을 남기지 못했습니다: "+perr.Error(), true)
 		}
 	})
@@ -64,8 +89,66 @@ func (a *App) InjectInfraFault(part, target string, durationSec int) (faults.Inf
 	return res, err
 }
 
-// RecoverInfraFault는 지금 장애의 복구 짝을 부른다. 앱이 복구를 부르지 못했을 때 쓴다.
+// serverInjectInfra는 실행 서버에 장애를 넣는다. 넣은 사람은 이 앱 이름(계정@컴퓨터)으로 남는다.
+func (a *App) serverInjectInfra(f faults.InfraFault) (faults.InfraResult, error) {
+	var rec faultrun.Record
+	err := a.withRunServer(runServerControlTimeout, func(ctx context.Context, cl *runclient.Client) error {
+		var err error
+		rec, err = cl.InjectInfra(ctx, runapi.InfraFaultRequest{Owner: scenarioOwner(), Part: f.Part.ID, Target: f.Target.Name, DurationSec: f.DurationSec})
+		return err
+	})
+	if err != nil {
+		a.infraLog(err.Error(), true)
+		return faults.InfraResult{Fault: f.Label()}, err
+	}
+	a.infraLog(fmt.Sprintf("%s 넣음(실행 서버): %s · %s에 %s", f.Label(), rec.Output, rec.RecoverAt.Local().Format("15:04:05"), f.Recovery.Name), false)
+	return faults.InfraResult{Fault: f.Label(), Output: rec.Output}, nil
+}
+
+// InfraFaultView는 실행 서버의 인프라 장애 상태다. Server가 거짓이면(앱 직접 실행) 나머지는 비어 있다.
+type InfraFaultView struct {
+	Server bool `json:"server"`
+	// Error는 실행 서버에 붙지 못했거나 서버가 인프라 장애를 받지 않는 이유다.
+	Error string `json:"error,omitempty"`
+	// Status는 진행 중인 장애(active), 복구에 실패해 다음 장애를 막고 있는 장애(blocked), 최근 기록이다.
+	faultrun.Status
+}
+
+// InfraFaultView는 실행 서버의 인프라 장애 진행과 막힘을 읽는다. 화면이 주기적으로 불러 단계 변화와
+// 복구 실패를 기록·경고한다.
+func (a *App) InfraFaultView() InfraFaultView {
+	v := InfraFaultView{Server: a.config().UseRunServer, Status: faultrun.Status{Recent: []faultrun.Record{}}}
+	if !v.Server {
+		return v
+	}
+	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
+		st, err := cl.InfraStatus(ctx)
+		if err == nil {
+			v.Status = st
+		}
+		return err
+	})
+	if err != nil {
+		v.Error = err.Error()
+	}
+	return v
+}
+
+// RecoverInfraFault는 복구 짝을 부른다. 앱 직접 실행이면 지금 장애(part, target)의 복구 짝을 바로 부르고,
+// 실행 서버 모드면 복구에 실패한 장애의 복구를 실행 서버가 다시 하게 한다.
 func (a *App) RecoverInfraFault(part, target string) (string, error) {
+	if a.config().UseRunServer {
+		var rec faultrun.Record
+		err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
+			var err error
+			rec, err = cl.RetryInfra(ctx)
+			return err
+		})
+		if err != nil {
+			return "", err
+		}
+		return rec.Label + " 다시 복구 중(실행 서버)", nil
+	}
 	f, err := faults.FindInfraFault(part, target)
 	if err != nil {
 		return "", err
@@ -75,21 +158,84 @@ func (a *App) RecoverInfraFault(part, target string) (string, error) {
 	return a.injector().RecoverInfra(ctx, f)
 }
 
-// InfraFaultStatus는 astra에 풀리지 않은 장애가 있는지 읽는다. 없으면 none이다.
-func (a *App) InfraFaultStatus() (string, error) {
-	ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
-	defer cancel()
-	return a.injector().InfraStatus(ctx)
+// DismissInfraFault는 복구에 실패한 장애를 확인 처리해 실행 서버가 다음 장애를 다시 받게 한다.
+// 대상을 손으로 원래대로 돌려놓은 뒤 부른다.
+func (a *App) DismissInfraFault() (string, error) {
+	var rec faultrun.Record
+	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
+		var err error
+		rec, err = cl.DismissInfra(ctx)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return rec.Label + " 확인 처리함. 다음 장애를 넣을 수 있습니다", nil
 }
 
-// infraPinCategory는 대상 쌍에 맞는 핀 분류다. fw는 망, CDN 쪽 rp·클러스터는 CDN, 나머지는 서버다.
-func infraPinCategory(pair string) string {
-	switch pair {
-	case "fw":
-		return "NETWORK"
-	case "rp-cdn", "cdn":
-		return "CDN"
-	default:
-		return "SERVER"
+// InfraFaultStatus는 지금 장애를 한 줄로 읽는다. 앱 직접 실행이면 astra 장애 스크립트의 상태(없으면 none),
+// 실행 서버 모드면 실행 서버의 진행·막힘이다.
+func (a *App) InfraFaultStatus() (string, error) {
+	if !a.config().UseRunServer {
+		ctx, cancel := context.WithTimeout(a.ctx, time.Minute)
+		defer cancel()
+		return a.injector().InfraStatus(ctx)
 	}
+	v := a.InfraFaultView()
+	if v.Error != "" {
+		return "", errors.New(v.Error)
+	}
+	return infraStatusText(v), nil
+}
+
+func infraStatusText(v InfraFaultView) string {
+	var parts []string
+	if r := v.Active; r != nil {
+		parts = append(parts, fmt.Sprintf("진행 중 %s (%s)", r.Label, r.State))
+	}
+	if r := v.Blocked; r != nil {
+		parts = append(parts, fmt.Sprintf("복구 실패로 막힘 %s: %s", r.Label, r.Error))
+	}
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ExportInfraSheet는 실행 서버의 장애 기록지 전체를 고른 곳에 CSV로, 같은 이름의 .md로 Markdown 표를
+// 저장한다. 취소하면 빈 문자열이다. 회차별 기록지는 작업 폴더의 faults.csv·faults.md에 있다.
+func (a *App) ExportInfraSheet() (string, error) {
+	if !a.config().UseRunServer {
+		return "", errors.New("장애 기록지는 실행 서버 모드에서만 남습니다. 설정에서 '실행 서버 사용'을 켜 주십시오")
+	}
+	dst, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "장애 기록지 저장",
+		DefaultFilename: "infra-faults-" + time.Now().Format("0102-1504") + ".csv",
+		Filters:         []runtime.FileFilter{{DisplayName: "CSV", Pattern: "*.csv"}},
+	})
+	if err != nil || dst == "" {
+		return "", err
+	}
+	var sheet []runreport.FaultRecord
+	err = a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
+		var err error
+		sheet, err = cl.InfraSheet(ctx)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	csv, err := runreport.FaultSheetCSV(sheet, time.Local)
+	if err != nil {
+		return "", err
+	}
+	dst = strings.TrimSuffix(dst, ".csv")
+	if err := os.WriteFile(dst+".csv", []byte(csv), 0o644); err != nil {
+		return "", err
+	}
+	md := "# 장애 기록지\n\n" + runreport.FaultSheetMarkdown(sheet, time.Local)
+	if err := os.WriteFile(dst+".md", []byte(md), 0o644); err != nil {
+		return "", err
+	}
+	return dst + ".csv", nil
 }

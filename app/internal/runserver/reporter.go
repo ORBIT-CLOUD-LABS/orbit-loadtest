@@ -27,6 +27,9 @@ const (
 	// VerdictFile·VerdictJSONFile은 합격 기준 판정·시험 조건·유실 대조·장애 기록지다.
 	VerdictFile     = "verdict.md"
 	VerdictJSONFile = "verdict.json"
+	// FaultsFile·FaultsCSVFile은 장애 기록지 표(구간 안에 넣은 인프라 장애)다. 넣은 장애가 없으면 남기지 않는다.
+	FaultsFile    = "faults.md"
+	FaultsCSVFile = "faults.csv"
 )
 
 // 구간 리포트에 적는 Grafana annotation 태그다. 앱(pin.go, launch_record.go)과 같다.
@@ -59,6 +62,9 @@ type Reporter struct {
 	Access string
 	// Dir은 작업 폴더의 부모(실행 서버 -data)다. 알림에 보고서 위치로 적는다.
 	Dir string
+	// Faults는 from~to에 넣은 인프라 장애 기록지다((*faultrun.Manager).Sheet). nil이면 장애 기록지 없이
+	// 복구 시간을 알림으로 잰다.
+	Faults func(from, to time.Time) []runreport.FaultRecord
 	// Notify는 판정 요약을 보낸다(Discord). nil이면 보내지 않는다.
 	Notify func(ctx context.Context, text string) error
 	// Now가 nil이면 time.Now다.
@@ -91,6 +97,17 @@ func (p *Reporter) write(ctx context.Context, job runqueue.Job, st scenario.Stat
 		Conditions: runreport.Conditions{ScenarioFile: st.File, Access: p.Access},
 	}
 	files := map[string]string{}
+	if p.Faults != nil {
+		rep.Faults = p.Faults(rep.Range.From, rep.Range.To)
+	}
+	if len(rep.Faults) > 0 {
+		csv, err := runreport.FaultSheetCSV(rep.Faults, now.Location())
+		if err != nil {
+			return runreport.Report{}, err
+		}
+		files[FaultsCSVFile] = csv
+		files[FaultsFile] = fmt.Sprintf("# 회차 %d 장애 기록지: %s\n\n", job.ID, rep.Title) + runreport.FaultSheetMarkdown(rep.Faults, now.Location())
+	}
 	var lost runreport.Value
 	if prev != nil {
 		rep.Conditions.Vehicles, rep.Conditions.Batches, rep.Loss = prev.Conditions.Vehicles, prev.Conditions.Batches, prev.Loss
@@ -135,8 +152,10 @@ func (p *Reporter) write(ctx context.Context, job runqueue.Job, st scenario.Stat
 	m[runreport.MetricLost] = lost
 	rep.Verdict = runreport.Judge(p.Criteria, m)
 	rep.Files = []string{VerdictFile, VerdictJSONFile}
-	if _, ok := files[RangeFile]; ok {
-		rep.Files = append(rep.Files, RangeFile)
+	for _, name := range []string{RangeFile, FaultsFile, FaultsCSVFile} {
+		if _, ok := files[name]; ok {
+			rep.Files = append(rep.Files, name)
+		}
 	}
 	rep.Files = append(rep.Files, ReportFile, ReportCSVFile)
 	files[VerdictFile] = rep.Markdown()

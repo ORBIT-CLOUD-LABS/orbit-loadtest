@@ -45,3 +45,24 @@ func TestReadSecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, s)
 }
+
+func TestInfraSSH(t *testing.T) {
+	dir := t.TempDir()
+	empty, key := filepath.Join(dir, "empty"), filepath.Join(dir, "key")
+	require.NoError(t, os.WriteFile(empty, nil, 0o600))
+	require.NoError(t, os.WriteFile(key, []byte("-----BEGIN OPENSSH PRIVATE KEY-----\n"), 0o600))
+
+	for _, o := range []options{{}, {faultHost: "astra"}, {faultHost: "astra", faultKeyFile: empty}} {
+		_, ok, err := infraSSH(o)
+		require.NoError(t, err)
+		assert.False(t, ok, "주소·키가 없으면 인프라 장애를 받지 않는다: %+v", o)
+	}
+	s, ok, err := infraSSH(options{faultHost: "astra", faultKeyFile: key, dataDir: "/var/lib/orbit-runserver"})
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, "/var/lib/orbit-runserver/orbit-fault-known_hosts", s.KnownHosts)
+	assert.Equal(t, key, s.Key)
+
+	_, _, err = infraSSH(options{faultHost: "astra", faultKeyFile: filepath.Join(dir, "missing")})
+	assert.Error(t, err)
+}

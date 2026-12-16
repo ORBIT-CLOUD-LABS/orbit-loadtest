@@ -83,7 +83,7 @@ func TestReportMarkdown(t *testing.T) {
 	assert.Contains(t, md, "| Edge 이미지 | 기록 없음 |")
 	assert.Contains(t, md, "| 띄우기 2026-12-16 22:00:00 | b1 200대")
 
-	assert.Contains(t, md, "장애 기록지 없음. 주입·감지·복구 기록은 #98이 채운다.")
+	assert.Contains(t, md, "이 구간에 실행 서버가 넣은 인프라 장애 없음.")
 	assert.Contains(t, md, "| #31 | 10 | 9 | 1 | 0 | 1 | 2 |")
 	assert.Contains(t, md, "| #32 | 1 | - | 0 | - | - | 1 (서버에 캠페인 없음) |")
 	assert.Contains(t, md, "| #33 | 0 | - | 0 | - | - | 읽지 못함: timeout |")
@@ -94,14 +94,17 @@ func TestReportMarkdownFaults(t *testing.T) {
 	r := sampleReport()
 	r.Conditions.ImagesErr = "403"
 	r.Faults = []FaultRecord{
-		{Name: "서버 파드 종료", Injected: r.Range.From, Detected: r.Range.From.Add(time.Minute), Recovered: r.Range.From.Add(3 * time.Minute)},
-		{Name: "Edge 지연", Injected: r.Range.From.Add(10 * time.Minute)},
+		{RunID: 12, Name: "Deployment 0개 ota-main/orbit-server 60초", Kind: "Deployment 0개", Target: "ota-main/orbit-server",
+			Injected: r.Range.From, Detected: r.Range.From.Add(5 * time.Second),
+			RecoveryStarted: r.Range.From.Add(time.Minute), Recovered: r.Range.From.Add(3 * time.Minute)},
+		{RunID: 12, Name: "VM 강제 종료 rp-cdn-1 60초", Kind: "VM 강제 종료", Target: "rp-cdn-1", Injected: r.Range.From.Add(10 * time.Minute), Note: "복구 실패"},
 	}
 	r.Loss = nil
 	md := r.Markdown()
 	assert.Contains(t, md, "| server · Edge 이미지 | 읽지 못함: 403 |")
-	assert.Contains(t, md, "| 서버 파드 종료 | 2026-12-16 23:00:00 | 2026-12-16 23:01:00 | 2026-12-16 23:03:00 | 3분 |")
-	assert.Contains(t, md, "| Edge 지연 | 2026-12-16 23:10:00 | - | - | 복구 안 됨 |")
+	assert.Contains(t, md, "| RUN_ID | 유형 | 대상 | 주입 | 감지 | 복구 시작 | 복구 끝 | 감지까지(초) | 복구까지(초) | 비고 |")
+	assert.Contains(t, md, "| 12 | Deployment 0개 | ota-main/orbit-server | 2026-12-16 23:00:00 | 2026-12-16 23:00:05 | 2026-12-16 23:01:00 | 2026-12-16 23:03:00 | 5 | 120 | - |")
+	assert.Contains(t, md, "| 12 | VM 강제 종료 | rp-cdn-1 | 2026-12-16 23:10:00 | - | - | - | - | - | 복구 실패 |")
 	assert.Contains(t, md, "이 회차가 등록한 캠페인 없음")
 }
 
