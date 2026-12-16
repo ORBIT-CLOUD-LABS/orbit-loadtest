@@ -42,10 +42,11 @@ func (a *App) InfraFaultImpact(part, target string, durationSec int) (string, er
 }
 
 // InjectInfraFault는 인프라 장애를 넣고, 넣으면 Grafana 핀을 남긴 뒤, 길이가 지나면
-// 복구 짝을 부른다. 끝날 때까지 돌아오지 않는다.
+// 복구 짝을 부른다. 끝날 때까지 돌아오지 않는다. 오류도 기록 줄로 보낸다.
 func (a *App) InjectInfraFault(part, target string, durationSec int) (faults.InfraResult, error) {
 	f, err := faults.NewInfraFault(part, target, durationSec)
 	if err != nil {
+		a.infraLog(err.Error(), true)
 		return faults.InfraResult{}, err
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, time.Duration(durationSec)*time.Second+10*time.Minute)
