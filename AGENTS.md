@@ -19,6 +19,7 @@ Phase1 작업은 orbit `docs/phase1.md` 를 먼저 읽는다.
 | io 알림 경로 감시(`watchdog/`) 수정 | [watchdog/README.md](watchdog/README.md) |
 | k6 시나리오·fixture 작성 | [docs/requirements.md](docs/requirements.md) §k6 부하 실험, orbit `docs/api.md` |
 | 관리 앱(`app/`) 수정 | [app/README.md](app/README.md), [docs/io-setup.md](docs/io-setup.md) |
+| io·astra 설치, 실환경 확인, 남은 확인 항목 추가 | [docs/install-checklist.md](docs/install-checklist.md) |
 | 인프라 장애 스크립트(`infra-fault/`) 수정 | [infra-fault/README.md](infra-fault/README.md), [docs/io-setup.md](docs/io-setup.md) §인프라 장애 키 |
 | 장애 시험 집계 스크립트(`ha/`) 수정 | [ha/README.md](ha/README.md) |
 | Issue·Branch·커밋·PR·리뷰 | Org 공통 [CONTRIBUTING.md](https://github.com/ORBIT-CLOUD-LABS/.github/blob/main/CONTRIBUTING.md) |
