@@ -82,10 +82,9 @@ def message(action: str, state: dict, now: float, alertmanager_url: str, reason:
             f"이유: {reason}\n"
             "이 동안 metric VM 의 알림은 Discord 로 오지 않습니다. 복구되면 다시 알립니다."
         )
-    gone = state["alerted_at"]
     return (
         f"**[io 알림 감시] 알림 경로가 복구되었습니다** — {alertmanager_url} 에서 Watchdog 가 다시 보입니다.\n"
-        f"끊겼다고 알린 시각: {fmt_time(gone)}, 복구 확인: {fmt_time(now)}\n"
+        f"끊겼다고 알린 시각: {fmt_time(state['alerted_at'])}, 복구 확인: {fmt_time(now)}\n"
         "끊긴 동안 울렸어야 할 알림은 Grafana 에서 확인합니다."
     )
 

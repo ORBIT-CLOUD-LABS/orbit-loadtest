@@ -28,6 +28,10 @@ io: orbit-alert-watchdog.timer (1분) ──GET /api/v2/alerts?filter=alertname=
 - **Prometheus 만 죽으면** Alertmanager 는 마지막으로 받은 Watchdog 를 그 알림의 `endsAt`
   (Prometheus 가 보낸 시각 + 4 × max(평가 간격, 1분) = 약 4분)까지 들고 있다. 그래서 Prometheus 가
   멈춘 뒤 알림까지 7~8분 걸린다.
+- **Alertmanager → Discord 구간은 보지 않는다.** 이 감시가 보는 것은 Prometheus 가 살아 Alertmanager 까지
+  알림을 넣고 있는지다. Alertmanager 의 Discord 웹후크 파일·수신처가 깨진 것은 잡지 못한다 (그 확인은
+  `alertmanager/README.md` "전송 확인"). 그 구간까지 보려면 Watchdog 를 짧은 `repeat_interval` 로 io 의 수신기에
+  밀어 넣고 끊기면 알리는 방식(dead man's switch)이 필요하다.
 - silence 로 가려진 Watchdog 도 "보임" 으로 센다. Alertmanager 에서 모든 알림을 silence 해도 이 감시는
   울리지 않는다 (경로는 살아 있으므로).
 - 시험 중 일부러 넣은 장애로 울리는 알림은 끄지 않는다. 이 감시는 Watchdog 만 보므로 그 알림과 무관하다.
