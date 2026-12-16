@@ -86,6 +86,33 @@ http_code() {
 }
 
 app_user() { printf '%s\n' "${SUDO_USER:-}"; }
+in_docker_group() { id -nG "$1" 2>/dev/null | tr ' ' '\n' | grep -qx docker; }
+netem_loaded() { lsmod 2>/dev/null | grep -q '^sch_netem'; }
+agent_env_ok() { grep -q '^OTA_SERVER_URL=.' "$AGENT_ENV" 2>/dev/null && grep -q '^ENROLLMENT_KEY=.' "$AGENT_ENV"; }
+# health_body: /v1/health 응답. 서버 버전이 있으면 0
+health_body() {
+  body=$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null || true)
+  case $body in *'"version"'*) return 0 ;; *) return 1 ;; esac
+}
+# add_why <이유>: 부른 쪽의 why에 이유를 덧붙인다
+add_why() { why="${why:+$why, }$1"; }
+
+# 알림 경로 접속은 한 실행에서 한 번만 본다(시간 초과가 길어 install·status에서 되풀이하지 않게)
+AM_OK='' DISCORD_OK=''
+am_ok() {
+  if [ -z "$AM_OK" ]; then
+    AM_OK=0
+    [ "$(curl -sS -m 5 -G --data-urlencode 'filter=alertname="Watchdog"' "$ALERTMANAGER_URL/api/v2/alerts" 2>/dev/null | grep -c Watchdog || true)" -ge 1 ] && AM_OK=1
+  fi
+  [ "$AM_OK" = 1 ]
+}
+discord_ok() {
+  if [ -z "$DISCORD_OK" ]; then
+    DISCORD_OK=0
+    [ "$(http_code "$DISCORD_PROBE")" = 000 ] || DISCORD_OK=1
+  fi
+  [ "$DISCORD_OK" = 1 ]
+}
 
 # ---------------------------------------------------------------- 1 점검
 
@@ -125,7 +152,7 @@ cmd_check() {
   user=$(app_user)
   if [ -z "$user" ] || [ "$user" = root ]; then
     say "  앱 계정을 알 수 없어 docker 그룹은 건너뜀 (sudo로 부르지 않음)"
-  elif id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
+  elif in_docker_group "$user"; then
     say "  $user: docker 그룹 확인"
   else
     act "${user}를 docker 그룹에 넣기 (다시 접속해야 적용)" usermod -aG docker "$user"
@@ -133,14 +160,14 @@ cmd_check() {
 
   [ -d "$ETC" ] || act "$ETC 만들기 (root:docker 0750)" mkd 0750 root:docker "$ETC"
   if [ -e "$AGENT_ENV" ]; then
-    { grep -q '^OTA_SERVER_URL=.' "$AGENT_ENV" && grep -q '^ENROLLMENT_KEY=.' "$AGENT_ENV"; } ||
+    agent_env_ok ||
       die "${AGENT_ENV}에 OTA_SERVER_URL·ENROLLMENT_KEY 값이 없습니다. 이미 있는 파일은 덮어쓰지 않으므로 직접 고친 뒤 다시 실행하세요 (docs/io-setup.md 3절)"
     say "  agent.env 확인"
   else
     say "  agent.env 없음: 등록 키를 묻습니다"
   fi
 
-  if ! lsmod 2>/dev/null | grep -q '^sch_netem'; then
+  if ! netem_loaded; then
     act "sch_netem 모듈 올리기" modprobe sch_netem
   fi
   if ! grep -qx sch_netem "$NETEM_CONF" 2>/dev/null; then
@@ -260,20 +287,18 @@ set_run_args() {
   } | write_new 0644 root:root "$RUN_ENV"
 }
 
+# watchdog_reasons: 알림 감시를 설치하지 못하는 이유를 부른 쪽의 why에 덧붙인다
 watchdog_reasons() {
-  local r=
-  [ "$(curl -sS -m 5 -G --data-urlencode 'filter=alertname="Watchdog"' "$ALERTMANAGER_URL/api/v2/alerts" 2>/dev/null | grep -c Watchdog || true)" -ge 1 ] ||
-    r="io → metric VM 9093 접속 안 됨(orbit-infrastructure 방화벽 대기)"
-  [ "$(http_code "$DISCORD_PROBE")" != 000 ] || r="${r:+$r, }io → discord.com:443 안 됨(orbit-infrastructure)"
-  [ -n "$(env_value "$WD_ENV" DISCORD_WEBHOOK_URL)" ] || r="${r:+$r, }장애 채널 웹훅 없음(--ask-optional로 입력)"
-  printf '%s' "$r"
+  am_ok || add_why "io → metric VM 9093 접속 안 됨(orbit-infrastructure 방화벽 대기)"
+  discord_ok || add_why "io → discord.com:443 안 됨(orbit-infrastructure)"
+  [ -n "$(env_value "$WD_ENV" DISCORD_WEBHOOK_URL)" ] || add_why "장애 채널 웹훅 없음(--ask-optional로 입력)"
 }
 
 install_watchdog() {
   local src=$1 changed=0 f
   say "[3 알림 감시]"
-  local why
-  why=$(watchdog_reasons)
+  local why=''
+  watchdog_reasons
   if [ -n "$why" ]; then
     say "  건너뜀: $why"
     return 0
@@ -320,12 +345,19 @@ cmd_install() {
     act "Vault CA 설치 ($VAULT_CA, 0644)" put 0644 root:root "$bundle/vault-ca.crt" "$VAULT_CA"
   fi
 
-  # 4 인프라 장애: astra에 붙을 때만 -fault-host를 붙인다
-  local args new
+  # 4 인프라 장애: astra에 붙을 때만 -fault-host를 붙인다. 스크립트는 플래그를 더하기만 하고 바꾸거나 지우지 않는다.
+  local args new old role_old
   args=$(run_args)
   new=$args
-  [ -n "$fault_host" ] || fault_host=$(arg_value -fault-host)
-  if [ -n "$fault_host" ] && [ -z "$(arg_value -fault-host)" ]; then
+  old=$(arg_value -fault-host)
+  if [ -n "$fault_host" ] && [ -n "$old" ] && [ "$fault_host" != "$old" ]; then
+    say "  인프라 장애: 이미 -fault-host $old가 있어 바꾸지 않음. 바꾸려면 $RUN_ENV를 직접 고친 뒤 다시 실행"
+  fi
+  role_old=$(arg_value -vault-role-id)
+  if [ -n "$role_id" ] && [ -n "$role_old" ] && [ "$role_id" != "$role_old" ]; then
+    say "  자동 회차: 이미 -vault-role-id가 있어 바꾸지 않음. 바꾸려면 $RUN_ENV를 직접 고친 뒤 다시 실행"
+  fi
+  if [ -n "$fault_host" ] && [ -z "$old" ]; then
     local rc=0
     setup_fault_key "$fault_host" || rc=$?
     if [ "$rc" = 0 ]; then
@@ -335,7 +367,7 @@ cmd_install() {
     fi
   fi
   # 5 자동 회차: role id, secret id, Vault CA가 모두 있을 때만
-  if [ -n "$role_id" ] && [ -z "$(arg_value -vault-role-id)" ]; then
+  if [ -n "$role_id" ] && [ -z "$role_old" ]; then
     if filled "$ETC/vault-secret-id" && [ -e "$VAULT_CA" ]; then
       new="$new -vault-role-id $role_id"
     else
@@ -377,13 +409,13 @@ cmd_install() {
     say "  바뀐 것 없음, 다시 시작하지 않음"
   fi
   if [ "$DRY" = 0 ]; then
-    local body=''
+    local body='' up=0
     for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-      body=$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null || true)
-      case $body in *'"version"'*) break ;; esac
+      health_body && { up=1; break; }
       sleep 1
     done
-    case $body in *'"version"'*) say "  /v1/health: $body" ;; *) die "/v1/health가 응답하지 않습니다. journalctl -u orbit-runserver -n 30을 확인하세요" ;; esac
+    [ "$up" = 1 ] || die "/v1/health가 응답하지 않습니다. journalctl -u orbit-runserver -n 30을 확인하세요"
+    say "  /v1/health: $body"
   fi
 
   install_watchdog "$bundle"
@@ -416,17 +448,26 @@ missing_of() {
 
 # contract <결과> <항목> <약속> <실제> <몫>
 contract() { say "  [$1] $2 — 약속: $3 / 실제: $4 — $5"; }
+# label_contract <항목> <원하는 값들> <몫> <있는 값(줄마다)>: 원하는 값이 모두 있으면 ok
+label_contract() {
+  local have miss
+  have=$(printf '%s' "$4" | tr '\n' ' ')
+  miss=$(missing_of "$2" "$4")
+  if [ -z "$miss" ]; then
+    contract ok "$1" "$2" "${have:-없음}" "$3"
+  else
+    contract 다름 "$1" "$2" "빠짐: $miss / 있음: ${have:-없음}" "$3"
+  fi
+}
 
 cmd_contracts() {
   say "[다른 저장소 약속 점검] (읽기만 함)"
-  local n
-  n=$(curl -sS -m 5 -G --data-urlencode 'filter=alertname="Watchdog"' "$ALERTMANAGER_URL/api/v2/alerts" 2>/dev/null | grep -c Watchdog || true)
-  if [ "${n:-0}" -ge 1 ]; then
+  if am_ok; then
     contract ok "io → metric VM 9093" "Watchdog 알림 조회" "Watchdog 보임" orbit-infrastructure
   else
     contract 다름 "io → metric VM 9093" "Watchdog 알림 조회" "접속 안 됨 또는 Watchdog 없음(ufw io 출발지 허용 필요)" orbit-infrastructure
   fi
-  if [ "$(http_code "$DISCORD_PROBE")" != 000 ]; then
+  if discord_ok; then
     contract ok "io → discord.com:443" "나가기 허용" "접속됨" orbit-infrastructure
   else
     contract 다름 "io → discord.com:443" "나가기 허용" "접속 안 됨" orbit-infrastructure
@@ -469,47 +510,31 @@ cmd_contracts() {
     contract "못 봄" "Grafana 지표 label" "orbit_vip_owner·kube-state-metrics" "io에 python3 없음" "orbit-infrastructure·orbit-gitops"
     return 0
   fi
-  local p=/api/datasources/proxy/uid/prometheus/api/v1 got miss
-  got=$(grafana_get "$p/label/pair/values" --data-urlencode 'match[]=orbit_vip_owner' | json_strings 'j["data"]' || true)
-  miss=$(missing_of "$VIP_PAIRS" "$got")
-  if [ -z "$miss" ]; then
-    contract ok "orbit_vip_owner pair label" "$VIP_PAIRS" "$(printf '%s' "$got" | tr '\n' ' ')" "orbit-infrastructure(#228/#233)"
-  else
-    contract 다름 "orbit_vip_owner pair label" "$VIP_PAIRS" "빠짐: $miss / 있음: $(printf '%s' "$got" | tr '\n' ' ')" "orbit-infrastructure(#228/#233)"
-  fi
-  got=$(grafana_get "$p/label/cluster/values" --data-urlencode 'match[]=kube_deployment_status_replicas_available' | json_strings 'j["data"]' || true)
-  miss=$(missing_of "$CLUSTERS" "$got")
-  if [ -z "$miss" ]; then
-    contract ok "kube_deployment_status_replicas_available cluster label" "$CLUSTERS" "$(printf '%s' "$got" | tr '\n' ' ')" orbit-gitops
-  else
-    contract 다름 "kube_deployment_status_replicas_available cluster label" "$CLUSTERS" "빠짐: $miss / 있음: $(printf '%s' "$got" | tr '\n' ' ')" orbit-gitops
-  fi
-  got=$(grafana_get "$p/query" --data-urlencode 'query=count by (namespace) (kube_pod_container_info{namespace=~"ota|cdn",image!=""})' |
-    json_strings '[r["metric"].get("namespace","") for r in j["data"]["result"]]' || true)
-  miss=$(missing_of "ota cdn" "$got")
-  if [ -z "$miss" ]; then
-    contract ok "kube_pod_container_info image label" "namespace ota·cdn에 image" "있음" orbit-gitops
-  else
-    contract 다름 "kube_pod_container_info image label" "namespace ota·cdn에 image" "빠진 namespace: $miss" orbit-gitops
-  fi
+  local p=/api/datasources/proxy/uid/prometheus/api/v1
+  label_contract "orbit_vip_owner pair label" "$VIP_PAIRS" "orbit-infrastructure(#228/#233)" \
+    "$(grafana_get "$p/label/pair/values" --data-urlencode 'match[]=orbit_vip_owner' | json_strings 'j["data"]' || true)"
+  label_contract "kube_deployment_status_replicas_available cluster label" "$CLUSTERS" orbit-gitops \
+    "$(grafana_get "$p/label/cluster/values" --data-urlencode 'match[]=kube_deployment_status_replicas_available' | json_strings 'j["data"]' || true)"
+  label_contract "kube_pod_container_info image label(namespace)" "ota cdn" orbit-gitops \
+    "$(grafana_get "$p/query" --data-urlencode 'query=count by (namespace) (kube_pod_container_info{namespace=~"ota|cdn",image!=""})' |
+      json_strings '[r["metric"].get("namespace","") for r in j["data"]["result"]]' || true)"
 }
 
 cmd_status() {
   say "[요약]"
   local why='' user
   user=$(app_user)
-  command -v docker >/dev/null 2>&1 && systemctl is-active --quiet docker || why="Docker 없음"
-  if [ -n "$user" ] && [ "$user" != root ] && ! id -nG "$user" 2>/dev/null | tr ' ' '\n' | grep -qx docker; then
-    why="${why:+$why, }$user docker 그룹 아님"
+  { command -v docker >/dev/null 2>&1 && systemctl is-active --quiet docker; } || add_why "Docker 없음"
+  if [ -n "$user" ] && [ "$user" != root ] && ! in_docker_group "$user"; then
+    add_why "$user docker 그룹 아님"
   fi
-  { [ -r "$AGENT_ENV" ] && grep -q '^ENROLLMENT_KEY=.' "$AGENT_ENV"; } || why="${why:+$why, }agent.env 등록 키 없음"
-  lsmod 2>/dev/null | grep -q '^sch_netem' || why="${why:+$why, }sch_netem 없음"
+  agent_env_ok || add_why "agent.env 등록 키 없음"
+  netem_loaded || add_why "sch_netem 없음"
   local s1=0 s2=0 s4=0 s5=0 sch=0
   if [ -z "$why" ]; then say "  1 앱: 설치됨"; s1=1; else say "  1 앱: 빠짐 — $why"; fi
 
-  local body
-  body=$(curl -fsS -m 3 "$HEALTH_URL" 2>/dev/null || true)
-  if systemctl is-active --quiet orbit-runserver && case $body in *'"version"'*) true ;; *) false ;; esac; then
+  local body=''
+  if systemctl is-active --quiet orbit-runserver && health_body; then
     say "  2 실행 서버: 설치됨 — $body"
     s2=1
   elif [ ! -e "$UNIT" ]; then
@@ -524,7 +549,8 @@ cmd_status() {
   if systemctl is-active --quiet orbit-alert-watchdog.timer; then
     say "  3 알림 감시: 설치됨"
   else
-    why=$(watchdog_reasons)
+    why=''
+    watchdog_reasons
     say "  3 알림 감시: 건너뜀 — ${why:-설치 안 됨(다시 실행하면 설치)}"
   fi
 
@@ -538,10 +564,10 @@ cmd_status() {
   fi
 
   why=
-  [ -n "$(arg_value -vault-role-id)" ] || why="-vault-role-id 없음(--vault-role-id)"
-  filled "$ETC/vault-secret-id" || why="${why:+$why, }vault-secret-id 비어 있음"
-  filled "$ETC/cdn-edge-token" || why="${why:+$why, }cdn-edge-token 비어 있음"
-  [ -e "$VAULT_CA" ] || why="${why:+$why, }Vault CA 없음(~/.orbit/vault-ca.crt)"
+  [ -n "$(arg_value -vault-role-id)" ] || add_why "-vault-role-id 없음(--vault-role-id)"
+  filled "$ETC/vault-secret-id" || add_why "vault-secret-id 비어 있음"
+  filled "$ETC/cdn-edge-token" || add_why "cdn-edge-token 비어 있음"
+  [ -e "$VAULT_CA" ] || add_why "Vault CA 없음(~/.orbit/vault-ca.crt)"
   if [ -z "$why" ]; then say "  5 자동 회차: 켜짐"; s5=1; else say "  5 자동 회차: 건너뜀 — $why"; fi
   if [ -n "$(arg_value -schedule-file)" ] && [ -e "$ETC/schedule.json" ]; then
     say "    일정: 켤 수 있음 (POST /v1/schedule/on)"
