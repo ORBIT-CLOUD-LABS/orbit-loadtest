@@ -18,6 +18,10 @@ const (
 	logFile   = "log.txt"
 )
 
+// fileMode는 작업 폴더에 남기는 파일 권한이다. 분석 계정(orbit-analysis, 실행 서버 그룹)이 보고서를
+// 읽게 그룹 읽기까지 연다(#107). 비밀값은 작업 폴더에 남기지 않는다(보고서는 redact 필터를 거침).
+const fileMode fs.FileMode = 0o640
+
 // store는 dir/<작업 ID>/ 폴더에 작업 정보·실행 상태·로그·보고서를 둔다.
 type store struct {
 	dir string
@@ -74,6 +78,11 @@ func (s store) writeFile(id int64, name string, data []byte) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
+	// 임시 파일은 0600으로 만들어지므로 바꿔 넣기 전에 권한을 연다
+	if err := tmp.Chmod(fileMode); err != nil {
+		tmp.Close()
+		return err
+	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
@@ -94,7 +103,7 @@ func (s store) readFile(id int64, name string) ([]byte, error) {
 
 // appendLog는 작업 로그에 시각과 글 한 줄을 붙인다.
 func (s store) appendLog(id int64, at time.Time, text string) error {
-	f, err := os.OpenFile(filepath.Join(s.jobDir(id), logFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	f, err := os.OpenFile(filepath.Join(s.jobDir(id), logFile), os.O_CREATE|os.O_APPEND|os.O_WRONLY, fileMode)
 	if err != nil {
 		return err
 	}
