@@ -22,7 +22,10 @@ type Config struct {
 	DockerCLIImage string `json:"dockerCliImage"`
 	NetshootImage  string `json:"netshootImage"`
 	EnvFile        string `json:"envFile"`
-	ReportDir      string `json:"reportDir"`
+	// PinnedAddress(접속 주소 고정)는 차량 컨테이너의 OTA 서버·CDN 이름에 넣을 IPv4다.
+	// fw 바깥 VIP를 넣으면 실제 차량처럼 fw의 주소 변환을 거친다. 비우면 io에서 이름을 푼다.
+	PinnedAddress string `json:"pinnedAddress"`
+	ReportDir     string `json:"reportDir"`
 	// FirmwareDir는 설정의 펌웨어 만들기가 파일을 저장하는 Mac 폴더다.
 	FirmwareDir string `json:"firmwareDir"`
 	// VaultAddr와 VaultCACert는 펌웨어 서명(Vault Transit)에 쓴다. 토큰은

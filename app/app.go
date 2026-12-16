@@ -88,9 +88,10 @@ func (a *App) runner() remote.Runner { return remote.SSH{Host: a.config().SSHHos
 func (a *App) manager() *fleet.Manager {
 	c := a.config()
 	return &fleet.Manager{
-		Runner:  a.runner(),
-		Images:  fleet.Images{Agent: c.AgentImage, DockerCLI: c.DockerCLIImage, Netshoot: c.NetshootImage},
-		EnvFile: c.EnvFile,
+		Runner:        a.runner(),
+		Images:        fleet.Images{Agent: c.AgentImage, DockerCLI: c.DockerCLIImage, Netshoot: c.NetshootImage},
+		EnvFile:       c.EnvFile,
+		PinnedAddress: c.PinnedAddress,
 	}
 }
 
@@ -163,6 +164,9 @@ func (a *App) GetConfig() store.Config { return a.config() }
 
 // SaveConfig는 앱 설정을 저장한다.
 func (a *App) SaveConfig(c store.Config) error {
+	if err := fleet.ValidatePinnedAddress(c.PinnedAddress); err != nil {
+		return err
+	}
 	if err := a.store.SaveConfig(c); err != nil {
 		return err
 	}
@@ -281,8 +285,19 @@ func (a *App) Launch(spec fleet.Spec) (string, error) {
 	a.mu.Unlock()
 	go func() {
 		defer a.CancelLaunch(p.Batch)
+		started := time.Now()
+		recorded := false
 		err := m.Launch(lctx, p, spec, "", func(pr fleet.Progress) {
 			runtime.EventsEmit(a.ctx, eventLaunch, pr)
+			// 접속 주소는 첫 진행에 정해져 있다. 시험 조건으로 Grafana에 한 번 남긴다.
+			if !recorded {
+				recorded = true
+				go func() {
+					if err := a.recordLaunch(pr, started); err != nil {
+						runtime.LogWarningf(a.ctx, "record launch: %v", err)
+					}
+				}()
+			}
 		})
 		// 중단은 Launch가 Canceled로 이미 알렸다.
 		if err != nil && !errors.Is(err, context.Canceled) {

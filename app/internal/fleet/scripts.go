@@ -2,6 +2,7 @@ package fleet
 
 import (
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 
@@ -104,9 +105,26 @@ const CDNHost = "cdn.orbit-labs.space"
 // 이름마다 "<이름> <IPv4>" 한 줄을 찍는다. 못 푼 이름은 찍지 않는다. 수천 대가 체크인마다
 // Docker 내장 DNS로 같은 이름을 물으면 dockerd가 바빠질 때 조회가 timeout 나고,
 // agent는 등록 실패로 종료해 재시작을 반복한다(12/7 1,500대에서 231대).
-func OTAHostScript(envFile string) string {
+// pinned(접속 주소 고정)가 있으면 이름을 풀지 않고 두 이름 모두 그 주소로 찍는다.
+// 실제 차량처럼 fw 바깥 VIP로 들어가 fw의 주소 변환을 거치게 할 때 쓴다.
+func OTAHostScript(envFile, pinned string) string {
+	lookup := `ip=$(getent ahostsv4 "$n" | awk '{print $1; exit}')`
+	if pinned != "" {
+		lookup = "ip=" + remote.Quote(pinned)
+	}
 	return fmt.Sprintf(`u=$(sed -n 's/^OTA_SERVER_URL=//p' %s | tail -1); h=${u#*://}; h=${h%%%%/*}; h=${h%%%%:*}; `+
-		`for n in $h %s; do ip=$(getent ahostsv4 "$n" | awk '{print $1; exit}'); [ -n "$ip" ] && echo "$n $ip"; done; true`+"\n", remote.Quote(envFile), remote.Quote(CDNHost))
+		`for n in $h %s; do %s; [ -n "$ip" ] && echo "$n $ip"; done; true`+"\n", remote.Quote(envFile), remote.Quote(CDNHost), lookup)
+}
+
+// ValidatePinnedAddress는 접속 주소 고정 값을 확인한다. 비어 있으면 고정하지 않는다는 뜻이라 통과한다.
+func ValidatePinnedAddress(addr string) error {
+	if addr == "" {
+		return nil
+	}
+	if ip := net.ParseIP(addr); ip == nil || ip.To4() == nil {
+		return fmt.Errorf("접속 주소 고정은 IPv4 주소여야 한다: %q", addr)
+	}
+	return nil
 }
 
 // RunScript는 차량 한 대의 볼륨과 컨테이너를 만드는 명령이다. 결과는
