@@ -141,10 +141,11 @@ func TestCheckRejects(t *testing.T) {
 		{"장애 대상 수 초과", func(f *fixture) {
 			f.sub.Plan.Faults[0].Targets = []string{"rp-cdn-1:nginx", "rp-ota-1:nginx"}
 		}, CheckCatalog, "대상은 1개까지"},
-		{"Main과 Sub 함께", func(f *fixture) {
+		{"장애 스크립트가 받는 대상 수 초과", func(f *fixture) {
+			// 목록 검사를 거치지 않고 maxTargets가 2인 항목이 와도 장애 스크립트가 받는 1개까지만 고른다
 			f.checker.Catalog.Items[indexOf(t, f.checker.Catalog, "fault-nginx-stop")].Fault.MaxTargets = 2
-			f.sub.Plan.Faults[0].Targets = []string{"rp-cdn-1:nginx", "rp-cdn-2:nginx"}
-		}, CheckCatalog, "같은 쌍(rp-cdn)의 Main과 Sub"},
+			f.sub.Plan.Faults[0].Targets = []string{"rp-cdn-1:nginx", "rp-ota-1:nginx"}
+		}, CheckCatalog, "대상은 1개까지 고릅니다(2개)"},
 		{"장애 길이 범위 밖", func(f *fixture) { f.sub.Plan.Faults[0].Values["durationSec"] = 30 }, CheckCatalog, "durationSec 30는 항목 범위 60~300 밖"},
 		{"장애 길이 안 고름", func(f *fixture) { f.sub.Plan.Faults[0].Values = nil }, CheckCatalog, "값 durationSec를 고르지 않았습니다"},
 		{"장애 시각 범위 밖", func(f *fixture) { f.sub.Plan.Faults[0].At = 45 }, CheckCatalog, "시각 45분: 항목 범위 5~30분 밖"},
