@@ -105,6 +105,86 @@ docker volume ls -q --filter label=orbit.loadtest=1 | xargs -r docker volume rm
 docker network ls -q --filter label=orbit.loadtest=1 | xargs -r docker network rm
 ```
 
+## 인프라 장애 키 (astra)
+
+io가 astra의 장애 스크립트([infra-fault/](../infra-fault/README.md)) 하나만 부를 수 있는 전용 키다. 셸·포트 전달은 주지 않는다.
+개인키는 io에만 두고, astra에는 공개키만 넣는다. 그래서 astra에서 이 키로 io에 접속할 수 없다.
+
+astra 쪽 계정·설치 위치는 orbit-infrastructure 관례(스크립트 `/usr/local/sbin/orbit-*.sh`, 설정 `/etc/orbit-*`, 기록 `/var/log/orbit-*`, 시스템 계정)를 따른다. 아래는 손으로 하는 순서이고, orbit-infrastructure에 role이 생기면 그것으로 바꾼다.
+
+### io: 전용 키
+
+실행 서버(#102)를 돌리는 계정에서 한다. 사람 없이 부르므로 암호는 두지 않는다. 개인키는 복사하거나 저장소·문서에 남기지 않는다.
+
+```bash
+ssh-keygen -t ed25519 -N '' -C orbit-fault@io -f ~/.ssh/orbit-fault
+cat ~/.ssh/orbit-fault.pub     # astra에 넣을 공개키
+cat >>~/.ssh/config <<'EOF'
+Host orbit-fault
+  HostName <io에서 닿는 astra 주소>
+  User orbit-fault
+  IdentityFile ~/.ssh/orbit-fault
+  IdentitiesOnly yes
+  StrictHostKeyChecking accept-new
+EOF
+```
+
+### astra: 계정·스크립트·키 등록
+
+```bash
+sudo useradd --system --create-home --home-dir /var/lib/orbit-fault --shell /bin/bash orbit-fault
+sudo usermod -aG libvirt orbit-fault                       # fw·rp VM을 virsh로
+sudo install -m 0755 -o root -g root infra-fault/orbit-fault.sh /usr/local/sbin/orbit-fault.sh
+sudo install -d -m 0750 -o root -g orbit-fault /etc/orbit-fault /etc/orbit-fault/kube
+sudo install -d -m 0750 -o orbit-fault -g orbit-fault /var/log/orbit-fault
+sudo install -d -m 0700 -o orbit-fault -g orbit-fault /var/lib/orbit-fault/.ssh
+sudo install -m 0600 -o orbit-fault -g orbit-fault /dev/null /var/lib/orbit-fault/.ssh/authorized_keys
+sudo editor /var/lib/orbit-fault/.ssh/authorized_keys
+```
+
+```text
+restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh io" ssh-ed25519 AAAA... orbit-fault@io
+```
+
+- `restrict`는 포트 전달·에이전트 전달·X11 전달·터미널(pty)·`~/.ssh/rc`를 모두 끈다(OpenSSH `no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty,no-user-rc`와 같음).
+- `command=`가 있어 io가 무엇을 보내든 이 스크립트만 돈다. 보낸 명령은 스크립트가 `SSH_ORIGINAL_COMMAND`로 받아 목록과 대조한다. 끝의 `io`는 기록에 남는 부른 쪽 이름이다.
+- 셸이 `/bin/bash`인 것은 sshd가 강제 명령을 계정 셸로 실행하기 때문이다. `nologin`이면 스크립트도 돌지 않는다.
+- 개인 계정의 인증서 전용 설정(`Match User`)은 이 계정에 걸리지 않으므로 `authorized_keys`가 쓰인다.
+
+스크립트가 VM·클러스터에 닿으려면 아래가 더 필요하다. orbit-infrastructure 쪽 작업이다.
+
+| 필요한 것 | 위치 |
+| --- | --- |
+| astra `orbit-fault`의 키 (VM·물리 호스트 접속용) | `/etc/orbit-fault/id_ed25519` (`orbit-fault`, `0600`) |
+| fw·rp·클러스터 VM과 물리 호스트(sol·mercury·vesper·terra)의 호스트 키. `BatchMode=yes`라 모르는 호스트는 접속이 거부되어 장애·복구가 모두 실패한다 | `/var/lib/orbit-fault/.ssh/known_hosts` (`orbit-fault`, `0600`) |
+| 클러스터 VM이 있는 호스트(sol·mercury·vesper·terra)의 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 | `qemu+ssh://orbit-fault@<호스트>/system` |
+| fw·rp·클러스터 VM의 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop/start <nginx·keepalived·k3s>`만 허용하는 sudoers | `ssh orbit-fault@<VM> sudo -n systemctl ...` |
+| 클러스터마다 파드 삭제·Deployment 개수 변경만 되는 kubeconfig (namespace `ota`·`cdn`·`kube-system`) | `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (`root:orbit-fault`, `0640`) |
+
+### 확인
+
+io에서:
+
+```bash
+ssh orbit-fault list
+ssh orbit-fault infra.service-stop rp-cdn-2:nginx       # → ok infra.service-stop rp-cdn-2:nginx (복구: ...)
+ssh orbit-fault status                                  # → 지금 장애
+ssh orbit-fault recovery.service-start rp-cdn-2:nginx   # → ok
+ssh orbit-fault                                         # → 거부 (셸 없음)
+ssh orbit-fault 'id; bash'                              # → 거부: 허용하지 않는 문자
+ssh -N -L 18080:localhost:80 orbit-fault                # → 포트 전달 거부 (channel open failed)
+```
+
+astra에서:
+
+```bash
+sudo tail /var/log/orbit-fault/fault.log
+journalctl -t orbit-fault --since -10min
+sudo -u orbit-fault ssh -o BatchMode=yes <io 주소> true   # → Permission denied (astra에는 공개키만 있음)
+```
+
+장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 `sudo rm /var/lib/orbit-fault/active`로 지운다.
+
 ## 알림 경로 감시
 
 알림은 metric VM에서 나가므로 metric VM이 죽으면 알림도 같이 죽는다. io가 1분마다 metric VM Alertmanager의 Watchdog 알림을 보고, 3분 동안 안 보이면 Discord 장애 채널로 직접 알린다(#111). 복구되면 한 번 더 알린다. 시험 중 일부러 넣은 장애의 알림은 끄지 않으며, 이 감시와 무관하다.
