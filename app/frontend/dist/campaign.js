@@ -13,6 +13,7 @@ const camp = {
   readonly: null, // 다른 앱 진행을 보는 중이면 그 진행
   server: null, // 실행 서버 모드의 화면 {enabled, version, error, jobs, current: {job, state}}
   serverJob: null, // 화면에 그리는 실행 서버 작업(누가 시작했는지, 조작할 작업 ID)
+  faultOpts: null, // 시나리오 장애에 고를 수 있는 인프라 장애 종류·대상 {kinds, targets}
 };
 
 // serverMode면 시나리오 실행·조작을 io 실행 서버에 맡긴다(설정 '실행 서버 사용').
@@ -42,6 +43,81 @@ function ioModelCounts() {
 }
 
 const PIN_CATS = ["POINT", "SERVER", "CDN", "AWS", "AGENT", "NETWORK"];
+
+// ---- 시나리오 장애 ----
+// 장애 항목은 상시 시험 목록의 장애 항목(catalog.Step)과 같은 형식이다. 화면은 값 하나만 받으므로 범위의
+// min과 max를 같게 둔다. 종류·대상은 장애 주입의 인프라 카드와 같은 목록(InfraFaultOptions)이다.
+
+// 장애 종류는 앱에 들어 있는 목록이라 한 번만 읽는다. 읽지 못하면 다시 읽지 않고 이유를 보인다.
+let faultOptsLoading = false;
+let faultOptsError = "";
+async function loadFaultOpts() {
+  if (camp.faultOpts || faultOptsLoading || faultOptsError) return;
+  faultOptsLoading = true;
+  try { camp.faultOpts = await api().InfraFaultOptions(); } catch (e) { faultOptsError = errText(e); }
+  faultOptsLoading = false;
+  renderEdit();
+}
+
+// faultList는 path("0"·"1"… 단계 번호, "steady" 유지 구간)의 장애 목록이다. 없으면 만든다.
+function faultList(s, path) {
+  return path === "steady" ? (s.steady.faults ||= []) : (s.phases[+path].faults ||= []);
+}
+
+const faultKind = (id) => camp.faultOpts?.kinds.find((k) => k.id === id);
+const faultTargets = (kind) => (camp.faultOpts?.targets || []).filter((t) => kind && t.class === kind.targets);
+const one = (v) => ({ min: v, max: v });
+
+// setFaultKind는 종류를 바꾸고, 대상·길이·복구 짝을 그 종류에 맞춘다.
+function setFaultKind(f, id) {
+  const k = faultKind(id);
+  if (!k) return;
+  f.part = k.id;
+  f.recovery = k.recovery;
+  f.maxTargets = 1;
+  if (!faultTargets(k).some((t) => t.name === f.targets?.[0])) f.targets = [faultTargets(k)[0]?.name || ""];
+  if (k.timed) f.values = { durationSec: one(f.values?.durationSec?.min || 60) };
+  else delete f.values;
+}
+
+function newFault(afterMinutes) {
+  const f = { at: { from: "start", ...one(afterMinutes) } };
+  setFaultKind(f, camp.faultOpts?.kinds[0]?.id);
+  return f;
+}
+
+function faultsHTML(path, list, base) {
+  if (faultOptsError) return `<p class="muted small">장애 종류를 읽지 못했습니다: ${esc(faultOptsError)}</p>`;
+  if (!camp.faultOpts) { loadFaultOpts(); return '<p class="muted small">장애 종류를 읽는 중</p>'; }
+  const rows = (list || []).map((f, j) => {
+    const k = faultKind(f.part);
+    const attr = `data-fault="${path}" data-j="${j}"`;
+    return `<div class="rem-row fault-row">
+      <label class="inline">${base} <input type="number" min="0" ${attr} data-f="at" value="${f.at?.min ?? 0}"> 분</label>
+      <select ${attr} data-f="part" aria-label="장애 종류">${camp.faultOpts.kinds.map((x) => `<option value="${esc(x.id)}" ${x.id === f.part ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+      <select ${attr} data-f="target" aria-label="장애 대상">${faultTargets(k).map((t) => `<option ${t.name === f.targets?.[0] ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select>
+      ${k?.timed ? `<label class="inline"><input type="number" min="1" max="3600" ${attr} data-f="dur" value="${f.values?.durationSec?.min ?? 0}"> 초</label>` : '<span class="muted small">길이 없음</span>'}
+      <button type="button" class="mini-btn" data-act="del-fault" data-path="${path}" data-j="${j}" aria-label="장애 지우기">×</button>
+    </div>`;
+  }).join("");
+  return `${rows}<button type="button" class="link" data-act="add-fault" data-path="${path}">+ 장애 추가</button>`;
+}
+
+// onFaultInput은 장애 줄의 입력을 장애 항목에 넣는다. 종류를 바꾸면 대상 목록이 바뀌므로 다시 그린다.
+function onFaultInput(el) {
+  const f = faultList(curFile().s, el.dataset.fault)[+el.dataset.j];
+  const v = el.type === "number" ? parseInt(el.value || "0", 10) || 0 : el.value;
+  switch (el.dataset.f) {
+    case "at": f.at = { from: "start", ...one(v) }; break;
+    case "part": setFaultKind(f, v); break;
+    case "target": f.targets = [v]; break;
+    case "dur": f.values = { durationSec: one(v) }; break;
+  }
+  markDirty();
+  if (el.dataset.f === "part") renderEdit();
+}
+
+const FAULT_NOTE = "인프라 장애만 넣고, 길이가 지나면 복구 짝으로 되돌립니다(실행 서버면 서버가, 앱 직접 실행이면 앱이). 한 번에 하나만 넣고 앞 장애가 안 풀렸으면 건너뛰어 실행 기록에 남깁니다";
 
 function phaseHTML(p, i) {
   const first = i === 0;
@@ -96,6 +172,8 @@ function phaseHTML(p, i) {
       <div class="field-label">Grafana 핀 <span class="muted">· 정한 때에 자동으로 찍고, 글 앞에 '${i + 1}단계 버전'이 붙습니다</span></div>
       ${pins}
       <button type="button" class="link" data-act="add-pin" data-i="${i}">+ 핀 추가</button>
+      <div class="field-label" title="${FAULT_NOTE}">장애 <span class="muted">· 이 단계 캠페인 시작 기준, 한 번에 하나만</span></div>
+      ${faultsHTML(String(i), p.faults, "시작 후")}
     </div>
   </div>`;
 }
@@ -123,6 +201,8 @@ function steadyCardHTML(s) {
     <label class="grow">버전 목록 <span class="muted">· 묶음마다 차례로 씀, 쉼표로 나눔</span>
       <input data-k="steady.versions" data-list="1" value="${esc((st.versions || []).join(", "))}" placeholder="예: 1.1.0, 1.2.0, 1.3.0"></label>
     <p class="muted small" id="steady-plan">${plan}</p>
+    <div class="field-label" title="${FAULT_NOTE}">장애 <span class="muted">· 유지 구간 시작 기준(예: 유지 20 · 35 · 50분), 한 번에 하나만</span></div>
+    ${faultsHTML("steady", st.faults, "유지 시작 후")}
   </div>`;
 }
 
@@ -284,6 +364,7 @@ async function saveFile(as) {
 
 const editEl = $("#camp-edit");
 editEl.addEventListener("input", (e) => {
+  if (e.target.dataset.fault && camp.files.length) { onFaultInput(e.target); return; }
   const k = e.target.dataset.k;
   if (!k || !camp.files.length) return;
   let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
@@ -389,6 +470,18 @@ editEl.addEventListener("click", async (e) => {
     case "del-rem":
       s.phases[i].reminders.splice(+b.dataset.j, 1); markDirty(); renderEdit();
       break;
+    case "add-fault": {
+      const list = faultList(s, b.dataset.path);
+      // 앞 장애 뒤로 띄워 시작해, 추가하자마자 겹침 검사에 걸리지 않게 한다.
+      const last = list.at(-1);
+      const after = last ? (last.at?.min || 0) + Math.ceil((last.values?.durationSec?.min || 0) / 60) + 1 : (b.dataset.path === "steady" ? 20 : 5);
+      list.push(newFault(after));
+      markDirty(); renderEdit();
+      break;
+    }
+    case "del-fault":
+      faultList(s, b.dataset.path).splice(+b.dataset.j, 1); markDirty(); renderEdit();
+      break;
     case "make-fw":
       window.fwSet([b.dataset.m], [b.dataset.v]);
       showCampaignPane("fw");
@@ -400,7 +493,9 @@ editEl.addEventListener("click", async (e) => {
         ? `${f.s.title || f.name}을 실행합니까? 첫 묶음(${f.s.models[0]?.model} ${f.s.steady.versions[0]}) 캠페인을 서버에 지금 등록하고, ${f.s.steady.intervalSeconds}초 간격으로 캠페인 ${camp.check?.campaigns ?? "-"}개를 차종마다 돌아가며 시작합니다.`
         : `${f.s.title || f.name}을 실행합니까? 1단계(${f.s.phases[0]?.version}) 캠페인 ${f.s.models.length}개를 서버에 지금 등록합니다. 전체 ${n}단계입니다.`;
       const where = serverMode() ? " io 실행 서버 큐에 넣으며, 돌고 있는 작업이 있으면 그 작업이 끝난 뒤 등록합니다. 앱을 닫아도 실행은 이어집니다." : "";
-      if (!(await ask(msg + where, "실행"))) return;
+      const nFaults = isSteady(f.s) ? (f.s.steady.faults || []).length : f.s.phases.reduce((a, p) => a + (p.faults || []).length, 0);
+      const faultsText = !nFaults ? "" : ` 인프라 장애 ${nFaults}개를 정한 때에 넣고 길이가 지나면 되돌립니다${serverMode() ? "" : "(앱 직접 실행이라 그동안 앱을 닫으면 복구가 불리지 않습니다)"}.`;
+      if (!(await ask(msg + where + faultsText, "실행"))) return;
       if (f.dirty || !f.path) { await saveFile(false); if (f.dirty) return; }
       b.disabled = true;
       try {
