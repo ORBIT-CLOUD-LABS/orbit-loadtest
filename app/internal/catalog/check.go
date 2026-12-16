@@ -40,7 +40,7 @@ func (c *Catalog) checkDefinition(id string, d Definition) []string {
 		if d.Fault == nil {
 			return append(p, "kind가 fault인데 fault가 없습니다")
 		}
-		p = append(p, checkFault(*d.Fault)...)
+		p = append(p, CheckFault(*d.Fault)...)
 	default:
 		p = append(p, fmt.Sprintf("모르는 항목 갈래 %q", d.Kind))
 	}
@@ -96,7 +96,9 @@ func checkFleet(f Fleet) []string {
 	return p
 }
 
-func checkFault(st Step) []string {
+// CheckFault는 장애 하나가 코드의 장애 부품·대상·복구 짝으로 만들 수 있는지 본다. 목록의 장애 항목과
+// 시나리오 장애 항목(#101)이 같이 쓴다. 안전 한도는 보지 않는다.
+func CheckFault(st Step) []string {
 	part, ok := FindPart(st.Part)
 	if !ok {
 		return []string{unknownPart(st)}

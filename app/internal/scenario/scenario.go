@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 )
 
 // DefaultPhaseTimeoutMinutes는 단계 제한 시간 기본값(2시간)이다.
@@ -73,6 +75,8 @@ type Phase struct {
 	Reminders []Reminder `json:"reminders,omitempty"`
 	// Pins는 이 단계에서 Grafana에 남길 핀이다. 실행기가 정한 때에 자동으로 찍는다.
 	Pins []PhasePin `json:"pins,omitempty"`
+	// Faults는 이 단계에서 넣을 장애다. 기준 시각은 이 단계 캠페인 시작(startAt)이다(fault.go).
+	Faults []catalog.Step `json:"faults,omitempty"`
 }
 
 // 핀을 찍는 때다.
@@ -255,6 +259,7 @@ func (s Scenario) validatePhases() []string {
 				p = append(p, fmt.Sprintf("%d단계 손 작업 알림 조건 %q를 모릅니다", n, r.When))
 			}
 		}
+		p = append(p, validateFaults(fmt.Sprintf("%d단계", n), ph.Faults, 0)...)
 	}
 	return p
 }

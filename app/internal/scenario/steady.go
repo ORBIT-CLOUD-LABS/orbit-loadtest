@@ -3,6 +3,8 @@ package scenario
 import (
 	"fmt"
 	"time"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 )
 
 // 시나리오 종류다.
@@ -23,6 +25,8 @@ type Steady struct {
 	RampDownMinutes int `json:"rampDownMinutes"`
 	// Versions는 묶음마다 차례로 쓸 버전이다. 묶음의 k번째 캠페인은 Versions[k]를 쓴다.
 	Versions []string `json:"versions"`
+	// Faults는 유지 구간에 넣을 장애다. 기준 시각은 유지 구간 시작이고, 넣는 때는 유지 시간 안이어야 한다(fault.go).
+	Faults []catalog.Step `json:"faults,omitempty"`
 }
 
 // 구간 이름이다.
@@ -118,5 +122,5 @@ func (st Steady) validate(base string, groups int) []string {
 			p = append(p, fmt.Sprintf("일정 부하 버전이 모자랍니다. 캠페인 %d개를 묶음 %d개에 돌리면 차종마다 %d개가 필요한데 %d개입니다", n, groups, need, len(st.Versions)))
 		}
 	}
-	return p
+	return append(p, validateFaults("유지 구간", st.Faults, st.hold())...)
 }
