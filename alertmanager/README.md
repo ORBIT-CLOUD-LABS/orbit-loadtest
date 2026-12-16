@@ -62,6 +62,9 @@ curl -s http://localhost:9093/api/v2/status | jq -r '.config.original'   | grep 
 `Watchdog`이 보이지 않으면 Prometheus→Alertmanager 경로가 끊긴 것이다. 규칙 평가 자체는
 `/api/v1/rules`의 `state`로, 전달 실패는 Prometheus 로그(`journalctl -u prometheus`)로 가른다.
 
+io 가 이 API 로 1분마다 `Watchdog`을 보고, 3분 동안 안 보이면 이 VM 을 거치지 않고 Discord 로 직접
+알린다 (`watchdog/README.md`, #111). 그래서 io 에서 9093 에 접속할 수 있어야 한다 (아래 "접근 범위").
+
 ## 검증 (설정을 바꿀 때마다)
 
 ```bash
@@ -191,6 +194,9 @@ sudo ufw status numbered | grep 9093
 9093 에는 기존 deny 규칙이 없어서(2026-10-19 `ufw status numbered` 확인) allow 를 먼저 추가하면
 그 뒤에 deny 가 붙어 순서가 맞는다. 9090·9100 처럼 **이미 deny 가 있는 포트에 출발지를 추가할
 때는** `ufw allow` 가 규칙을 맨 뒤에 붙여 deny 에 먼저 걸리므로 `ufw insert <deny 번호>` 를 써야 한다.
+
+io 의 알림 경로 감시(`watchdog/`)도 9093 API 를 읽으므로 io 주소를 출발지로 허용해야 한다. 위 규칙을
+넣은 뒤라 9093 에도 deny 가 있으니 `ufw insert` 로 deny 앞에 넣는다 (#111, orbit-infrastructure 에서 다룬다).
 
 이 규칙의 코드화는 orbit-infrastructure#62 에서 다룬다.
 

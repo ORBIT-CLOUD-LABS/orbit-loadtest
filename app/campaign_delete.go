@@ -233,6 +233,7 @@ func deleteCampaignError(err error) string {
 }
 
 // writeCampaignStats는 지운 캠페인의 지우기 직전 서버 집계를 dir/campaigns-deleted-<시각>.csv에 쓴다. dir은 있어야 한다.
+// 같은 이름의 파일이 이미 있으면 덮어쓰지 않고 이름 뒤에 -2, -3을 붙인다.
 // 지운 것이 없으면 쓰지 않고 빈 경로를 돌려준다.
 func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (string, error) {
 	rows := [][]string{{"campaign_id", "name", "status_before", "target_vehicles", "succeeded", "failed", "in_progress", "downloading", "installing", "failure_reasons", "deleted_at"}}
@@ -256,8 +257,23 @@ func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (strin
 	if len(rows) == 1 {
 		return "", nil
 	}
-	path := filepath.Join(dir, "campaigns-deleted-"+now.Format("20060102-150405")+".csv")
-	f, err := os.Create(path)
+	// 같은 초에 두 번 정리하면 앞 파일을 덮어써 지운 캠페인의 집계를 잃으므로, 있으면 뒤에 번호를 붙인다.
+	base := filepath.Join(dir, "campaigns-deleted-"+now.Format("20060102-150405"))
+	var (
+		path string
+		f    *os.File
+		err  error
+	)
+	for n := 1; ; n++ {
+		path = base + ".csv"
+		if n > 1 {
+			path = base + "-" + strconv.Itoa(n) + ".csv"
+		}
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if !errors.Is(err, os.ErrExist) {
+			break
+		}
+	}
 	if err != nil {
 		return "", err
 	}
