@@ -22,6 +22,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/keychain"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/selfupdate"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/store"
@@ -59,6 +60,8 @@ type App struct {
 	// launches는 진행 중인 띄우기를 묶음 이름으로 찾아 멈추는 함수다. mu로 지킨다.
 	launches map[string]context.CancelFunc
 	share    scenarioShare
+	// rs는 설정에서 실행 서버를 켰을 때 쓰는 io 실행 서버 터널이다.
+	rs runServerConn
 }
 
 func newApp(st store.Store) *App { return &App{store: st} }
@@ -76,6 +79,9 @@ func (a *App) startup(ctx context.Context) {
 	a.startScenarioRunner()
 	a.startHeartbeat()
 }
+
+// shutdown은 앱이 끝날 때 실행 서버 터널(ssh)을 닫는다. 실행 서버의 작업은 io에서 계속 돈다.
+func (a *App) shutdown(context.Context) { a.rs.close() }
 
 func (a *App) config() store.Config {
 	a.mu.Lock()
@@ -726,8 +732,11 @@ func (a *App) runFault(script string) (FaultResult, error) {
 }
 
 // InjectNetem은 고른 차량에 지연·손실·대역 제한을 건다. durationSec이 0보다
-// 크면 그 시간 뒤 io에서 스스로 푼다.
+// 크면 그 시간 뒤 io에서 스스로 푼다. 실행 서버를 쓰면 서버에 맡긴다.
 func (a *App) InjectNetem(ids []string, n faults.Netem, durationSec int) (FaultResult, error) {
+	if a.config().UseRunServer {
+		return a.serverFault(runapi.FaultRequest{Action: runapi.FaultNetem, IDs: ids, Netem: n, ClearAfterSec: durationSec})
+	}
 	script, err := faults.NetemScript(ids, n, a.config().NetshootImage)
 	if err != nil {
 		return FaultResult{}, err
@@ -757,8 +766,11 @@ func (a *App) CorruptFirmware(ids []string) (fleet.CorruptResult, error) {
 	return a.manager().CorruptFirmware(ctx, ids)
 }
 
-// ClearNetem은 지연·손실을 지운다.
+// ClearNetem은 지연·손실을 지운다. 실행 서버를 쓰면 서버에 맡긴다.
 func (a *App) ClearNetem(ids []string) (FaultResult, error) {
+	if a.config().UseRunServer {
+		return a.serverFault(runapi.FaultRequest{Action: runapi.FaultClearNetem, IDs: ids})
+	}
 	return a.runFault(faults.ClearNetemScript(ids, a.config().NetshootImage))
 }
 
