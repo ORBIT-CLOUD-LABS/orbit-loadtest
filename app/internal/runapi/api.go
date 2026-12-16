@@ -227,7 +227,8 @@ type FaultRequest struct {
 	Action string       `json:"action"`
 	IDs    []string     `json:"ids"`
 	Netem  faults.Netem `json:"netem,omitzero"`
-	// ClearAfterSec가 0보다 크면 그만큼 뒤에 io에서 netem을 푼다. 실행 서버가 꺼져도 풀린다.
+	// ClearAfterSec가 0보다 크면 그만큼 뒤에 io에서 netem을 푼다. 풀기 예약은 실행 서버의 자식
+	// 프로세스라 systemd가 서비스를 다시 시작하면 함께 사라진다. 그때는 clear-netem으로 푼다.
 	ClearAfterSec int `json:"clearAfterSec,omitempty"`
 }
 
