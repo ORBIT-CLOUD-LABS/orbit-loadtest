@@ -3,12 +3,14 @@ package scenario
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 )
 
 // threeFaults는 1단계에 넣는 장애 3개다(5분 nginx 5분, 20분 VM NIC 3분, 35분 파드 강제 삭제).
@@ -118,6 +120,13 @@ func TestSteadyFaultsValidate(t *testing.T) {
 	s.Steady.Faults = nil
 	s.Phases = []Phase{{Version: "1.1.0", Faults: threeFaults()}}
 	assert.False(t, s.HasFaults())
+}
+
+// 핀은 모르는 분류를 거부하므로 인프라 장애의 핀 분류(faults.PinCategory)는 모두 PinCategories 안에 들어야 한다.
+func TestInfraPinCategoriesAreKnown(t *testing.T) {
+	for _, tg := range catalog.Targets() {
+		assert.True(t, slices.Contains(PinCategories, faults.PinCategory(tg.Pair)), tg.Name)
+	}
 }
 
 func TestFaultsLoadSave(t *testing.T) {
