@@ -18,8 +18,8 @@ import (
 // FaultHost는 io의 ~/.ssh/config에 둔 장애 스크립트 접속 이름이다(docs/io-setup.md 인프라 장애 키).
 const FaultHost = "orbit-fault"
 
-// MaxInfraDurationSec는 길이 상한이다. 복구는 부른 쪽이 길이를 재고 부르므로, 길게 두면
-// 그동안 부른 쪽이 꺼졌을 때 장애가 오래 남는다.
+// MaxInfraDurationSec는 길이 상한이다. 복구는 부른 쪽(실행 서버, 앱 직접 실행이면 앱)이 길이를 재고
+// 부르므로, 길게 두면 그동안 부른 쪽이 꺼졌을 때 장애가 오래 남는다.
 const MaxInfraDurationSec = 3600
 
 // RecoveryTimeout은 복구 짝 한 번에 주는 시간이다. 새 파드 준비 기다리기는 스크립트가
@@ -171,7 +171,7 @@ func (f InfraFault) Impact() string {
 		lines = append(lines, fmt.Sprintf("%s 쌍의 %s 쪽입니다. 같은 쌍의 %s가 받아야 합니다.", f.Target.Pair, f.Target.Side, strings.Join(other, ", ")))
 	}
 	if f.DurationSec > 0 {
-		lines = append(lines, fmt.Sprintf("%d초 뒤 %s(으)로 되돌립니다. 그동안 앱을 닫으면 복구가 불리지 않습니다.", f.DurationSec, f.Recovery.Name))
+		lines = append(lines, fmt.Sprintf("%d초 뒤 %s(으)로 되돌립니다.", f.DurationSec, f.Recovery.Name))
 	} else {
 		lines = append(lines, "넣은 뒤 바로 "+f.Recovery.Name+"까지 합니다.")
 	}
