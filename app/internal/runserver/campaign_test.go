@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
@@ -148,6 +149,20 @@ func TestDeleteCampaignsReportsMissingAndConflict(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out.Results[0].Error, "진행 중인 캠페인")
 	assert.Equal(t, "서버에 없습니다(이미 지워짐)", out.Results[1].Error)
+}
+
+func TestWriteCampaignStatsDoesNotOverwriteSameSecond(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	ds := []CampaignDeletion{{CampaignID: 1, Deleted: true, Stats: &ota.Stats{}}}
+	first, err := writeCampaignStats(dir, ds, now)
+	require.NoError(t, err)
+	ds[0].CampaignID = 2
+	second, err := writeCampaignStats(dir, ds, now)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+	assert.Equal(t, "1", readRows(t, first)[1][0])
+	assert.Equal(t, "2", readRows(t, second)[1][0])
 }
 
 func TestDeleteCampaignsStopsWhenReportDirUnwritable(t *testing.T) {

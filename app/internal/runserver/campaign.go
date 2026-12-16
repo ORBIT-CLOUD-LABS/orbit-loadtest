@@ -208,8 +208,14 @@ func writeCampaignStats(dir string, ds []CampaignDeletion, now time.Time) (strin
 	if len(rows) == 1 {
 		return "", nil
 	}
-	path := filepath.Join(dir, "campaigns-deleted-"+now.Format("20060102-150405")+".csv")
-	f, err := os.Create(path)
+	// 같은 초에 두 번 정리하면 앞 파일을 덮어써 지운 캠페인의 집계를 잃으므로, 있으면 뒤에 번호를 붙인다.
+	base := filepath.Join(dir, "campaigns-deleted-"+now.Format("20060102-150405"))
+	path := base + ".csv"
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	for n := 2; errors.Is(err, os.ErrExist); n++ {
+		path = base + "-" + strconv.Itoa(n) + ".csv"
+		f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	}
 	if err != nil {
 		return "", err
 	}
