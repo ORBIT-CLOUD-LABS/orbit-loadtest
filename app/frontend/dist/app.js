@@ -1806,12 +1806,13 @@ $("#infra-apply").addEventListener("click", async () => {
   const k = infraKind(), target = $("#infra-target").value;
   if (!k || !target) return faultLog("인프라 장애: 종류와 대상을 골라 주십시오", true);
   const sec = k.timed ? num("#infra-duration") : 0;
+  const label = `${k.name} ${target}${sec ? ` ${sec}초` : ""}`;
   let impact;
   try { impact = await api().InfraFaultImpact(k.id, target, sec); } catch (e) { return faultLog(`인프라 장애: ${errText(e)}`, true); }
-  if (!(await ask(`${impact}\n\n${k.name} ${target}${sec ? ` ${sec}초` : ""}를 넣을까요?`, "넣기"))) return;
+  if (!(await ask(`${impact}\n\n${label}를 넣을까요?`, "넣기"))) return;
   const btn = $("#infra-apply");
   btn.disabled = true;
-  faultLog(`인프라 장애 ${k.name} ${target}${sec ? ` ${sec}초` : ""}: 진행 중…`);
+  faultLog(`인프라 장애 ${label}: 진행 중…`);
   try { await api().InjectInfraFault(k.id, target, sec); } catch (e) { /* 오류 줄은 이벤트로 남는다 */ }
   finally { btn.disabled = false; }
 });
