@@ -54,7 +54,11 @@ func faultSpec(st catalog.Step) (faults.InfraFault, time.Duration, error) {
 	return f, time.Duration(st.At.Min * float64(time.Minute)), nil
 }
 
-// faultSpan은 기준 시각에서 장애가 걸려 있는 때다. 길이를 받지 않는 종류도 겹침을 볼 수 있게 1초로 둔다.
+// faultRecoveryGap은 길이가 지난 뒤 복구 짝을 부르고 원래대로 돌아오기까지 비워 두는 때다. 자동 복구(faultrun)는
+// 복구가 끝나야 다음 장애를 받으므로, 앞 장애 길이가 끝나자마자 넣는 장애는 실행 중에 거부된다.
+const faultRecoveryGap = time.Minute
+
+// faultSpan은 기준 시각에서 장애가 걸려 있는 때(복구 여유 포함)다. 길이를 받지 않는 종류는 복구 여유만큼이다.
 type faultSpan struct {
 	n          int
 	start, end time.Duration
@@ -82,15 +86,15 @@ func validateFaults(where string, list []catalog.Step, window time.Duration) []s
 		if window > 0 && at >= window {
 			p = append(p, fmt.Sprintf("%s넣는 때 %g분이 %s(%g분) 안이 아닙니다", head, st.At.Min, where, window.Minutes()))
 		}
-		length := max(time.Duration(f.DurationSec)*time.Second, time.Second)
-		spans = append(spans, faultSpan{n: i + 1, start: at, end: at + length, label: f.Label()})
+		length := time.Duration(f.DurationSec) * time.Second
+		spans = append(spans, faultSpan{n: i + 1, start: at, end: at + length + faultRecoveryGap, label: f.Label()})
 	}
 	sort.SliceStable(spans, func(a, b int) bool { return spans[a].start < spans[b].start })
 	// last는 앞에서 가장 늦게 끝나는 장애다. 짧은 장애를 건너 그보다 앞 장애와 겹치는 것도 잡는다.
 	for i, last := 1, 0; i < len(spans); i++ {
 		prev, cur := spans[last], spans[i]
 		if cur.start < prev.end {
-			p = append(p, fmt.Sprintf("%s 장애 %d(%s)와 장애 %d(%s)의 시간이 겹칩니다. 앞 장애가 끝나는 %s 뒤에 넣어 주십시오",
+			p = append(p, fmt.Sprintf("%s 장애 %d(%s)와 장애 %d(%s)의 시간이 겹칩니다. 앞 장애가 끝나고 복구 여유 1분이 지난 %s 뒤에 넣어 주십시오",
 				where, prev.n, prev.label, cur.n, cur.label, minutesText(prev.end)))
 		}
 		if cur.end > prev.end {

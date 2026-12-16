@@ -41,7 +41,12 @@ func TestFaultsValidateRejects(t *testing.T) {
 	}{
 		"겹침": {
 			[]catalog.Step{NewFault("infra.service-stop", "rp-cdn-2:nginx", 5, 600), NewFault("infra.vm-nic-down", "rp-ota-1", 10, 60)},
-			"1단계 장애 1(서비스 멈춤 rp-cdn-2:nginx 600초)와 장애 2(VM NIC 끊기 rp-ota-1 60초)의 시간이 겹칩니다. 앞 장애가 끝나는 15분 뒤에 넣어 주십시오",
+			"1단계 장애 1(서비스 멈춤 rp-cdn-2:nginx 600초)와 장애 2(VM NIC 끊기 rp-ota-1 60초)의 시간이 겹칩니다. 앞 장애가 끝나고 복구 여유 1분이 지난 16분 뒤에 넣어 주십시오",
+		},
+		// 앞 장애 길이가 끝나자마자 넣으면 복구가 끝나기 전이라 자동 복구가 거부하므로 막는다.
+		"복구 여유 없음": {
+			[]catalog.Step{NewFault("infra.service-stop", "rp-cdn-2:nginx", 5, 600), NewFault("infra.vm-nic-down", "rp-ota-1", 15, 60)},
+			"1단계 장애 1(서비스 멈춤 rp-cdn-2:nginx 600초)와 장애 2(VM NIC 끊기 rp-ota-1 60초)의 시간이 겹칩니다. 앞 장애가 끝나고 복구 여유 1분이 지난 16분 뒤에 넣어 주십시오",
 		},
 		// 짧은 장애를 건너 그 앞 긴 장애와 겹치는 것도 잡는다.
 		"건너 겹침": {
@@ -49,11 +54,11 @@ func TestFaultsValidateRejects(t *testing.T) {
 				NewFault("infra.service-stop", "rp-cdn-2:nginx", 0, 1200), NewFault("infra.pod-delete", "ota-main/orbit-server", 0, 0),
 				NewFault("infra.vm-nic-down", "rp-ota-1", 10, 60),
 			},
-			"1단계 장애 1(서비스 멈춤 rp-cdn-2:nginx 1200초)와 장애 3(VM NIC 끊기 rp-ota-1 60초)의 시간이 겹칩니다. 앞 장애가 끝나는 20분 뒤에 넣어 주십시오",
+			"1단계 장애 1(서비스 멈춤 rp-cdn-2:nginx 1200초)와 장애 3(VM NIC 끊기 rp-ota-1 60초)의 시간이 겹칩니다. 앞 장애가 끝나고 복구 여유 1분이 지난 21분 뒤에 넣어 주십시오",
 		},
 		"같은 때 길이 없는 장애": {
 			[]catalog.Step{NewFault("infra.pod-delete", "ota-main/orbit-server", 3, 0), NewFault("infra.pod-delete", "cdn-main/edge", 3, 0)},
-			"1단계 장애 1(파드 강제 삭제 ota-main/orbit-server)와 장애 2(파드 강제 삭제 cdn-main/edge)의 시간이 겹칩니다. 앞 장애가 끝나는 3분 1초 뒤에 넣어 주십시오",
+			"1단계 장애 1(파드 강제 삭제 ota-main/orbit-server)와 장애 2(파드 강제 삭제 cdn-main/edge)의 시간이 겹칩니다. 앞 장애가 끝나고 복구 여유 1분이 지난 4분 뒤에 넣어 주십시오",
 		},
 		"목록에 없는 대상": {
 			[]catalog.Step{NewFault("infra.vm-poweroff", "fw-9", 5, 60)},
