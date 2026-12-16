@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -169,6 +170,10 @@ func decode(b []byte, name string) (*Catalog, error) {
 		return nil, fmt.Errorf("%s: 더 새 형식입니다(형식 %d)", name, c.Version)
 	}
 	c.Version = FileVersion
+	// 읽은 목록은 늘 올바르다고 보고 쓰게, 손으로 고친 파일의 잘못은 여기서 막는다.
+	if p := c.Validate(); len(p) > 0 {
+		return nil, fmt.Errorf("%s: 목록이 올바르지 않습니다: %s", name, strings.Join(p, "; "))
+	}
 	return &c, nil
 }
 
@@ -204,19 +209,26 @@ func (c *Catalog) Find(id string) (*Item, bool) {
 	return nil, false
 }
 
+func (c *Catalog) lookup(id string) (*Item, error) {
+	if it, ok := c.Find(id); ok {
+		return it, nil
+	}
+	return nil, fmt.Errorf("목록에 없는 항목 %s", id)
+}
+
 // Usable은 계획이 쓸 수 있는 항목을 돌려준다. 없거나 `사용 안 함`이면 오류다.
 // 시나리오는 쓰는 차량 묶음도 볼 수 있어야 한다.
 func (c *Catalog) Usable(id string) (Item, error) {
-	it, ok := c.Find(id)
-	if !ok {
-		return Item{}, fmt.Errorf("목록에 없는 항목 %s", id)
+	it, err := c.lookup(id)
+	if err != nil {
+		return Item{}, err
 	}
 	if it.Status == StatusDisabled {
 		return Item{}, fmt.Errorf("항목 %s는 %s입니다", id, it.Status.Label())
 	}
 	if it.Kind == KindScenario && it.Scenario != nil {
 		// 차량 묶음은 다른 항목을 가리키지 않으므로 다시 부르지 않고 한 단계만 본다.
-		// Load는 Validate를 거치지 않아, 시나리오가 시나리오를 가리키는 파일도 들어올 수 있다.
+		// 읽은 뒤 메모리에서 바뀐 목록도 끝없이 돌지 않게 종류까지 본다.
 		f, ok := c.Find(it.Scenario.Fleet)
 		switch {
 		case !ok || f.Kind != KindFleet:

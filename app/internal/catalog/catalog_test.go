@@ -61,6 +61,12 @@ func TestLoadRejectsNewerVersion(t *testing.T) {
 	assert.ErrorContains(t, err, "더 새 형식")
 }
 
+func TestLoadRejectsInvalidCatalog(t *testing.T) {
+	_, err := decode([]byte(`{"version": 1, "items": [
+	  {"id": "s", "kind": "scenario", "scenario": {"type": "full-rollout", "fleet": "s"}, "status": "new", "author": "human", "reason": "x"}]}`), "x")
+	assert.ErrorContains(t, err, `목록에 없는 차량 묶음 "s"`)
+}
+
 func TestUsable(t *testing.T) {
 	c := seedCatalog(t)
 	_, err := c.Usable("scenario-full-rollout")

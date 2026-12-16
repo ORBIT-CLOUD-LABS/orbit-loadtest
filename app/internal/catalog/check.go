@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -59,13 +58,18 @@ func (c *Catalog) checkScenario(s Scenario) []string {
 		p = append(p, fmt.Sprintf("차량 묶음 %s는 %s입니다", s.Fleet, f.Status.Label()))
 	}
 	for i, st := range s.Steps {
+		var q []string
 		part, ok := FindPart(st.Part)
-		if ok && part.Kind != PartCampaign {
-			p = append(p, fmt.Sprintf("단계 %d: 시나리오 단계는 캠페인 동작만 씁니다(%s). 장애는 장애 항목으로 따로 둡니다", i+1, st.Part))
-			continue
+		switch {
+		case !ok:
+			q = []string{unknownPart(st)}
+		case part.Kind != PartCampaign:
+			q = []string{fmt.Sprintf("시나리오 단계는 캠페인 동작만 씁니다(%s). 장애는 장애 항목으로 따로 둡니다", st.Part)}
+		default:
+			q = checkStep(part, st)
 		}
-		for _, q := range checkStep(st) {
-			p = append(p, fmt.Sprintf("단계 %d: %s", i+1, q))
+		for _, x := range q {
+			p = append(p, fmt.Sprintf("단계 %d: %s", i+1, x))
 		}
 	}
 	return p
@@ -95,7 +99,7 @@ func checkFleet(f Fleet) []string {
 func checkFault(st Step) []string {
 	part, ok := FindPart(st.Part)
 	if !ok {
-		return checkStep(st)
+		return []string{unknownPart(st)}
 	}
 	if part.Kind == PartRecovery {
 		return []string{fmt.Sprintf("%s는 복구 동작입니다. 복구 목록은 사람만 코드로 더합니다", st.Part)}
@@ -103,19 +107,17 @@ func checkFault(st Step) []string {
 	if !part.IsFault() {
 		return []string{fmt.Sprintf("%s는 장애가 아닙니다", st.Part)}
 	}
-	p := checkStep(st)
+	p := checkStep(part, st)
 	if st.At == nil {
 		p = append(p, "장애를 넣을 시점(at)이 없습니다")
 	}
 	return p
 }
 
-// checkStep은 부품이 코드에 있는지, 값·대상·시점·복구 짝이 부품에 맞는지 본다.
-func checkStep(st Step) []string {
-	part, ok := FindPart(st.Part)
-	if !ok {
-		return []string{fmt.Sprintf("코드에 없는 부품 %q", st.Part)}
-	}
+func unknownPart(st Step) string { return fmt.Sprintf("코드에 없는 부품 %q", st.Part) }
+
+// checkStep은 값·대상·시점·복구 짝이 부품(st.Part를 찾은 것)에 맞는지 본다.
+func checkStep(part Part, st Step) []string {
 	var p []string
 	for name, r := range st.Values {
 		q, ok := part.param(name)
@@ -174,7 +176,12 @@ func checkTargets(part Part, st Step) []string {
 	if st.MaxTargets < 1 || st.MaxTargets > len(st.Targets) {
 		p = append(p, fmt.Sprintf("함께 내릴 대상 수(maxTargets)는 1~%d입니다", len(st.Targets)))
 	}
+	seen := map[string]bool{}
 	for _, n := range st.Targets {
+		if seen[n] {
+			p = append(p, fmt.Sprintf("대상 %s가 두 번 적혀 있습니다", n))
+		}
+		seen[n] = true
 		if IsUntouchable(n) {
 			p = append(p, fmt.Sprintf("%s는 손대지 않는 대상입니다", n))
 			continue
@@ -186,9 +193,6 @@ func checkTargets(part Part, st Step) []string {
 			p = append(p, fmt.Sprintf("%s는 %s 대상이 아닙니다", n, part.Name))
 		}
 	}
-	if len(dedup(st.Targets)) != len(st.Targets) {
-		p = append(p, "대상이 두 번 적혀 있습니다")
-	}
 	// 둘 이상을 함께 내릴 수 있으면, 고를 수 있는 대상에 같은 쌍의 Main과 Sub가 함께 있으면 안 된다.
 	if st.MaxTargets > 1 {
 		for _, pair := range PairConflicts(st.Targets) {
@@ -196,8 +200,4 @@ func checkTargets(part Part, st Step) []string {
 		}
 	}
 	return p
-}
-
-func dedup(xs []string) []string {
-	return slices.Compact(slices.Sorted(slices.Values(xs)))
 }

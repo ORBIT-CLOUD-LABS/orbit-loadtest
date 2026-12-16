@@ -141,11 +141,7 @@ func (c *Catalog) sameAs(d Definition) (string, bool) {
 
 func normalize(d Definition) Definition {
 	step := func(st Step) Step {
-		if len(st.Targets) == 0 {
-			st.Targets = nil
-		} else {
-			st.Targets = slices.Sorted(slices.Values(st.Targets))
-		}
+		st.Targets = slices.Sorted(slices.Values(st.Targets)) // 빈 목록도 nil이 된다
 		if len(st.Values) == 0 {
 			st.Values = nil
 		}
