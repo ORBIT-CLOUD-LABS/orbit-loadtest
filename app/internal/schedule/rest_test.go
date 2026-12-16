@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/recovery"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 )
@@ -90,6 +91,7 @@ func TestSettleRunsRecoveryForStandingRoundAndStopsWithoutAdvisor(t *testing.T) 
 	assert.False(t, st.HeldUntilPlan, "복구 흐름이 멈추면 사람이 다시 켤 때까지 기다린다")
 	require.NotNil(t, st.Current)
 	assert.True(t, st.Current.CalledHuman)
+	assert.Equal(t, recovery.StatusStopped, st.Current.RecoveryStatus, "조합 표의 자동 복구 칸에 쓴다")
 
 	// 회차가 끝나면 신규 항목은 사람을 불렀으므로 사용 안 함이 된다.
 	r.q.finish(1, runqueue.StatusDone)

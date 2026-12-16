@@ -75,6 +75,11 @@ type Standing struct {
 	// TrialVehicles·TrialFaultSeconds는 `신규` 항목을 줄여 실행하는 대상 차량 수·장애 길이 상한이다.
 	TrialVehicles     int     `json:"trialVehicles"`
 	TrialFaultSeconds float64 `json:"trialFaultSeconds"`
+	// CatalogRequestDir는 Claude가 쓰는 목록 추가 요청(catalog.Request) 폴더다. 분석이 끝날 때마다 읽어 검사하고,
+	// 통과하면 목록 파일(catalogFile)에 `신규`로 넣는다. 비면 읽지 않는다.
+	CatalogRequestDir string `json:"catalogRequestDir,omitempty"`
+	// MaxCatalogAddsPerDay는 Claude가 하루에 더할 수 있는 항목 수다(catalog.Config.MaxAddsPerDay). 0이면 받지 않는다.
+	MaxCatalogAddsPerDay int `json:"maxCatalogAddsPerDay,omitempty"`
 }
 
 // Rest는 회차 사이 휴지다.
@@ -135,6 +140,9 @@ func (c Config) Validate() error {
 	}
 	if c.HasStanding() && c.Standing.ScenarioDir == "" {
 		p = append(p, "standing.scenarioDir(시나리오 항목별 틀 폴더)이 없습니다")
+	}
+	if c.Standing.CatalogRequestDir != "" && c.CatalogFile == "" {
+		p = append(p, "standing.catalogRequestDir(목록 추가 요청)에는 catalogFile(추가한 항목을 남길 목록 파일)이 있어야 합니다")
 	}
 	var errs []error
 	if len(p) > 0 {

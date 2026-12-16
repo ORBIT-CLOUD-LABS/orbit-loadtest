@@ -36,10 +36,20 @@ type FleetSwitch interface {
 	Ensure(ctx context.Context, fleetID string, logf func(string, ...any)) error
 }
 
-// Analyst는 끝난 상시 시험 회차를 분석하고 다음 회차 계획 파일을 Claude 계획 폴더에 쓰게 한다.
-// 실행 서버가 분석 계정의 Claude Code를 headless로 부르는 것(#108)이 채운다.
+// Analyst는 끝난 상시 시험 회차를 분석하고 다음 회차 계획 파일을 Claude 계획 폴더에(필요하면 목록 추가 요청을
+// 요청 폴더에) 쓰게 한다. 실행 서버가 분석 계정의 Claude Code를 headless로 부르는 것(#108, internal/analysis)이
+// 채운다. 돌려준 글은 분석 요약으로 Discord에 보낸다.
 type Analyst interface {
-	Analyze(ctx context.Context, runID string, jobID int64) error
+	Analyze(ctx context.Context, r Finished) (string, error)
+}
+
+// Finished는 끝나 분석할 상시 시험 회차다.
+type Finished struct {
+	RunID string
+	JobID int64
+	Combo plan.Combo
+	// Recovery는 휴지 동안의 복구 흐름 결과다. 복구 흐름을 타지 않았으면 비어 있다.
+	Recovery recovery.Status
 }
 
 // FaultGate는 인프라 장애 자동 복구(faultrun.Manager)의 막힘 상태다.
@@ -579,10 +589,22 @@ func (s *Scheduler) watch(ctx context.Context, cur Current) {
 		}
 	})
 	if ok && cur.Plan != nil && s.Analyst != nil {
-		if err := s.Analyst.Analyze(ctx, cur.RunID, cur.JobID); err != nil && ctx.Err() == nil {
+		s.analyze(ctx, cur)
+	}
+}
+
+// analyze는 끝난 상시 시험 회차를 Claude로 분석하고, 요약을 알린 뒤 Claude가 쓴 목록 추가 요청을 반영한다.
+// 실패하면 상시 시험만 멈추고(계획 파일이 생기면 이어 감) 알린다. 기준 시험은 그대로 돈다.
+func (s *Scheduler) analyze(ctx context.Context, cur Current) {
+	msg, err := s.Analyst.Analyze(ctx, Finished{RunID: cur.RunID, JobID: cur.JobID, Combo: cur.Plan.Combo, Recovery: cur.RecoveryStatus})
+	if err != nil {
+		if ctx.Err() == nil {
 			s.HoldStanding(ctx, fmt.Sprintf("Claude 분석 호출 실패(%s): %v", cur.RunID, err), true)
 		}
+		return
 	}
+	s.notify(ctx, msg)
+	s.takeCatalogRequests(ctx)
 }
 
 // recordTrial은 신규 항목을 쓴 회차의 결과를 목록에 남긴다. 사람을 불렀거나 회차가 실패했으면 `사용 안 함`이다.
