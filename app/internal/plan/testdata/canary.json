@@ -1,0 +1,18 @@
+{
+  "scenario": {
+    "item": "scenario-canary-phased",
+    "target": {"models": ["PORTER"], "hwVersions": ["HW1"], "regions": ["KR"]},
+    "version": "2.0.0",
+    "firmwareSizeMb": 50,
+    "values": {"phases": 3}
+  },
+  "faults": [
+    {
+      "item": "fault-nginx-stop",
+      "targets": ["rp-cdn-1:nginx"],
+      "values": {"durationSec": 120},
+      "at": 10
+    }
+  ],
+  "reason": "지난 회차 카나리 2단계에서 rp-cdn nginx를 멈추지 않았다. 단계 사이에 Main이 내려가면 Sub가 받는지 본다"
+}
