@@ -70,6 +70,9 @@ func TestSteadyRunnerLaunchesOnSchedule(t *testing.T) {
 	assert.Equal(t, "P2-AVANTE-1.2.0", e.ota.reg[3].Name)
 	assert.Equal(t, len(plan), st.Steady.Launches)
 	assert.Len(t, st.CampaignRefs(), len(plan))
+	for id, status := range e.ota.status {
+		assert.Equal(t, ota.StatusInactive, status, "끝나면 진행 중인 캠페인 %d를 끈다", id)
+	}
 
 	// 구간 핀 여섯 개가 구간 경계 시각으로 남는다.
 	assert.Equal(t, []pinRec{

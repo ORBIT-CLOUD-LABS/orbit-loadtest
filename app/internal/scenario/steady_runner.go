@@ -157,8 +157,15 @@ func (r *Runner) tickSteady(ctx context.Context, snap fleet.Snapshot, now time.T
 	}
 	r.pinSections(ctx, now)
 	if st.Section == SectionDone {
+		// 캠페인 진행 시간은 보통 내리기 구간보다 길어, 그대로 두면 시험이 끝난 뒤에도 배포가 이어진다.
+		// 시험 구간 밖의 부하가 남지 않게 아직 진행 중인 캠페인을 INACTIVE로 바꾸고 끝낸다.
+		if err := r.setRunning(ctx, ota.StatusInactive); err != nil {
+			r.st.Error = "남은 캠페인 끄기 실패: " + err.Error()
+			r.logf("남은 캠페인 끄기 실패 · %s", err)
+			return
+		}
 		r.st.Running, r.st.Finished = false, true
-		r.logf("일정 부하 완료 · 캠페인 %d개 · 받는 중 %d대 · %s", st.Launches, st.Updating, dur(now.Sub(r.st.StartedAt)))
+		r.logf("일정 부하 완료 · 캠페인 %d개 · 받는 중이던 %d대 남기고 캠페인 끔 · %s", st.Launches, st.Updating, dur(now.Sub(r.st.StartedAt)))
 		return
 	}
 	r.autoPause(ctx, now, true)

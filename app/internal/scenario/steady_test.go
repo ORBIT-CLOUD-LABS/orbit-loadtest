@@ -29,6 +29,7 @@ func TestSteadyPlan(t *testing.T) {
 		}
 	}
 	assert.Less(t, plan[len(plan)-1], 70*time.Minute)
+	assert.Len(t, plan, 34)
 	// 유지 60분 동안 120초마다 한 묶음: 30번
 	hold := 0
 	for _, at := range plan {

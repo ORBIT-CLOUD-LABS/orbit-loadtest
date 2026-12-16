@@ -623,7 +623,7 @@ func (r *Runner) autoPause(ctx context.Context, now time.Time, active bool) {
 
 // setRunning은 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인을 모두 status로 바꾼다.
 // 제한 시간으로 끝낸 단계의 캠페인은 남은 차량에 계속 배포되므로 일시 중지·중단에 함께 묶는다.
-// 일정 부하는 시작한 캠페인 전부를 바꾼다.
+// 일정 부하는 시작한 캠페인 가운데 진행 시간(EndAt)이 지나지 않은 것을 바꾼다.
 func (r *Runner) setRunning(ctx context.Context, status string) error {
 	client, err := r.deps.OTA()
 	if err != nil {
@@ -635,8 +635,14 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 			refs = append(refs, p.Campaigns...)
 		}
 	}
-	if r.st.Steady != nil {
-		refs = r.st.CampaignRefs()
+	if st := r.st.Steady; st != nil {
+		// 진행 시간이 지난 캠페인은 서버에서 끝났으므로 상태를 바꾸지 않는다.
+		now, d := r.deps.Now(), time.Duration(r.st.Scenario.DurationMinutes)*time.Minute
+		for _, c := range st.Campaigns {
+			if now.Before(c.StartAt.Add(d)) {
+				refs = append(refs, c.CampaignRef)
+			}
+		}
 	}
 	var errs []error
 	for _, c := range refs {
