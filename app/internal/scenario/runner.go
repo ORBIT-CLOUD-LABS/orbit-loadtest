@@ -432,6 +432,8 @@ func (r *Runner) Tick(ctx context.Context) {
 	snap, err := r.deps.Snapshot(ctx)
 	if err != nil {
 		r.st.Error = "io 현황 읽기 실패: " + err.Error()
+		// 장애는 io 현황과 관계없이 정한 때에 넣는다. 읽기 실패가 이어져 2분 넘게 밀리면 건너뛰게 되기 때문이다.
+		r.injectFaults(ctx, r.deps.Now())
 		return
 	}
 	r.st.Error = ""
