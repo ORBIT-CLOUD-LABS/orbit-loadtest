@@ -573,9 +573,58 @@ func TestLaunchPinsOTAHost(t *testing.T) {
 func TestOTAHostScriptPrintsBothNames(t *testing.T) {
 	env := filepath.Join(t.TempDir(), "agent.env")
 	require.NoError(t, os.WriteFile(env, []byte("OTA_SERVER_URL=https://localhost:8443/api\n"), 0o644))
-	out, err := exec.Command("sh", "-c", OTAHostScript(env)).CombinedOutput()
+	out, err := exec.Command("sh", "-c", OTAHostScript(env, "")).CombinedOutput()
 	require.NoError(t, err, string(out))
 	assert.Contains(t, string(out), "localhost 127.0.0.1")
+}
+
+// 접속 주소 고정이 있으면 이름을 풀지 않고 두 이름 모두 그 주소로 찍어야 한다.
+func TestOTAHostScriptUsesPinnedAddress(t *testing.T) {
+	env := filepath.Join(t.TempDir(), "agent.env")
+	require.NoError(t, os.WriteFile(env, []byte("OTA_SERVER_URL=https://ota.orbit-labs.space\n"), 0o644))
+	out, err := exec.Command("sh", "-c", OTAHostScript(env, "203.0.113.10")).CombinedOutput()
+	require.NoError(t, err, string(out))
+	assert.Equal(t, "ota.orbit-labs.space 203.0.113.10\ncdn.orbit-labs.space 203.0.113.10\n", string(out))
+}
+
+func TestValidatePinnedAddress(t *testing.T) {
+	assert.NoError(t, ValidatePinnedAddress(""))
+	assert.NoError(t, ValidatePinnedAddress("203.0.113.10"))
+	for _, bad := range []string{"ota.orbit-labs.space", "2001:db8::1", "203.0.113", "203.0.113.10; rm -rf /"} {
+		assert.Error(t, ValidatePinnedAddress(bad), bad)
+	}
+}
+
+func TestLaunchWithPinnedAddress(t *testing.T) {
+	r := &fakeRunner{outputs: func(script string) string {
+		switch {
+		case strings.Contains(script, "OTA_SERVER_URL"):
+			return "ota.orbit-labs.space 203.0.113.10\ncdn.orbit-labs.space 203.0.113.10\n"
+		case strings.Contains(script, "docker run -d --pull never --name"):
+			return "ok x"
+		}
+		return ""
+	}}
+	m := &Manager{Runner: r, Images: Images{Agent: "a", DockerCLI: "d"}, EnvFile: "/etc/orbit-loadtest/agent.env", PinnedAddress: "203.0.113.10"}
+	spec := validSpec()
+	spec.Count = 1
+	p := Prepared{Batch: "b", Vehicles: []Vehicle{{ID: "b-0001", Network: "fleet-0", Mix: spec.Mix[0]}}}
+
+	var last Progress
+	require.NoError(t, m.Launch(context.Background(), p, spec, "", func(pr Progress) { last = pr }))
+	assert.True(t, last.PinnedFixed)
+	assert.Equal(t, "ota.orbit-labs.space:203.0.113.10, cdn.orbit-labs.space:203.0.113.10", last.PinnedHost)
+	assert.Contains(t, r.scripts[0], "ip='203.0.113.10'")
+	assert.NotContains(t, r.scripts[0], "getent")
+}
+
+func TestLaunchRejectsBadPinnedAddress(t *testing.T) {
+	r := &fakeRunner{}
+	m := &Manager{Runner: r, Images: Images{Agent: "a"}, PinnedAddress: "not-an-ip"}
+	spec := validSpec()
+	p := Prepared{Batch: "b", Vehicles: []Vehicle{{ID: "b-0001", Network: "fleet-0", Mix: spec.Mix[0]}}}
+	require.Error(t, m.Launch(context.Background(), p, spec, "", func(Progress) {}))
+	assert.Empty(t, r.scripts)
 }
 
 func TestLaunchWithoutOTAHost(t *testing.T) {

@@ -71,12 +71,14 @@ func TestBuild(t *testing.T) {
 	from := time.Date(2026, 12, 10, 18, 19, 41, 0, kst)
 	r := Range{Text: "1210 사이클테스트", From: from, To: from.Add(8*time.Minute + 22*time.Second)}
 	src := &fakeSource{}
-	md := Build(context.Background(), src, r, []Pin{{Text: "[POINT] 캠페인 시작", At: from.Add(81 * time.Second)}}, "https://grafana.example", from.Add(time.Hour))
+	md := Build(context.Background(), src, r, []Pin{{Text: "[POINT] 캠페인 시작", At: from.Add(81 * time.Second)}},
+		[]Pin{{Text: "1210-1-LT 1,000대 · 접속 주소 ota.orbit-labs.space:203.0.113.10 (접속 주소 고정)", At: from.Add(-time.Minute)}}, "https://grafana.example", from.Add(time.Hour))
 
 	for _, want := range []string{
 		"# 구간 리포트 1210 사이클테스트",
 		"2026-12-10 18:19:41 ~ 2026-12-10 18:28:03 (8m22s)",
 		"[POINT] 캠페인 시작",
+		"| 2026-12-10 18:18:41 | 1210-1-LT 1,000대 · 접속 주소 ota.orbit-labs.space:203.0.113.10 (접속 주소 고정) |",
 		"- **서버 5xx: 22건**",
 		"- DB 커넥션 타임아웃: 읽지 못함",
 		"- DB 커넥션 대기 최대: 없음",
@@ -103,9 +105,10 @@ func TestBuild(t *testing.T) {
 
 func TestBuildLogsUnavailable(t *testing.T) {
 	r := Range{Text: "x", From: time.Unix(0, 0), To: time.Unix(30, 0)}
-	md := Build(context.Background(), &fakeSource{failES: true}, r, nil, "", time.Unix(60, 0))
+	md := Build(context.Background(), &fakeSource{failES: true}, r, nil, nil, "", time.Unix(60, 0))
 	assert.Contains(t, md, "> 로그를 읽지 못함: 403 Forbidden")
 	assert.NotContains(t, md, "## 핀")
+	assert.NotContains(t, md, "## 시험 조건")
 }
 
 func TestPromDurationMinimum(t *testing.T) {

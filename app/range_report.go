@@ -41,8 +41,12 @@ func (a *App) RangeReport(id int64) (string, error) {
 	if list, err := g.List(ctx, pinTag, annotationListLimit); err == nil {
 		pins = pinsIn(list, r)
 	}
+	var launches []rangereport.Pin
+	if list, err := g.List(ctx, launchTag, annotationListLimit); err == nil {
+		launches = launchesFor(list, r)
+	}
 	now := time.Now()
-	md := rangereport.Build(ctx, g, r, pins, a.config().GrafanaURL, now)
+	md := rangereport.Build(ctx, g, r, pins, launches, a.config().GrafanaURL, now)
 
 	dir := a.config().ReportDir
 	if err := os.MkdirAll(dir, 0o755); err != nil {
