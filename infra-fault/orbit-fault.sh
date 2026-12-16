@@ -227,6 +227,9 @@ run_recovery() {
     recovery.service-start)
       vm_ssh "${t%%:*}" sudo -n systemctl start "${t#*:}" ;;
     recovery.pod-ready)
+      # 강제 삭제 직후에는 Deployment 상태가 아직 줄지 않아 rollout status가 바로 끝날 수 있다.
+      # 새 파드까지 포함해 지금 있는 파드가 모두 Ready가 될 때까지 먼저 기다린다
+      kube "$t" wait pod -l "$(workload_selector "$t")" --for=condition=Ready "--timeout=$ROLLOUT_TIMEOUT" || return 1
       for d in $(workload_deployments "$t"); do
         kube "$t" rollout status "deployment/$d" "--timeout=$ROLLOUT_TIMEOUT" || return 1
       done ;;

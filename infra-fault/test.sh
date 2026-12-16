@@ -127,6 +127,7 @@ expect_called "kubectl --kubeconfig /etc/orbit-fault/kube/orbit-ota-sub.yaml -n 
 expect_called "kubectl --kubeconfig /etc/orbit-fault/kube/orbit-ota-sub.yaml -n ota delete pod/orbit-server-abc --grace-period=0 --force --wait=false"
 call "recovery.pod-ready ota-sub/orbit-server"
 expect_rc 0
+expect_called "-n ota wait pod -l app=orbit-server --for=condition=Ready --timeout=300s"
 expect_called "-n ota rollout status deployment/orbit-server --timeout=300s"
 expect_no_state
 

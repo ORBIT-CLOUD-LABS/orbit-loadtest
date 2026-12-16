@@ -21,7 +21,7 @@ io에서 `ssh orbit-fault <명령>`으로 부른다. 스크립트는 `SSH_ORIGIN
 | `infra.vm-poweroff` | `recovery.vm-start` | VM (`fw-1`) | `virsh destroy` / `virsh start` |
 | `infra.vm-nic-down` | `recovery.vm-nic-up` | VM | 안쪽 NIC(`br0`)에 `virsh domif-setlink ... down` / `up` |
 | `infra.service-stop` | `recovery.service-start` | `<VM>:<서비스>` (`rp-cdn-2:nginx`) | VM에 SSH로 `sudo -n systemctl stop` / `start` |
-| `infra.pod-delete` | `recovery.pod-ready` | `<클러스터>/<워크로드>` (`ota-main/orbit-server`) | 파드 하나 `kubectl delete --force` / `kubectl rollout status` |
+| `infra.pod-delete` | `recovery.pod-ready` | `<클러스터>/<워크로드>` (`ota-main/orbit-server`) | 파드 하나 `kubectl delete --force` / 파드 `kubectl wait --for=condition=Ready` 뒤 `kubectl rollout status` |
 | `infra.deployment-zero` | `recovery.deployment-restore` | `<클러스터>/<워크로드>` | `kubectl scale --replicas=0` / 적어 둔 개수로 |
 
 - VM은 [orbit-infrastructure docs/vms.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/vms.md)의 물리 호스트에 있다. fw·rp는 astra에서 `qemu:///system`으로, 클러스터 VM은 `qemu+ssh://orbit-fault@<sol|mercury|vesper|terra>/system`으로 다룬다.
