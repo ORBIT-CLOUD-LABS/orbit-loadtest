@@ -57,4 +57,10 @@ func TestScenarioRunsSkipsWithoutCampaigns(t *testing.T) {
 	if got := scenarioRuns(scenario.State{}, "me@mac", fleet.Snapshot{}); len(got) != 0 {
 		t.Fatalf("empty run listed: %+v", got)
 	}
+	steady := scenario.State{Scenario: scenario.Scenario{Title: "기준 시험"}, Steady: &scenario.SteadyState{Campaigns: []scenario.SteadyCampaign{
+		{CampaignRef: scenario.CampaignRef{ID: 11}}, {CampaignRef: scenario.CampaignRef{ID: 12}},
+	}}}
+	if got := scenarioRuns(steady, "me@mac", fleet.Snapshot{}); len(got) != 1 || !reflect.DeepEqual(got[0].CampaignIDs, []int64{11, 12}) {
+		t.Fatalf("steady runs = %+v", got)
+	}
 }
