@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,14 @@ type Campaigns interface {
 // ErrNoServerCount는 서버에 대상 차량 수 조회 API가 없을 때다(orbit-server v2.8.0 전, orbit-server#277).
 // 기다려도 풀리지 않으므로 카나리 단계 배포 계획은 검사에서 걸린다.
 var ErrNoServerCount = errors.New("서버에 대상 차량 수 조회 API가 없습니다(orbit-server v2.8.0 전)")
+
+// ErrServerCountRefused는 서버가 대상 차량 수 조회를 4xx로 거절했을 때다(토큰 만료·권한 부족 등). 기다려도 풀리지 않는다.
+var ErrServerCountRefused = errors.New("서버가 대상 차량 수 조회를 거절했습니다")
+
+// refused는 기다려도 풀리지 않는 거절 상태 코드인지다. 시간 초과(408)와 요청 과다(429)는 잠깐일 수 있다.
+func refused(status int) bool {
+	return status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests
+}
 
 // Checker는 잔잔함과 계획 검사가 읽는 바깥 상태다. plan.State와 recovery.Cluster를 채운다.
 type Checker struct {
@@ -193,19 +202,24 @@ func (c Checker) IOTargetCount(ctx context.Context, fleetID string, t plan.Targe
 }
 
 // ServerTargetCount는 서버에 등록된 대상 차량 수다. 시나리오가 차종마다 캠페인을 하나씩 등록하므로 차종마다
-// 조회해 더한다. t.Models가 비면 안 된다(plan.Checker가 묶음의 차종으로 채운다). 조회 API가 없는 서버면
-// ErrNoServerCount다.
+// 조회해 더한다. 같은 차종이 두 번 적혀도 한 번만 센다(io 쪽도 차량마다 한 번 센다). t.Models가 비면 안 된다
+// (plan.Checker가 묶음의 차종으로 채운다). 조회 API가 없는 서버면 ErrNoServerCount, 그 밖에 4xx로 거절하면
+// ErrServerCountRefused다. 둘 다 서버 응답을 함께 담는다.
 func (c Checker) ServerTargetCount(ctx context.Context, t plan.Target) (int, error) {
 	if len(t.Models) == 0 {
 		return 0, errors.New("대상 차종이 없습니다")
 	}
+	models := slices.Compact(slices.Sorted(slices.Values(t.Models)))
 	total := 0
-	for _, m := range t.Models {
+	for _, m := range models {
 		n, err := c.OTA.TargetVehicleCount(ctx, ota.Target{Model: m, HWVersions: t.HWVersions, Regions: t.Regions, Factories: t.Factories})
-		if errors.Is(err, ota.ErrNoTargetCountAPI) {
-			return 0, ErrNoServerCount
-		}
-		if err != nil {
+		var apiErr *ota.APIError
+		switch {
+		case errors.Is(err, ota.ErrNoTargetCountAPI) && errors.As(err, &apiErr):
+			return 0, fmt.Errorf("%w (%v)", ErrNoServerCount, apiErr)
+		case errors.As(err, &apiErr) && refused(apiErr.Status):
+			return 0, fmt.Errorf("%w: %s 대상 차량 수: %v", ErrServerCountRefused, m, apiErr)
+		case err != nil:
 			return 0, fmt.Errorf("%s 대상 차량 수: %w", m, err)
 		}
 		total += int(n)

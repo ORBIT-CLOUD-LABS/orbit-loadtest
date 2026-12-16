@@ -246,8 +246,8 @@ var ErrNoTargetCountAPI = errors.New("서버에 대상 차량 수 조회 API가 
 // t의 버전 조건은 보내지 않는다. 목록 조건은 값마다 파라미터를 반복해 보낸다(서버가 쉼표를 값의 일부로 본다).
 //
 // API가 없는 서버는 ErrNoTargetCountAPI다. v2.8.0 전 서버는 경로를 캠페인 상세(/{campaignId})로 읽어 400
-// INVALID_INPUT으로, 경로가 아예 없으면 404로 답한다. 새 서버의 400 INVALID_INPUT은 차종이 비었을 때뿐이라
-// 차종을 먼저 확인해 둘을 가른다.
+// INVALID_INPUT으로, 경로가 아예 없으면 404로 답한다. 새 서버의 400 INVALID_INPUT은 차종이 비었거나 50자를
+// 넘을 때뿐이라 차종이 빈 경우는 먼저 거른다. 오류에는 서버 응답(*APIError)도 함께 담는다.
 func (c Client) TargetVehicleCount(ctx context.Context, t Target) (int64, error) {
 	if strings.TrimSpace(t.Model) == "" {
 		return 0, errors.New("대상 차량 수 조회: 차종이 없습니다")
@@ -264,7 +264,7 @@ func (c Client) TargetVehicleCount(ctx context.Context, t Target) (int64, error)
 	err := c.call(ctx, http.MethodGet, "/api/v1/admin/campaigns/target-vehicle-count?"+q.Encode(), nil, &out)
 	var apiErr *APIError
 	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusNotFound || apiErr.Status == http.StatusBadRequest && apiErr.Code == "INVALID_INPUT") {
-		return 0, fmt.Errorf("%w: %v", ErrNoTargetCountAPI, err)
+		return 0, fmt.Errorf("%w: %w", ErrNoTargetCountAPI, err)
 	}
 	return out.VehicleCount, err
 }

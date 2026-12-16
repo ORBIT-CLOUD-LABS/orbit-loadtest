@@ -145,6 +145,10 @@ func TestServerTargetCountAddsEachModel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 500, n)
 
+	n, err = c.ServerTargetCount(context.Background(), plan.Target{Models: []string{"PORTER", "PORTER"}, HWVersions: []string{"HW1"}})
+	require.NoError(t, err)
+	assert.Equal(t, 300, n, "같은 차종이 두 번 적혀도 한 번만 센다")
+
 	_, err = c.ServerTargetCount(context.Background(), plan.Target{})
 	require.Error(t, err, "차종이 없으면 세지 않는다")
 	assert.NotErrorIs(t, err, ErrNoServerCount)
@@ -158,11 +162,17 @@ func TestServerTargetCountWithoutAPI(t *testing.T) {
 	} {
 		_, err := c.ServerTargetCount(context.Background(), target)
 		assert.ErrorIs(t, err, ErrNoServerCount, name)
+		assert.Contains(t, err.Error(), "OTA 서버", "서버 응답을 남겨 잘못 가른 경우를 알아볼 수 있게 한다")
 	}
 
-	_, err := Checker{OTA: otaServer(t, nil, http.StatusInternalServerError, "INTERNAL_ERROR")}.ServerTargetCount(context.Background(), target)
+	_, err := Checker{OTA: otaServer(t, nil, http.StatusForbidden, "FORBIDDEN")}.ServerTargetCount(context.Background(), target)
+	assert.ErrorIs(t, err, ErrServerCountRefused, "권한 부족처럼 기다려도 풀리지 않는 거절")
+	assert.NotErrorIs(t, err, ErrNoServerCount)
+
+	_, err = Checker{OTA: otaServer(t, nil, http.StatusInternalServerError, "INTERNAL_ERROR")}.ServerTargetCount(context.Background(), target)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNoServerCount, "서버 오류는 API가 없는 것과 다르다")
+	assert.NotErrorIs(t, err, ErrServerCountRefused, "서버 오류는 잠깐일 수 있다")
 }
 
 func TestValidateRules(t *testing.T) {
