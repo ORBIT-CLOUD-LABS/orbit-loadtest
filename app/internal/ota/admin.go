@@ -124,6 +124,11 @@ func (c Client) send(ctx context.Context, hc *http.Client, method, path string, 
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	return do(hc, req, out)
+}
+
+// do는 요청을 보내고 공통 응답(ApiResponse)을 풀어 out에 넣는다.
+func do(hc *http.Client, req *http.Request, out any) error {
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err
