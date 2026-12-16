@@ -160,6 +160,10 @@ func (s *Server) scheduleOff(w http.ResponseWriter, _ *http.Request) {
 //	2: io 유닉스 소켓(/run/orbit-runserver/api.sock, docker 그룹만). 분석 계정이 작업을 넣지 못하게(#107)
 const APIVersion = 2
 
+// SocketPath는 io에서 실행 서버가 API를 여는 유닉스 소켓이다(orbit-runserver -socket 기본값,
+// unit의 RuntimeDirectory 아래). docker 그룹 계정만 붙고, 앱은 SSH 터널로 이 소켓을 전달해 붙는다.
+const SocketPath = "/run/orbit-runserver/api.sock"
+
 // Health는 GET /v1/health 응답이다.
 type Health struct {
 	// Version은 실행 서버 빌드 버전이다.

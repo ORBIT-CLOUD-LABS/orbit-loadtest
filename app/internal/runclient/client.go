@@ -20,9 +20,8 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
-// RemoteSocket은 io에서 본 실행 서버 API 소켓이다(orbit-runserver -socket 기본값). docker 그룹 계정만
-// 붙는다. 앱은 SSH 터널로 이 소켓을 로컬 포트에 전달해 붙는다.
-const RemoteSocket = "/run/orbit-runserver/api.sock"
+// RemoteSocket은 io에서 본 실행 서버 API 소켓이다(runapi.SocketPath).
+const RemoteSocket = runapi.SocketPath
 
 // ErrVersion은 실행 서버의 API 판(runapi.APIVersion)이 앱과 다를 때다.
 var ErrVersion = errors.New("실행 서버 API 판이 앱과 다릅니다")

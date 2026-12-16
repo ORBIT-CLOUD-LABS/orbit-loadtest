@@ -66,7 +66,7 @@ func parseFlags(args []string) (options, error) {
 	def := store.DefaultConfig()
 	var o options
 	fs := flag.NewFlagSet("orbit-runserver", flag.ContinueOnError)
-	fs.StringVar(&o.socket, "socket", "/run/orbit-runserver/api.sock", "API 유닉스 소켓 경로. 인증이 없어 TCP로는 열지 않는다")
+	fs.StringVar(&o.socket, "socket", runapi.SocketPath, "API 유닉스 소켓 경로. 인증이 없어 TCP로는 열지 않는다")
 	fs.StringVar(&o.socketGroup, "socket-group", "docker", "API 소켓 그룹. 이 그룹만 붙는다(실행 서버 계정이 속한 그룹). 비면 실행 서버 계정 그룹")
 	fs.StringVar(&o.dataDir, "data", "/var/lib/orbit-runserver", "작업·실행 상태·보고서를 남기는 폴더")
 	fs.StringVar(&o.otaURL, "ota-url", def.OTAURL, "OTA 서버 주소")
