@@ -129,17 +129,15 @@ upload() {
 # 조회 래퍼(orbit-query)는 같은 커밋으로 함께 빌드하고, io는 6 분석을 켰을 때만 설치한다.
 # --analysis면 버전이 같아도 래퍼를 올린다(io에 없거나 다르면 바꿈).
 build() {
-  local version installed cmds c
+  local version installed cmds="orbit-runserver orbit-query" c
   version=$(git -C "$REPO" describe --always --dirty)
   installed=$(ssh "$host" "bash $remote_dir/$STEP version" </dev/null || true)
   if [ "$installed" = "$version" ] && [ "${version%-dirty}" = "$version" ]; then
+    cmds=orbit-query
     if [ "$analysis" = 0 ]; then
       echo "[빌드] io와 같은 버전($version), 건너뜀"
       return 0
     fi
-    cmds=orbit-query
-  else
-    cmds="orbit-runserver orbit-query"
   fi
   if [ "$dry" = 1 ]; then
     echo "[빌드] (dry-run) $cmds $version 빌드·복사 (io: ${installed:-없음})"
