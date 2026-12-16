@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "title": "일정 부하",
+  "kind": "steady",
+  "baseVersion": "1.0.0",
+  "models": [{"model": "SONATA"}],
+  "namePattern": "P{단계}-{차종}-{버전}",
+  "startDelayMinutes": 3,
+  "durationMinutes": 30,
+  "phaseTimeoutMinutes": 120,
+  "phases": [],
+  "steady": {"intervalSeconds": 120, "rampUpMinutes": 10, "holdMinutes": 60, "rampDownMinutes": 10, "versions": ["1.0.1"]},
+  "autoPause": {"diskPercent": 90, "stallMinutes": 5, "restartingVehicles": 50, "failurePercent": 5}
+}

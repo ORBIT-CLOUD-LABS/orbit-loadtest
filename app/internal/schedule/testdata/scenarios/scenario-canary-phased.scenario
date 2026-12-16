@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "카나리 단계 배포",
+  "baseVersion": "1.0.0",
+  "models": [{"model": "PORTER"}],
+  "namePattern": "P{단계}-{차종}-{버전}",
+  "startDelayMinutes": 3,
+  "durationMinutes": 120,
+  "phaseTimeoutMinutes": 120,
+  "phases": [
+    {"version": "1.0.1", "start": {"mode": "after"}},
+    {"version": "1.0.2", "start": {"mode": "after"}},
+    {"version": "1.0.3", "start": {"mode": "after"}},
+    {"version": "1.0.4", "start": {"mode": "after"}}
+  ],
+  "autoPause": {"diskPercent": 90, "stallMinutes": 5, "restartingVehicles": 50, "failurePercent": 5}
+}
