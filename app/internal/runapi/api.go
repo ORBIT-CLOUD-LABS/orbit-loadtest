@@ -70,8 +70,20 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+// APIVersion은 이 API의 판 번호다. 요청·응답 모양을 앱이 못 읽게 바꾸면 올린다.
+// 앱(internal/runclient)은 이 번호가 자기와 같은 서버에만 붙는다.
+const APIVersion = 1
+
+// Health는 GET /v1/health 응답이다.
+type Health struct {
+	// Version은 실행 서버 빌드 버전이다.
+	Version string `json:"version"`
+	// API는 APIVersion이다. 이 필드가 생기기 전 서버는 0이다.
+	API int `json:"api"`
+}
+
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"version": s.Version})
+	writeJSON(w, http.StatusOK, Health{Version: s.Version, API: APIVersion})
 }
 
 func (s *Server) listJobs(w http.ResponseWriter, _ *http.Request) {
