@@ -88,9 +88,10 @@ func (a *App) runner() remote.Runner { return remote.SSH{Host: a.config().SSHHos
 func (a *App) manager() *fleet.Manager {
 	c := a.config()
 	return &fleet.Manager{
-		Runner:  a.runner(),
-		Images:  fleet.Images{Agent: c.AgentImage, DockerCLI: c.DockerCLIImage, Netshoot: c.NetshootImage},
-		EnvFile: c.EnvFile,
+		Runner:        a.runner(),
+		Images:        fleet.Images{Agent: c.AgentImage, DockerCLI: c.DockerCLIImage, Netshoot: c.NetshootImage},
+		EnvFile:       c.EnvFile,
+		PinnedAddress: c.PinnedAddress,
 	}
 }
 
@@ -163,6 +164,9 @@ func (a *App) GetConfig() store.Config { return a.config() }
 
 // SaveConfig는 앱 설정을 저장한다.
 func (a *App) SaveConfig(c store.Config) error {
+	if err := fleet.ValidatePinnedAddress(c.PinnedAddress); err != nil {
+		return err
+	}
 	if err := a.store.SaveConfig(c); err != nil {
 		return err
 	}

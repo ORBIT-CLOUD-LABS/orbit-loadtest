@@ -224,6 +224,7 @@ const HELP = {
   "[name=dockerCliImage]": "유지 시간이 끝나면 묶음을 멈추는 타이머 컨테이너 이미지입니다.",
   "[name=netshootImage]": "지연·손실을 걸 때 차량 네트워크에 붙는 도구 이미지입니다.",
   "[name=envFile]": "io에 있는 등록 키·OTA 주소 파일입니다. 모든 차량 컨테이너가 읽습니다.",
+  "[name=pinnedAddress]": "차량 컨테이너의 OTA 서버·CDN 이름에 넣을 주소입니다. fw 바깥 VIP를 넣으면 실제 차량처럼 fw의 주소 변환을 거칩니다. 비우면 띄울 때 io에서 이름을 풀어 나온 주소를 넣습니다. 이미 뜬 차량은 다시 띄워야 바뀝니다.",
   "[name=reportDir]": "결과 요약(Markdown·CSV)을 저장할 Mac 폴더입니다.",
   "[name=refreshSeconds]": "현황을 io에서 다시 읽는 주기(초)입니다. 기본 30초, 최소 5초입니다. 차량이 수천 대일 때 짧게 하면 io dockerd가 CPU를 다 씁니다.",
   "#default-mix [data-k=model]": "띄우기 화면과 기본값으로 버튼의 기본 차종입니다.",
@@ -588,7 +589,7 @@ window.runtime.EventsOn("launch:progress", (p) => {
     : `<span class="badge busy">띄우는 중</span>`;
   const phase = p.phases > 1 ? ` · ${p.phase}/${p.phases}단계` : "";
   const load = p.loadPercent >= 0 ? ` · io CPU 부하 ${p.loadPercent.toFixed(0)}%` : p.waiting ? " · io 부하 읽는 중" : "";
-  const pin = p.pinnedHost ? ` · 이름 고정 ${esc(p.pinnedHost)}` : " · 이름 고정 안 됨(Docker DNS)";
+  const pin = p.pinnedHost ? ` · 이름 고정${p.pinnedFixed ? "(접속 주소 고정)" : ""} ${esc(p.pinnedHost)}` : " · 이름 고정 안 됨(Docker DNS)";
   const restarting = p.restarting >= 0 && (p.waiting || p.restarting > 0) ? ` · 재시작 중 ${p.restarting.toLocaleString()}대` : "";
   const cancelBtn = p.done ? "" : `<button type="button" class="danger" data-cancel-launch="${esc(p.batch)}">띄우기 중단</button>`;
   $("#launch-progress").innerHTML = `
