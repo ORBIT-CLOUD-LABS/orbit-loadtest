@@ -64,6 +64,11 @@ func standingRound(c Config, cat *catalog.Catalog, layout *fleetlayout.Layout, r
 	if err != nil {
 		return round{}, fmt.Errorf("시나리오 항목 %s의 틀: %w", sc.Item, err)
 	}
+	if s.HasFaults() {
+		// 상시 시험의 장애는 계획(검사·안전 한도·같은 조합 상한을 거친 것)으로만 넣는다. 틀에 적은 장애는
+		// 그 검사를 거치지 않고, 계획 장애와 한 회차에 겹치면 한 회차 장애 하나 원칙도 깨진다.
+		return round{}, fmt.Errorf("틀 %s에 시나리오 장애가 있습니다. 상시 시험의 장애는 계획의 faults로 넣습니다", file)
+	}
 	if s.Models, err = targetModels(cat, layout, run); err != nil {
 		return round{}, err
 	}

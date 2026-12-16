@@ -342,6 +342,10 @@ func (s *Scheduler) next(ctx context.Context, st State) (round, bool) {
 			rounds := s.Config.Baseline.Rounds
 			br := rounds[st.BaselineNext%len(rounds)]
 			r, err := baselineRound(s.Config, s.Catalog, br)
+			if err == nil && r.job.Scenario.HasFaults() && s.Faults == nil {
+				// 기준 시험 시나리오의 장애(유지 20·35·50분 등)는 실행기가 자동 복구로 넣으므로 없으면 시작하지 않는다.
+				err = runserver.ErrNoFaults
+			}
 			if err != nil {
 				s.update(func(st *State) { st.Baseline = false })
 				s.notify(ctx, fmt.Sprintf("기준 시험 %s를 만들지 못해 기준 시험을 껐습니다: %v", br.File, err))
