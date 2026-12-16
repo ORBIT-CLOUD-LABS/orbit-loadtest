@@ -76,6 +76,24 @@ func TestStandingAnalysisNotifiesSummaryAndTakesCatalogRequests(t *testing.T) {
 	assert.Empty(t, r.s.Status().Held)
 }
 
+func TestCatalogRequestRejectsFleetMissingFromLayout(t *testing.T) {
+	r := newRig(t)
+	reqDir := r.s.Config.Standing.CatalogRequestDir
+	r.s.Config.Limits.Values = map[string]float64{catalog.ParamVehicles: 2000}
+	require.NoError(t, os.MkdirAll(reqDir, 0o755))
+	req := `{"id": "fleet-small", "kind": "fleet", "reason": "작게",
+	  "fleet": {"models": [{"model": "PORTER", "count": 10}]}}`
+	require.NoError(t, os.WriteFile(filepath.Join(reqDir, "a-fleet.json"), []byte(req), 0o644))
+
+	r.s.takeCatalogRequests(t.Context())
+
+	_, ok := r.s.Catalog.Find("fleet-small")
+	assert.False(t, ok, "구성에 없는 차량 묶음은 목록에 넣지 않는다(다시 뜰 때 구성 검사에 걸림)")
+	assert.Contains(t, strings.Join(r.sent, "\n"), "차량 묶음 구성과 맞지 않습니다")
+	assert.FileExists(t, filepath.Join(reqDir, rejectedDir, "a-fleet.json"))
+	assert.Empty(t, r.s.Layout.Validate(r.s.Catalog))
+}
+
 func TestStandingAnalysisFailureLeavesCatalogRequests(t *testing.T) {
 	r := newRig(t)
 	reqDir := r.s.Config.Standing.CatalogRequestDir

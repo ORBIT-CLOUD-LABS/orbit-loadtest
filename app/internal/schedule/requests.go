@@ -46,6 +46,15 @@ func (s *Scheduler) takeCatalogRequests(ctx context.Context) {
 			ev = s.Catalog.Add(req, cfg, s.now())
 		}
 		msg := ev.Message()
+		if ev.Kind == catalog.EventAdded && s.Layout != nil {
+			// 차량 묶음 구성(layoutFile)에 없는 묶음이 목록에 남으면 다시 뜰 때 구성 검사에 걸려 실행 서버가 뜨지 못한다.
+			if p := s.Layout.Validate(s.Catalog); len(p) > 0 {
+				s.Catalog.Items = s.Catalog.Items[:len(s.Catalog.Items)-1]
+				ev = catalog.Event{Kind: catalog.EventRejected, ItemID: req.ID, Reason: req.Reason,
+					Problems: append([]string{"차량 묶음 구성과 맞지 않습니다"}, p...), At: s.now()}
+				msg = ev.Message()
+			}
+		}
 		if ev.Kind == catalog.EventAdded {
 			if err := s.Catalog.Save(s.CatalogPath); err != nil {
 				// 남기지 못한 항목은 다시 떠도 남지 않으므로 빼고 거부로 알린다.
