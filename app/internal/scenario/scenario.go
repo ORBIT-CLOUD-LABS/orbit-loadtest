@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // DefaultPhaseTimeoutMinutes는 단계 제한 시간 기본값(2시간)이다.
@@ -44,7 +43,8 @@ type Scenario struct {
 	// DurationMinutes는 캠페인 적용 기간(startAt~endAt)이다.
 	DurationMinutes int `json:"durationMinutes"`
 	// PhaseTimeoutMinutes는 단계 제한 시간이다. 캠페인 시작에서 이만큼 지나도 끝나지 않으면 단계를 끝낸다.
-	// 0(옛 파일)이면 DefaultPhaseTimeoutMinutes다.
+	// 옛 파일은 0이라 Load·실행 시작이 DefaultPhaseTimeoutMinutes로 채운다. 실행 상태에 0이 남아 있으면
+	// (이 설정 전에 시작한 실행) 제한 시간을 두지 않는다.
 	PhaseTimeoutMinutes int       `json:"phaseTimeoutMinutes"`
 	Phases              []Phase   `json:"phases"`
 	AutoPause           AutoPause `json:"autoPause"`
@@ -235,15 +235,6 @@ func (s Scenario) Validate() []string {
 		}
 	}
 	return p
-}
-
-// PhaseTimeout은 단계 제한 시간이다. 정하지 않았으면 기본값이다.
-func (s Scenario) PhaseTimeout() time.Duration {
-	m := s.PhaseTimeoutMinutes
-	if m <= 0 {
-		m = DefaultPhaseTimeoutMinutes
-	}
-	return time.Duration(m) * time.Minute
 }
 
 // CampaignName은 이름 규칙에 단계·차종·버전을 넣는다.

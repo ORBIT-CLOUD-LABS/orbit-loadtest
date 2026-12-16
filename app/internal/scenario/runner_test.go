@@ -287,8 +287,27 @@ func TestRunnerPhaseTimeout(t *testing.T) {
 	st := e.runner.State()
 	assert.Equal(t, PhaseDone, st.Phases[0].Status)
 	assert.True(t, st.Phases[0].TimedOut)
-	assert.True(t, logHas(st, "1단계 제한 시간 30분 0초 지나 끝냄 · 1단계 30% · 남은 차량 7대"))
+	assert.True(t, logHas(st, "1단계 제한 시간 30분 지나 끝냄 · 1단계 30% · 남은 차량 7대"))
 	assert.Equal(t, []string{"POINT 1단계 1.1.0 · 제한 시간"}, pins)
+
+	// 제한 시간으로 끝낸 단계 캠페인은 남은 차량에 계속 배포되므로 중단에 함께 묶는다
+	require.NoError(t, e.runner.Stop(ctx))
+	assert.Equal(t, ota.StatusInactive, e.ota.status[1])
+}
+
+// 이 설정 전에 시작해 저장된 실행(제한 시간 0)은 앱을 올려도 제한 시간으로 끝내지 않는다.
+func TestSavedRunWithoutTimeoutKeepsRunning(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	saved := e.runner.State()
+	saved.Scenario.PhaseTimeoutMinutes = 0
+	e.runner = NewRunner(e.runner.deps, saved)
+	e.now = e.now.Add(5 * time.Hour)
+	e.runner.Tick(ctx)
+	assert.Equal(t, PhaseRunning, e.runner.State().Phases[0].Status)
 }
 
 func TestLoadDefaultsPhaseTimeout(t *testing.T) {

@@ -221,6 +221,9 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	if r.st.Running {
 		return errors.New("이미 실행 중인 시나리오가 있습니다. 먼저 중단해 주십시오")
 	}
+	if s.PhaseTimeoutMinutes == 0 {
+		s.PhaseTimeoutMinutes = DefaultPhaseTimeoutMinutes
+	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
 	for i, ph := range s.Phases {
@@ -372,7 +375,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	on := online(vs)
 	off := len(vs) - len(on)
 	updating := countUpdating(on)
-	timeout := s.PhaseTimeout()
+	timeout := time.Duration(s.PhaseTimeoutMinutes) * time.Minute
 
 	cur := -1
 	for i := range r.st.Phases {
@@ -390,7 +393,7 @@ func (r *Runner) Tick(ctx context.Context) {
 			if p.Total > 0 && p.Done >= p.Total {
 				p.Status, p.DoneAt = PhaseDone, now
 				r.logf("%d단계 완료 · 켜진 차량 %d대 · 꺼진 차량 %d대 · %s", i+1, p.Total, off, dur(now.Sub(p.StartAt)))
-			} else if !r.st.Paused && !now.Before(p.StartAt.Add(timeout)) {
+			} else if timeout > 0 && !r.st.Paused && !now.Before(p.StartAt.Add(timeout)) {
 				r.endTimedOut(ctx, i, now, updating)
 			}
 		}
@@ -415,7 +418,7 @@ func (r *Runner) Tick(ctx context.Context) {
 func (r *Runner) endTimedOut(ctx context.Context, i int, now time.Time, updating int) {
 	p := &r.st.Phases[i]
 	p.Status, p.DoneAt, p.TimedOut = PhaseDone, now, true
-	r.logf("%d단계 제한 시간 %s 지나 끝냄 · %s", i+1, dur(r.st.Scenario.PhaseTimeout()), phaseProgress(*p, updating))
+	r.logf("%d단계 제한 시간 %d분 지나 끝냄 · %s", i+1, r.st.Scenario.PhaseTimeoutMinutes, phaseProgress(*p, updating))
 	if r.deps.Pin == nil {
 		return
 	}
@@ -585,7 +588,8 @@ func (r *Runner) autoPause(ctx context.Context, now time.Time, cur int) {
 	r.logf("자동 일시 중지 · %s", reason)
 }
 
-// setRunning은 진행 중 단계 캠페인을 모두 status로 바꾼다.
+// setRunning은 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인을 모두 status로 바꾼다.
+// 제한 시간으로 끝낸 단계의 캠페인은 남은 차량에 계속 배포되므로 일시 중지·중단에 함께 묶는다.
 func (r *Runner) setRunning(ctx context.Context, status string) error {
 	client, err := r.deps.OTA()
 	if err != nil {
@@ -593,7 +597,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 	}
 	var errs []error
 	for _, p := range r.st.Phases {
-		if p.Status != PhaseRunning {
+		if p.Status != PhaseRunning && !p.TimedOut {
 			continue
 		}
 		for _, c := range p.Campaigns {
