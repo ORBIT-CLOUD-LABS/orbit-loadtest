@@ -3,8 +3,10 @@ package runserver
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
@@ -42,6 +44,31 @@ func (e *ScenarioExecutor) finishRound(ctx context.Context, run *runqueue.Run, r
 	}
 	// 정리는 실행기 상태를 바꾸지 않으므로 한 번 읽어 보고서와 캠페인 목록에 함께 쓴다.
 	st := r.State()
-	report := func(ctx context.Context) error { return e.writeReport(ctx, run, st) }
-	return e.Rounds.Finish(context.WithoutCancel(ctx), *round, st.CampaignIDs(), report, run.Logf)
+	ended := endedJob(ctx, run)
+	var rep runreport.Report
+	report := func(rctx context.Context) error {
+		var err error
+		rep, err = e.writeReport(rctx, run, ended, st)
+		return err
+	}
+	losses := func(context.Context) error { return lossCounted(rep, st.CampaignIDs()) }
+	return e.Rounds.Finish(context.WithoutCancel(ctx), *round, st.CampaignIDs(), report, losses, run.Logf)
+}
+
+// lossCounted는 보고서가 이 회차 캠페인의 유실을 집계했는지 본다. 캠페인을 지우면 서버 기록이 사라져
+// 다시 셀 수 없으므로, 재지 못했으면 오류를 돌려 정리를 멈춘다. 등록한 캠페인이 없으면 셀 것도 없다.
+func lossCounted(rep runreport.Report, campaigns []int64) error {
+	if len(campaigns) == 0 {
+		return nil
+	}
+	for _, c := range rep.Verdict.Checks {
+		if c.Metric != runreport.MetricLost {
+			continue
+		}
+		if c.Value.Err != "" {
+			return fmt.Errorf("유실 건수를 재지 못했습니다: %s", c.Value.Err)
+		}
+		return nil
+	}
+	return errors.New("보고서에 유실 건수가 없습니다")
 }

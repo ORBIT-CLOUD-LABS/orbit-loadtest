@@ -186,9 +186,6 @@ type Rounds struct {
 	Edge EdgeCache
 	// Settle은 캠페인을 끈 뒤 휴지·잔잔함을 확인한다(#105). nil이면 건너뛴다.
 	Settle func(ctx context.Context, r Round) error
-	// Losses는 보고서 뒤에 유실을 집계한다(#106). 캠페인을 지우면 서버 기록이 사라지므로 그 전에 끝내야 한다.
-	// nil이면 건너뛴다.
-	Losses func(ctx context.Context, r Round) error
 	// VersionWait는 준비할 때 켜진 차량이 지금 버전을 남기기를 기다리는 시간이다. 0이면 2분이다.
 	// VersionEvery는 그 사이 현황을 다시 읽는 주기다. 0이면 5초다.
 	VersionWait, VersionEvery time.Duration

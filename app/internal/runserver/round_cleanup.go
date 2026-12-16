@@ -20,16 +20,17 @@ type roundStep struct {
 //
 //  1. 캠페인 비활성: 진행 중인 캠페인은 서버가 지우지 않는다
 //  2. 휴지·잔잔함 확인(Settle)
-//  3. 보고서(report), 4. 유실 집계(Losses): 캠페인을 지우면 업데이트 결과·이벤트가 서버에서 사라지므로 그 전에 한다
+//  3. 보고서(report), 4. 유실 집계(losses): 캠페인을 지우면 업데이트 결과·이벤트가 서버에서 사라지므로 그 전에 한다
 //  5. 차량을 시작 버전으로 되돌리기(fleet ResetState): io에 남은 차량만. 다음 체크인 때 서버의 차량 버전이 덮어써진다
 //  6. io에 없는 차량(지운 컨테이너)만 서버 차량 기록 지우기
 //  7. 그 회차 캠페인 삭제: 캠페인이 쓰는 펌웨어는 서버가 지우지 않는다
 //  8. 그 캠페인이 쓰던 펌웨어 삭제: 같은 차종·버전은 다시 등록할 수 없으므로 다음 회차 전에 지운다
 //  9. Edge 캐시가 지워진 것 확인: 다음 회차가 같은 경로로 등록하므로 옛 캐시가 남으면 안 된다
 //
-// campaigns는 이 회차가 등록한 캠페인이다(scenario.State.CampaignIDs). 한 단계라도 실패하면 거기서 멈추고
-// 정리 대기로 남겨 다음 회차(Prepare)를 막는다. 모두 끝나면 정리 대기 표시를 지운다.
-func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report func(context.Context) error, logf func(string, ...any)) error {
+// campaigns는 이 회차가 등록한 캠페인이다(scenario.State.CampaignIDs). report는 보고서를 남기고, losses는
+// 그 보고서의 유실 집계를 확인한다(집계하지 못했으면 오류). losses가 nil이면 건너뛴다. 한 단계라도 실패하면
+// 거기서 멈추고 정리 대기로 남겨 다음 회차(Prepare)를 막는다. 모두 끝나면 정리 대기 표시를 지운다.
+func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report, losses func(context.Context) error, logf func(string, ...any)) error {
 	var (
 		present, gone []string
 		purged        []string
@@ -45,11 +46,11 @@ func (rs *Rounds) Finish(ctx context.Context, r Round, campaigns []int64, report
 		}},
 		{"보고서", func() error { return report(ctx) }},
 		{"유실 집계", func() error {
-			if rs.Losses == nil {
-				logf("유실 집계가 아직 없어 건너뜀(#106)")
+			if losses == nil {
+				logf("유실 집계가 없어 건너뜀")
 				return nil
 			}
-			return rs.Losses(ctx, r)
+			return losses(ctx)
 		}},
 		{"차량 되돌리기", func() error {
 			var err error

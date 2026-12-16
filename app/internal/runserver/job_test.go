@@ -3,6 +3,7 @@ package runserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,8 @@ func (o *jobOTA) counts() (registered int, statuses []string) {
 type jobFleet struct {
 	mu      sync.Mutex
 	version string
+	// gone이면 차량을 지운 뒤처럼 현황을 읽지 못한다.
+	gone bool
 }
 
 func (f *jobFleet) setVersion(v string) {
@@ -65,18 +68,56 @@ func (f *jobFleet) setVersion(v string) {
 	f.version = v
 }
 
+func (f *jobFleet) setGone() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone = true
+}
+
 func (f *jobFleet) Status(context.Context) (fleet.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.gone {
+		return fleet.Snapshot{}, errors.New("차량 없음")
+	}
 	return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{{ID: "v1", Model: "K6-A", CurrentVersion: f.version, Container: "running"}}}, nil
 }
 
 func (f *jobFleet) BatchFlowLogs(context.Context, string) ([]fleet.LogLine, error) { return nil, nil }
 
+func (f *jobFleet) BatchSpec(context.Context, string) (fleet.Spec, error) { return fleet.Spec{}, nil }
+
+// notices는 보낸 판정 알림을 모은다.
+type notices struct {
+	mu    sync.Mutex
+	texts []string
+}
+
+func (n *notices) send(_ context.Context, text string) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.texts = append(n.texts, text)
+	return nil
+}
+
+func (n *notices) all() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return append([]string(nil), n.texts...)
+}
+
 func newExecutor(o *jobOTA, f *jobFleet) *ScenarioExecutor {
+	return newExecutorNotify(o, f, nil)
+}
+
+func newExecutorNotify(o *jobOTA, f *jobFleet, n *notices) *ScenarioExecutor {
+	r := &Reporter{Fleet: f, Stats: o, Dir: "/var/lib/orbit-runserver"}
+	if n != nil {
+		r.Notify = n.send
+	}
 	return &ScenarioExecutor{
-		Deps:  ScenarioDeps{OTA: o, Snapshot: f.Status},
-		Fleet: f, Every: 10 * time.Millisecond,
+		Deps:    ScenarioDeps{OTA: o, Snapshot: f.Status},
+		Reports: r, Every: 10 * time.Millisecond,
 	}
 }
 
@@ -116,8 +157,9 @@ func savedState(t *testing.T, q *runqueue.Queue, id int64) scenario.State {
 }
 
 func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
-	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
-	q, err := runqueue.Open(t.TempDir(), newExecutor(o, f))
+	o, f, sent := &jobOTA{}, &jobFleet{version: "1.0.0"}, &notices{}
+	e := newExecutorNotify(o, f, sent)
+	q, err := runqueue.Open(t.TempDir(), e)
 	require.NoError(t, err)
 	stop := runQueue(q)
 	defer stop()
@@ -135,10 +177,56 @@ func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
 	assert.Contains(t, string(md), "캠페인 #1")
 	_, err = q.File(j.ID, ReportCSVFile)
 	assert.NoError(t, err)
+	verdict, err := q.File(j.ID, VerdictFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(verdict), "## 판정: 판정 보류")
+	assert.Contains(t, string(verdict), "| #1 | 0 | 0 | 0 | 0 | 0 | 0 |", "이 회차 캠페인의 유실을 통계 API와 맞춘다")
+	_, err = q.File(j.ID, VerdictJSONFile)
+	assert.NoError(t, err)
+	_, err = q.File(j.ID, RangeFile)
+	assert.ErrorIs(t, err, runqueue.ErrNotFound, "Grafana 토큰이 없으면 구간 리포트를 남기지 않는다")
 	log, err := q.Log(j.ID)
 	require.NoError(t, err)
 	assert.Contains(t, string(log), "시나리오 시작")
 	assert.Contains(t, string(log), "시나리오 완료")
+	assert.Contains(t, string(log), "보고서 저장 · 판정 판정 보류")
+	require.Len(t, sent.all(), 1)
+	assert.Contains(t, sent.all()[0], "**[판정 보류]** 회차 1 · runserver")
+	assert.Contains(t, sent.all()[0], "보고서: /var/lib/orbit-runserver/1")
+
+	// 같은 작업 ID로 다시 만든다. 구간은 처음과 같고 알림은 다시 보내지 않는다.
+	// 그사이 io 차량을 지워도(현황을 못 읽어도) 처음 보고서의 결과 요약·유실 대조를 그대로 쓴다.
+	first := savedState(t, q, j.ID).StartedAt
+	done, _ := q.Job(j.ID)
+	f.setGone()
+	rep, err := e.Reports.Rebuild(context.Background(), q, j.ID)
+	require.NoError(t, err)
+	assert.Equal(t, j.ID, rep.RunID)
+	assert.True(t, rep.Range.From.Equal(first))
+	assert.True(t, rep.Range.To.Equal(done.EndedAt))
+	require.Len(t, rep.Loss, 1)
+	assert.Equal(t, int64(1), rep.Loss[0].CampaignID)
+	again, err := q.File(j.ID, ReportFile)
+	require.NoError(t, err)
+	assert.Equal(t, md, again, "결과 요약은 처음 것을 둔다")
+	assert.Len(t, sent.all(), 1)
+}
+
+func TestRebuildRefusesUnfinishedJob(t *testing.T) {
+	o, f := &jobOTA{}, &jobFleet{version: "1.0.0"}
+	e := newExecutor(o, f)
+	q, err := runqueue.Open(t.TempDir(), e)
+	require.NoError(t, err)
+	stop := runQueue(q)
+	defer stop()
+
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { n, _ := o.counts(); return n == 1 }, 5*time.Second, 10*time.Millisecond)
+	_, err = e.Reports.Rebuild(context.Background(), q, j.ID)
+	assert.ErrorIs(t, err, ErrJobNotFinished)
+	_, err = e.Reports.Rebuild(context.Background(), q, 99)
+	assert.ErrorIs(t, err, runqueue.ErrNotFound)
 }
 
 func TestScenarioJobResumesAfterRestartWithoutRegisteringAgain(t *testing.T) {
@@ -191,6 +279,9 @@ func TestScenarioJobCancelStopsCampaigns(t *testing.T) {
 	assert.False(t, savedState(t, q, j.ID).Running)
 	_, err = q.File(j.ID, ReportFile)
 	assert.NoError(t, err, "취소한 작업도 보고서를 남긴다")
+	verdict, err := q.File(j.ID, VerdictFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(verdict), "(취소됨, 취소 전까지 잰 값)", "취소한 회차는 끝까지 돌린 회차와 구분한다")
 	assert.ErrorIs(t, e.Pause(context.Background()), ErrNoRun)
 }
 

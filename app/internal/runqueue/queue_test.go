@@ -247,5 +247,14 @@ func TestQueueFiles(t *testing.T) {
 		_, err = q.File(a.ID, bad)
 		assert.Error(t, err, bad)
 	}
+	assert.ErrorContains(t, q.WriteFile(a.ID, "report.md", []byte("x")), "끝나지 않았습니다", "돌고 있는 작업은 Run이 쓴다")
 	f.release <- nil
+
+	waitStatus(t, q, a.ID, StatusDone)
+	require.NoError(t, q.WriteFile(a.ID, "report.md", []byte("# 다시 만든 결과")))
+	b, err = q.File(a.ID, "report.md")
+	require.NoError(t, err)
+	assert.Equal(t, "# 다시 만든 결과", string(b))
+	assert.Error(t, q.WriteFile(a.ID, "job.json", nil))
+	assert.ErrorIs(t, q.WriteFile(99, "report.md", nil), ErrNotFound)
 }

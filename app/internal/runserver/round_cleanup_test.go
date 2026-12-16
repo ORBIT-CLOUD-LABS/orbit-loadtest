@@ -30,10 +30,10 @@ func TestFinishRunsCleanupInFixedOrder(t *testing.T) {
 	rs, log, o := newRounds(t, vehicle("a1", "K6-A", "1.0.1", "running"), vehicle("b1", "K6-B", "1.0.0", "exited"))
 	o.campaigns = []ota.Campaign{{CampaignID: 10, Status: ota.StatusActive}, {CampaignID: 11, Status: ota.StatusInactive}, {CampaignID: 99, Status: ota.StatusActive}}
 	rs.Settle = func(context.Context, Round) error { log.add("settle"); return nil }
-	rs.Losses = func(context.Context, Round) error { log.add("losses"); return nil }
+	losses := func(context.Context) error { log.add("losses"); return nil }
 	report := func(context.Context) error { log.add("report"); return nil }
 
-	require.NoError(t, rs.Finish(context.Background(), finishedRound(t, rs), []int64{10, 11}, report, noLog))
+	require.NoError(t, rs.Finish(context.Background(), finishedRound(t, rs), []int64{10, 11}, report, losses, noLog))
 	assert.Equal(t, []string{
 		"status 10 INACTIVE", // 다른 작업의 캠페인(99)은 건드리지 않는다
 		"settle",
@@ -57,7 +57,7 @@ func TestFinishStopsAndBlocksNextRoundWhenEdgeNotConfirmed(t *testing.T) {
 	rs.Edge = &fakeEdge{roundLog: log, err: errors.New("실리지 않음")}
 	o.delArtErr = map[int64]error{2: &ota.APIError{Status: 404, Code: "ARTIFACT_NOT_FOUND"}}
 
-	err := rs.Finish(context.Background(), finishedRound(t, rs), nil, func(context.Context) error { return nil }, noLog)
+	err := rs.Finish(context.Background(), finishedRound(t, rs), nil, func(context.Context) error { return nil }, nil, noLog)
 	require.ErrorContains(t, err, "9단계(Edge 캐시 확인) 실패")
 	assert.Contains(t, log.calls, "edge-confirm 7 /firmware/K6-A/1.0.1/firmware.bin", "이미 없던 펌웨어는 이번 퍼지로 보지 않는다")
 	_, _, err = rs.Prepare(context.Background(), "NEXT", twoModelScenario(), AutoRound{SizeMB: 1}, noLog)
@@ -72,14 +72,25 @@ func TestFinishAgainChecksEdgeForFirmwareDeletedBeforeStop(t *testing.T) {
 	mark := int64(5)
 	r.EdgeMark = &mark
 
-	require.NoError(t, rs.Finish(context.Background(), r, nil, func(context.Context) error { return nil }, noLog))
+	require.NoError(t, rs.Finish(context.Background(), r, nil, func(context.Context) error { return nil }, nil, noLog))
 	assert.NotContains(t, log.calls, "edge-mark")
 	assert.Contains(t, log.calls, "edge-confirm 5 /firmware/K6-A/1.0.1/firmware.bin,/firmware/K6-B/1.0.1/firmware.bin")
 }
 
 func TestFinishKeepsCampaignsWhenReportFails(t *testing.T) {
 	rs, log, _ := newRounds(t, vehicle("a1", "K6-A", "1.0.1", "running"))
-	err := rs.Finish(context.Background(), finishedRound(t, rs), []int64{10}, func(context.Context) error { return errors.New("디스크 가득") }, noLog)
+	err := rs.Finish(context.Background(), finishedRound(t, rs), []int64{10}, func(context.Context) error { return errors.New("디스크 가득") }, nil, noLog)
 	require.ErrorContains(t, err, "3단계(보고서) 실패")
 	assert.NotContains(t, log.calls, "delete-campaign 10", "집계 전에 캠페인을 지우지 않는다")
+}
+
+func TestFinishKeepsCampaignsWhenLossesNotCounted(t *testing.T) {
+	rs, log, _ := newRounds(t, vehicle("a1", "K6-A", "1.0.1", "running"))
+	report := func(context.Context) error { return nil }
+	losses := func(context.Context) error { return errors.New("유실 건수를 재지 못했습니다") }
+	err := rs.Finish(context.Background(), finishedRound(t, rs), []int64{10}, report, losses, noLog)
+	require.ErrorContains(t, err, "4단계(유실 집계) 실패")
+	assert.NotContains(t, log.calls, "delete-campaign 10", "유실을 세지 못하면 캠페인을 지우지 않는다")
+	_, _, err = rs.Prepare(context.Background(), "NEXT", twoModelScenario(), AutoRound{SizeMB: 1}, noLog)
+	assert.ErrorIs(t, err, ErrRoundPending)
 }

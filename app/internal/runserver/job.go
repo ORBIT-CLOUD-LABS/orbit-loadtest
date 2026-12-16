@@ -8,21 +8,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/redact"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
-// 작업 폴더에 남기는 결과 파일 이름이다.
-const (
-	ReportFile    = "report.md"
-	ReportCSVFile = "report.csv"
-)
-
-// 서버가 끝날 때 하는 일(취소한 캠페인 끄기, 보고서 만들기)에 쓰는 시간이다.
+// 서버가 끝날 때 하는 일(취소한 캠페인 끄기, 보고서 만들기, 판정 알리기)에 쓰는 시간이다.
 const (
 	stopTimeout   = 2 * time.Minute
 	reportTimeout = 10 * time.Minute
+	notifyTimeout = time.Minute
 )
 
 // ScenarioJob은 큐에 넣는 시나리오 실행 작업의 내용(runqueue.Job.Payload)이다.
@@ -35,14 +30,13 @@ type ScenarioJob struct {
 }
 
 // ScenarioExecutor는 큐의 시나리오 작업을 돌리는 runqueue.Executor다. 시나리오를 시작해 끝날 때까지
-// 진행을 읽고(핀·자동 일시 중지·다음 단계 포함), 끝나면 보고서를 작업 폴더에 남긴다.
+// 진행을 읽고(핀·자동 일시 중지·다음 단계 포함), 끝나면 보고서를 작업 폴더에 남기고 판정을 알린다.
 // 실행 상태는 바뀔 때마다 작업 폴더에 남겨, 서버가 다시 뜨면 그 상태에서 이어 간다.
 type ScenarioExecutor struct {
 	// Deps는 OTA·Grafana·현황 읽기다. Save·Emit은 작업마다 채우므로 비워 둔다.
 	Deps ScenarioDeps
-	// Fleet은 보고서에 쓰는 io 현황과 업데이트 기록이다.
-	Fleet      ReportFleet
-	GrafanaURL string
+	// Reports는 회차가 끝나면 보고서를 만들고 판정을 알린다.
+	Reports *Reporter
 	// Every는 진행을 읽는 주기다. 0이면 ScenarioTick이다.
 	Every time.Duration
 	// Rounds는 자동 회차(ScenarioJob.Auto)의 준비·정리다. nil이면 자동 회차 작업은 실패한다.
@@ -100,7 +94,18 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	if round != nil {
 		return e.finishRound(ctx, run, round, r)
 	}
-	return e.writeReport(context.WithoutCancel(ctx), run, r.State())
+	_, err = e.writeReport(context.WithoutCancel(ctx), run, endedJob(ctx, run), r.State())
+	return err
+}
+
+// endedJob은 보고서에 넘기는 작업이다. 취소된 회차면 보고서·알림에 그렇게 적도록 상태를 canceled로 둔다.
+// 큐는 Execute가 돌아온 뒤에 canceled로 바꾸므로 ctx(Execute가 받은 것)의 취소 이유로 정한다.
+func endedJob(ctx context.Context, run *runqueue.Run) runqueue.Job {
+	j := run.Job
+	if errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
+		j.Status = runqueue.StatusCanceled
+	}
+	return j
 }
 
 // wait는 시나리오가 끝날 때까지 진행을 읽는다. 취소되면 캠페인을 끄고(Stop) 돌아오고,
@@ -134,27 +139,26 @@ func (e *ScenarioExecutor) wait(ctx context.Context, r *scenario.Runner) error {
 	return nil
 }
 
-func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, st scenario.State) error {
-	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+// writeReport는 보고서를 남기고 판정을 알린다. 돌려준 보고서는 자동 회차 정리의 유실 집계 단계가 쓴다.
+func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, job runqueue.Job, st scenario.State) (runreport.Report, error) {
+	rctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
 	now := time.Now
 	if e.Deps.Now != nil {
 		now = e.Deps.Now
 	}
-	md, csv, err := ScenarioReport(ctx, e.Fleet, st, e.GrafanaURL, now())
-	// 보고서는 분석 계정(Claude)에게도 넘기므로 비밀값을 가리고 사설 IP를 VM 이름으로 바꿔 남긴다.
-	f := redact.Default()
-	if err == nil {
-		err = run.WriteFile(ReportFile, []byte(f.String(md)))
-	}
-	if err == nil {
-		err = run.WriteFile(ReportCSVFile, []byte(f.String(csv)))
-	}
+	rep, err := e.Reports.Write(rctx, job, st, now(), run.WriteFile)
 	if err != nil {
-		return fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)
+		return rep, fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)
 	}
-	run.Logf("보고서 저장")
-	return nil
+	run.Logf("보고서 저장 · 판정 %s", rep.Verdict.Outcome)
+	// 알림이 실패해도 보고서는 남았으므로 작업은 실패로 만들지 않는다.
+	nctx, ncancel := context.WithTimeout(ctx, notifyTimeout)
+	defer ncancel()
+	if err := e.Reports.Send(nctx, rep); err != nil {
+		run.Logf("판정 알림 실패: %v", err)
+	}
+	return rep, nil
 }
 
 func (e *ScenarioExecutor) setCurrent(r *scenario.Runner) {
