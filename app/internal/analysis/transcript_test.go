@@ -38,7 +38,6 @@ func TestReadTranscriptKeepsLogAndFindsViolations(t *testing.T) {
 	assert.Equal(t, in, log.String(), "받은 그대로 남긴다")
 	require.NoError(t, tr.Err())
 	assert.Len(t, tr.Uses, 7)
-	assert.Equal(t, 1, tr.Denied())
 	v := tr.Violations(d)
 	require.Len(t, v, 3, "막힌 시도(docker ps)는 빼고 실행된 것만 본다: %v", v)
 	assert.Contains(t, v[0], "rm -rf")

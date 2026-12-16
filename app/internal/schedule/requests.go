@@ -45,25 +45,14 @@ func (s *Scheduler) takeCatalogRequests(ctx context.Context) {
 		} else {
 			ev = s.Catalog.Add(req, cfg, s.now())
 		}
-		msg := ev.Message()
-		if ev.Kind == catalog.EventAdded && s.Layout != nil {
-			// 차량 묶음 구성(layoutFile)에 없는 묶음이 목록에 남으면 다시 뜰 때 구성 검사에 걸려 실행 서버가 뜨지 못한다.
-			if p := s.Layout.Validate(s.Catalog); len(p) > 0 {
-				s.Catalog.Items = s.Catalog.Items[:len(s.Catalog.Items)-1]
-				ev = catalog.Event{Kind: catalog.EventRejected, ItemID: req.ID, Reason: req.Reason,
-					Problems: append([]string{"차량 묶음 구성과 맞지 않습니다"}, p...), At: s.now()}
-				msg = ev.Message()
-			}
-		}
 		if ev.Kind == catalog.EventAdded {
-			if err := s.Catalog.Save(s.CatalogPath); err != nil {
-				// 남기지 못한 항목은 다시 떠도 남지 않으므로 빼고 거부로 알린다.
+			if p := s.keepAdded(); len(p) > 0 {
+				// 남기지 못하거나 다시 뜰 때 걸릴 항목은 빼고 거부로 알린다.
 				s.Catalog.Items = s.Catalog.Items[:len(s.Catalog.Items)-1]
-				ev = catalog.Event{Kind: catalog.EventRejected, ItemID: req.ID, Reason: req.Reason,
-					Problems: []string{fmt.Sprintf("목록 파일 저장 실패: %v", err)}, At: s.now()}
-				msg = ev.Message()
+				ev = catalog.Event{Kind: catalog.EventRejected, ItemID: req.ID, Reason: req.Reason, Problems: p, At: s.now()}
 			}
 		}
+		msg := ev.Message()
 		to := rejectedDir
 		if ev.Kind == catalog.EventAdded {
 			to = doneDir
@@ -73,4 +62,18 @@ func (s *Scheduler) takeCatalogRequests(ctx context.Context) {
 		}
 		s.notify(ctx, msg)
 	}
+}
+
+// keepAdded는 방금 목록에 넣은 항목을 목록 파일에 남긴다. 남기지 못하면 그 이유다. 차량 묶음 구성(layoutFile)에
+// 없는 묶음이 목록에 남으면 다시 뜰 때 구성 검사에 걸려 실행 서버가 뜨지 못하므로 남기지 않는다.
+func (s *Scheduler) keepAdded() []string {
+	if s.Layout != nil {
+		if p := s.Layout.Validate(s.Catalog); len(p) > 0 {
+			return append([]string{"차량 묶음 구성과 맞지 않습니다"}, p...)
+		}
+	}
+	if err := s.Catalog.Save(s.CatalogPath); err != nil {
+		return []string{fmt.Sprintf("목록 파일 저장 실패: %v", err)}
+	}
+	return nil
 }

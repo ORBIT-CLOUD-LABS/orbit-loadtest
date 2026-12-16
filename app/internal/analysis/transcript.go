@@ -46,7 +46,6 @@ type Result struct {
 	Subtype           string `json:"subtype"`
 	IsError           bool   `json:"is_error"`
 	Result            string `json:"result"`
-	NumTurns          int    `json:"num_turns"`
 	PermissionDenials []struct {
 		ToolName  string `json:"tool_name"`
 		ToolUseID string `json:"tool_use_id"`
@@ -131,14 +130,6 @@ func (t Transcript) Err() error {
 		return fmt.Errorf("Claude 실패(%s): %s", t.Result.Subtype, oneLine(t.Result.Result))
 	}
 	return nil
-}
-
-// Denied는 권한 설정이 막아 실행되지 않은 도구 사용 수다.
-func (t Transcript) Denied() int {
-	if t.Result == nil {
-		return 0
-	}
-	return len(t.Result.PermissionDenials)
 }
 
 // readOnlyTools는 파일을 읽기만 하거나 Claude 안에서만 도는 도구다(할 일 목록, 하위 에이전트, 도구 찾기).
