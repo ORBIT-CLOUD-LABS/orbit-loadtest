@@ -1,0 +1,177 @@
+// Package runclient는 io 실행 서버 API(internal/runapi)를 부르는 클라이언트다. 관리 앱이 SSH 터널로
+// 연 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입을 요청한다.
+// 요청·응답은 runapi·runqueue 타입을 그대로 쓴다.
+package runclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+)
+
+// RemoteAddr는 io에서 본 실행 서버 주소다(orbit-runserver -listen 기본값).
+const RemoteAddr = "127.0.0.1:8740"
+
+// ErrVersion은 실행 서버의 API 판(runapi.APIVersion)이 앱과 다를 때다.
+var ErrVersion = errors.New("실행 서버 API 판이 앱과 다릅니다")
+
+// maxErrorBody는 오류 응답에서 읽는 본문 상한이다.
+const maxErrorBody = 64 << 10
+
+// APIError는 실행 서버가 2xx가 아닌 상태로 답한 오류다. Message는 서버가 준 설명이다.
+type APIError struct {
+	Status  int
+	Message string
+}
+
+func (e *APIError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("실행 서버 응답 %d", e.Status)
+	}
+	return e.Message
+}
+
+// Client는 BaseURL(예: http://127.0.0.1:50123)의 실행 서버를 부른다. 시간 제한은 ctx로 정한다.
+type Client struct {
+	BaseURL string
+	// HTTP가 nil이면 http.DefaultClient다.
+	HTTP *http.Client
+}
+
+// Health는 서버 버전과 API 판이다.
+func (c *Client) Health(ctx context.Context) (runapi.Health, error) {
+	var h runapi.Health
+	err := c.do(ctx, http.MethodGet, "/v1/health", nil, &h)
+	return h, err
+}
+
+// Check는 서버가 답하고 API 판이 앱과 같은지 본다. 다르면 ErrVersion을 감싼 오류다.
+func (c *Client) Check(ctx context.Context) (runapi.Health, error) {
+	h, err := c.Health(ctx)
+	if err != nil {
+		return h, err
+	}
+	if h.API != runapi.APIVersion {
+		return h, fmt.Errorf("%w: 서버 %d(버전 %s), 앱 %d", ErrVersion, h.API, h.Version, runapi.APIVersion)
+	}
+	return h, nil
+}
+
+// Jobs는 큐의 모든 작업이다(기다림·돌고 있음·끝남).
+func (c *Client) Jobs(ctx context.Context) ([]runqueue.Job, error) {
+	var jobs []runqueue.Job
+	err := c.do(ctx, http.MethodGet, "/v1/jobs", nil, &jobs)
+	return jobs, err
+}
+
+// Job은 작업 하나와 마지막 실행 상태다.
+func (c *Client) Job(ctx context.Context, id int64) (runapi.JobDetail, error) {
+	var d runapi.JobDetail
+	err := c.do(ctx, http.MethodGet, jobPath(id, ""), nil, &d)
+	return d, err
+}
+
+// Submit은 시나리오 작업을 큐에 넣는다.
+func (c *Client) Submit(ctx context.Context, req runapi.SubmitRequest) (runqueue.Job, error) {
+	var j runqueue.Job
+	err := c.do(ctx, http.MethodPost, "/v1/jobs", req, &j)
+	return j, err
+}
+
+// Cancel은 기다리는 작업을 빼거나, 돌고 있는 작업을 끝낸다(캠페인 INACTIVE, 보고서 남김).
+func (c *Client) Cancel(ctx context.Context, id int64) (runqueue.Job, error) {
+	var j runqueue.Job
+	err := c.do(ctx, http.MethodPost, jobPath(id, "/cancel"), nil, &j)
+	return j, err
+}
+
+// Pause는 돌고 있는 작업 id의 캠페인을 일시 중지한다.
+func (c *Client) Pause(ctx context.Context, id int64) error {
+	return c.do(ctx, http.MethodPost, jobPath(id, "/pause"), nil, nil)
+}
+
+// Resume은 일시 중지한 작업 id를 다시 진행한다.
+func (c *Client) Resume(ctx context.Context, id int64) error {
+	return c.do(ctx, http.MethodPost, jobPath(id, "/resume"), nil, nil)
+}
+
+// StartNext는 돌고 있는 작업 id의 다음 단계를 지금 시작한다. force면 조건이 덜 맞아도 시작한다.
+func (c *Client) StartNext(ctx context.Context, id int64, force bool) error {
+	p := jobPath(id, "/next")
+	if force {
+		p += "?force=true"
+	}
+	return c.do(ctx, http.MethodPost, p, nil, nil)
+}
+
+// Fault는 io 차량에 장애를 걸거나 푼다.
+func (c *Client) Fault(ctx context.Context, req runapi.FaultRequest) (runapi.FaultResult, error) {
+	var r runapi.FaultResult
+	err := c.do(ctx, http.MethodPost, "/v1/faults", req, &r)
+	return r, err
+}
+
+func jobPath(id int64, suffix string) string {
+	return "/v1/jobs/" + strconv.FormatInt(id, 10) + suffix
+}
+
+// do는 body를 JSON으로 보내고, 2xx면 응답을 out에 읽는다. out이 nil이면 본문을 버린다.
+func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.BaseURL, "/")+path, rd)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	hc := c.HTTP
+	if hc == nil {
+		hc = http.DefaultClient
+	}
+	res, err := hc.Do(req)
+	if err != nil {
+		return fmt.Errorf("실행 서버 요청 실패: %w", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode/100 != 2 {
+		return readAPIError(res)
+	}
+	if out == nil {
+		_, _ = io.Copy(io.Discard, res.Body)
+		return nil
+	}
+	if err := json.NewDecoder(res.Body).Decode(out); err != nil {
+		return fmt.Errorf("실행 서버 응답 읽기 실패: %w", err)
+	}
+	return nil
+}
+
+// readAPIError는 runapi의 {"error": "..."} 응답을 APIError로 바꾼다. 모양이 다르면 본문을 그대로 쓴다.
+func readAPIError(res *http.Response) error {
+	b, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+	var e struct {
+		Error string `json:"error"`
+	}
+	msg := strings.TrimSpace(string(b))
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		msg = e.Error
+	}
+	return &APIError{Status: res.StatusCode, Message: msg}
+}
