@@ -6,7 +6,9 @@
 #   list                 받는 동작과 대상
 #   status               풀리지 않은 장애
 #   <장애 부품> <대상>   장애 넣기. 풀리지 않은 장애가 있으면 거부
-#   <복구 부품> <대상>   지금 장애 되돌리기. 지금 장애의 복구 짝·대상과 같아야 함
+#   <복구 부품> <대상>   지금 장애 되돌리기. 지금 장애의 복구 짝·대상과 같아야 함.
+#                        지금 장애가 없으면 마지막으로 되돌린 장애의 복구 짝·대상과 같을 때만
+#                        정한 시간(설정 rerun_minutes) 안에서 다시 복구한다
 # 부품 ID와 대상 이름은 app/internal/catalog와 같다(catalog/faultscript_test.go가 대조).
 #
 # 인자: $1 = 부른 쪽 이름(authorized_keys의 command="... io"). 기록에 남긴다.
@@ -19,6 +21,12 @@ STATE_DIR=${ORBIT_FAULT_STATE_DIR:-/var/lib/orbit-fault}
 LOG_FILE=${ORBIT_FAULT_LOG:-/var/log/orbit-fault/fault.log}
 CONF_DIR=${ORBIT_FAULT_CONF_DIR:-/etc/orbit-fault}
 STATE_FILE=$STATE_DIR/active
+# 마지막으로 되돌린 장애. 복구가 끝나면 active를 여기로 옮기고, 새 장애를 넣으면 지운다
+LAST_FILE=$STATE_DIR/last
+# 설정 파일(한 줄에 "<키> <값>"). 없으면 기본값을 쓴다
+CONF_FILE=${ORBIT_FAULT_CONF:-$CONF_DIR/orbit-fault.conf}
+# 마지막 장애를 되돌린 뒤 같은 복구를 다시 받는 시간(분). 0이면 받지 않는다
+DEFAULT_RERUN_MINUTES=60
 
 # VM·물리 호스트에 들어갈 때 쓰는 계정과 키 (orbit-infrastructure가 만든다)
 REMOTE_USER=orbit-fault
@@ -142,8 +150,18 @@ kube() {
 
 # --- 상태와 기록 ---
 
+# state_get <키> [파일]: 상태 파일(기본 active)에서 그 키의 값
 state_get() {
-  awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }' "$STATE_FILE"
+  awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }' "${2:-$STATE_FILE}"
+}
+
+# rerun_minutes: 설정의 rerun_minutes. 없으면 기본값, 숫자가 아니면 거부
+rerun_minutes() {
+  local v=
+  [ -r "$CONF_FILE" ] && v=$(awk '$1 == "rerun_minutes" { print $2; exit }' "$CONF_FILE")
+  v=${v:-$DEFAULT_RERUN_MINUTES}
+  [[ $v =~ ^[0-9]+$ ]] || reject "설정 rerun_minutes가 숫자가 아님: $v"
+  echo "$v"
 }
 
 state_add() {
@@ -196,15 +214,16 @@ run_fault() {
   esac
 }
 
-# 복구는 여러 번 불러도 같은 결과가 되게 한다(장애가 반쯤 들어갔을 때도 부를 수 있게)
+# run_recovery <복구 부품> <대상> <상태 파일>: 상태 파일(active 또는 last)에 적은 값으로 되돌린다.
+# 복구는 여러 번 불러도 같은 결과가 되게 한다(장애가 반쯤 들어갔을 때도, 되돌린 뒤 다시 불러도 되게)
 run_recovery() {
-  local part=$1 t=$2 mac d n
+  local part=$1 t=$2 file=$3 mac d n
   case $part in
     recovery.vm-start)
       if virsh_for "$t" domstate "$t" | grep -qx running; then return 0; fi
       virsh_for "$t" start "$t" ;;
     recovery.vm-nic-up)
-      mac=$(state_get mac)
+      mac=$(state_get mac "$file")
       [ -n "$mac" ] || return 0   # 끊기 전에 실패함
       virsh_for "$t" domif-setlink "$t" "$mac" up ;;
     recovery.service-start)
@@ -219,13 +238,14 @@ run_recovery() {
     recovery.deployment-restore)
       while read -r d n; do
         kube "$t" scale "deployment/$d" "--replicas=$n" || return 1
-      done < <(awk '$1 == "replicas" { print $2, $3 }' "$STATE_FILE") ;;
+      done < <(awk '$1 == "replicas" { print $2, $3 }' "$file") ;;
   esac
 }
 
 start_fault() {
   local part=$1 recovery=$2 t=$3
   [ ! -e "$STATE_FILE" ] || reject "풀리지 않은 장애가 있음: $(state_get fault) $(state_get target)"
+  rm -f "$LAST_FILE"   # 새 장애를 넣으면 이전 장애는 다시 복구하지 않는다
   {
     echo "fault $part"
     echo "target $t"
@@ -245,17 +265,45 @@ start_fault() {
 
 end_fault() {
   local part=$1 t=$2
-  [ -e "$STATE_FILE" ] || reject "되돌릴 장애가 없음"
+  [ -e "$STATE_FILE" ] || { rerun_last "$part" "$t"; return; }
   if [ "$(state_get recovery)" != "$part" ] || [ "$(state_get target)" != "$t" ]; then
     reject "지금 장애의 복구가 아님. 지금: $(state_get recovery) $(state_get target)"
   fi
-  if run_recovery "$part" "$t"; then
-    rm -f "$STATE_FILE"
+  if run_recovery "$part" "$t" "$STATE_FILE"; then
+    # 서비스가 돌아오지 않으면 같은 복구를 다시 부를 수 있게 마지막 장애로 남긴다
+    echo "recovered $(date +%s)" >>"$STATE_FILE"
+    mv -f "$STATE_FILE" "$LAST_FILE"
     record ok
     echo "ok $part $t"
   else
     record failed "복구 실패, 장애 상태는 남김"
     echo "실패: 복구하지 못함. 상태를 확인하고 다시 부른다" >&2
+    exit 1
+  fi
+}
+
+# rerun_last <복구 부품> <대상>: 지금 장애가 없을 때 마지막으로 되돌린 장애의 복구를 다시 실행한다.
+# 복구 짝·대상이 같고 되돌린 지 rerun_minutes 안일 때만 받는다. 마지막 장애 파일은 그대로 둔다
+rerun_last() {
+  local part=$1 t=$2 mins at elapsed
+  [ -e "$LAST_FILE" ] || reject "되돌릴 장애가 없음"
+  if [ "$(state_get recovery "$LAST_FILE")" != "$part" ] || [ "$(state_get target "$LAST_FILE")" != "$t" ]; then
+    reject "되돌릴 장애가 없음. 마지막 장애의 복구가 아님. 마지막: $(state_get recovery "$LAST_FILE") $(state_get target "$LAST_FILE")"
+  fi
+  mins=$(rerun_minutes) || exit 2
+  at=$(state_get recovered "$LAST_FILE")
+  [[ $at =~ ^[0-9]+$ ]] || reject "되돌릴 장애가 없음. 마지막 장애를 되돌린 시각을 읽지 못함"
+  elapsed=$(($(date +%s) - at))
+  [ "$mins" -ne 0 ] || reject "되돌릴 장애가 없음. 다시 복구를 받지 않게 설정됨(rerun_minutes 0)"
+  if [ "$elapsed" -gt $((mins * 60)) ]; then
+    reject "되돌릴 장애가 없음. 마지막 장애를 되돌린 지 $((elapsed / 60))분이 지나 다시 복구를 받지 않음(rerun_minutes $mins)"
+  fi
+  if run_recovery "$part" "$t" "$LAST_FILE"; then
+    record ok "다시 복구: 마지막 장애 $(state_get fault "$LAST_FILE") $t, $((elapsed / 60))분 전 되돌림"
+    echo "ok $part $t (다시 복구)"
+  else
+    record failed "다시 복구 실패"
+    echo "실패: 다시 복구하지 못함. 상태를 확인하고 다시 부른다" >&2
     exit 1
   fi
 }

@@ -462,6 +462,7 @@ restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh runserver" s
 - `command=`가 있어 io가 무엇을 보내든 이 스크립트만 돈다. 보낸 명령은 스크립트가 `SSH_ORIGINAL_COMMAND`로 받아 목록과 대조한다. 끝의 `io`는 기록에 남는 부른 쪽 이름이다.
 - 셸이 `/bin/bash`인 것은 sshd가 강제 명령을 계정 셸로 실행하기 때문이다. `nologin`이면 스크립트도 돌지 않는다.
 - 개인 계정의 인증서 전용 설정(`Match User`)은 이 계정에 걸리지 않으므로 `authorized_keys`가 쓰인다.
+- 되돌린 장애의 다시 복구를 받는 시간(기본 60분)을 바꾸려면 `/etc/orbit-fault/orbit-fault.conf`(`root:orbit-fault`, `0640`)에 `rerun_minutes <분>`을 적는다. 없으면 기본값을 쓴다([infra-fault 다시 복구](../infra-fault/README.md#다시-복구)).
 
 스크립트가 VM·클러스터에 닿으려면 아래가 더 필요하다. orbit-infrastructure 쪽 작업이다.
 
@@ -482,6 +483,7 @@ ssh orbit-fault list
 ssh orbit-fault infra.service-stop rp-cdn-2:nginx       # → ok infra.service-stop rp-cdn-2:nginx (복구: ...)
 ssh orbit-fault status                                  # → 지금 장애
 ssh orbit-fault recovery.service-start rp-cdn-2:nginx   # → ok
+ssh orbit-fault recovery.service-start rp-cdn-2:nginx   # → ok ... (다시 복구)
 ssh orbit-fault                                         # → 거부 (셸 없음)
 ssh orbit-fault 'id; bash'                              # → 거부: 허용하지 않는 문자
 ssh -N -L 18080:localhost:80 orbit-fault                # → 포트 전달 거부 (channel open failed)

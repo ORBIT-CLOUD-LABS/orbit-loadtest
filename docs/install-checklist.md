@@ -40,7 +40,6 @@
 
 - [ ] #107 분석 계정 읽기 전용 자격증명(Grafana Viewer 토큰, Elasticsearch 읽기 계정, astra 강제 명령 키 `orbit-query-astra`, 읽기 전용 kubeconfig). 조회 래퍼 확인 전에 필요하다 (#129)
 - [ ] #108 Claude 분석 호출. 연결 전에는 상시 회차가 휴지 안에 잔잔해지지 않으면 복구를 고르지 못해 상시 시험이 멈춘다 (#132, #138)
-- [ ] #139 자동 복구 뒤 돌아오지 않은 장애의 복구를 다시 실행. 머지 전에는 Claude가 같은 복구를 골라도 장애 스크립트가 거부한다 (#132)
 
 ## 2. io·astra 계정과 자격증명 파일
 
@@ -197,9 +196,12 @@
 
 ### 상시 시험 복구 (#110)
 
-#108(Claude 호출)과 #139(같은 복구 다시 받기)가 들어간 뒤 확인한다.
+#108(Claude 호출)이 들어간 뒤 확인한다. astra에는 같은 복구를 다시 받는 스크립트(#139)를 먼저 설치한다.
 
 - [ ] nginx를 멈추고 자동 복구가 서비스를 돌려놓지 못하면, 10분 뒤 복구 요청이 만들어져 실행되고 핀(`[RECOVERY]`)과 보고서에 남는다 (#132)
+- [ ] io에서 `ssh orbit-fault infra.service-stop rp-cdn-2:nginx` → `recovery.service-start rp-cdn-2:nginx` 뒤 같은 복구를 한 번 더 부르면 `ok ... (다시 복구)`이고 `fault.log`·`journalctl -t orbit-fault`에 `detail="다시 복구: ..."`가 남는다 ([다시 복구](../infra-fault/README.md#다시-복구)) (#143)
+- [ ] nginx 멈춤 → 자동 복구 성공 → 서비스가 돌아오지 않은 상태에서 Claude가 고른 `recovery.service-start rp-cdn-2:nginx`가 실행되고 핀·보고서에 남는다 (#143)
+- [ ] 다른 장애를 넣은 뒤에는 이전 장애의 복구가 거부된다 (#143)
 
 ### 시나리오 장애 (#101)
 
@@ -221,3 +223,4 @@
 | 차종 5개 묶음의 차종 이름(SONATA·AVANTE·GRANDEUR·TUCSON·CASPER 400대씩), 장애 길이 범위(60~300초) | `app/internal/catalog/seed.json` (임시값) | 정해지면 `seed.json`만 고침 (#122) |
 | fw 바깥 VIP 주소 | 앱 `설정 > 실행 환경 > 접속 주소 고정`, 실행 서버 `-pinned-address` | 비우면 io 이름 풀이 결과(rp 서비스 VIP)를 씀 (#117) |
 | Vault AppRole 출발 주소 제한, secret id 교체 주기 | orbit-infrastructure `ansible/roles/vault` | (#135) |
+| 되돌린 장애의 다시 복구를 받는 시간(`rerun_minutes`, 분) | astra `/etc/orbit-fault/orbit-fault.conf` (`root:orbit-fault` 0640) | 파일이 없으면 기본 60분. 사람의 다시 복구·Claude 복구가 이보다 늦으면 거부됨 (#143) |
