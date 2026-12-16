@@ -3,6 +3,9 @@ package settle
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -35,6 +38,9 @@ func (f fakeProm) PromInstant(_ context.Context, q string, _ time.Time) ([]grafa
 type fakeOTA []ota.Campaign
 
 func (f fakeOTA) Campaigns(context.Context, string) ([]ota.Campaign, error) { return f, nil }
+func (f fakeOTA) TargetVehicleCount(context.Context, ota.Target) (int64, error) {
+	return 0, errors.New("쓰지 않음")
+}
 
 func num(v float64) *float64 { return &v }
 
@@ -116,9 +122,47 @@ func TestFleetCountsOnlyVehiclesOfThatFleet(t *testing.T) {
 	n, err = c.IOTargetCount(ctx, "fleet-porter", plan.Target{CurrentVersionMax: "1.0.5"})
 	require.NoError(t, err)
 	assert.Zero(t, n)
+}
 
-	_, err = c.ServerTargetCount(ctx, plan.Target{})
-	assert.ErrorIs(t, err, ErrNoServerCount)
+// otaServer는 대상 차량 수 조회에 차종별 수로 답하는 OTA 서버다. status가 0이 아니면 그 상태로 실패한다.
+func otaServer(t *testing.T, counts map[string]int, status int, code string) ota.Client {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != 0 {
+			w.WriteHeader(status)
+			_, _ = fmt.Fprintf(w, `{"isSuccess":false,"code":%q,"message":"x"}`, code)
+			return
+		}
+		assert.Equal(t, []string{"HW1"}, r.URL.Query()["hwVersions"])
+		_, _ = fmt.Fprintf(w, `{"isSuccess":true,"code":"OK","data":{"vehicleCount":%d}}`, counts[r.URL.Query().Get("model")])
+	}))
+	t.Cleanup(srv.Close)
+	return ota.Client{BaseURL: srv.URL, Token: "tok"}
+}
+
+func TestServerTargetCountAddsEachModel(t *testing.T) {
+	c := Checker{OTA: otaServer(t, map[string]int{"PORTER": 300, "SONATA": 200}, 0, "")}
+	n, err := c.ServerTargetCount(context.Background(), plan.Target{Models: []string{"PORTER", "SONATA"}, HWVersions: []string{"HW1"}})
+	require.NoError(t, err)
+	assert.Equal(t, 500, n)
+
+	_, err = c.ServerTargetCount(context.Background(), plan.Target{})
+	require.Error(t, err, "차종이 없으면 세지 않는다")
+	assert.NotErrorIs(t, err, ErrNoServerCount)
+}
+
+func TestServerTargetCountWithoutAPI(t *testing.T) {
+	target := plan.Target{Models: []string{"PORTER"}, HWVersions: []string{"HW1"}}
+	for name, c := range map[string]Checker{
+		"404":             {OTA: otaServer(t, nil, http.StatusNotFound, "RESOURCE_NOT_FOUND")},
+		"v2.8.0 전 서버 400": {OTA: otaServer(t, nil, http.StatusBadRequest, "INVALID_INPUT")},
+	} {
+		_, err := c.ServerTargetCount(context.Background(), target)
+		assert.ErrorIs(t, err, ErrNoServerCount, name)
+	}
+
+	_, err := Checker{OTA: otaServer(t, nil, http.StatusInternalServerError, "INTERNAL_ERROR")}.ServerTargetCount(context.Background(), target)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, ErrNoServerCount, "서버 오류는 API가 없는 것과 다르다")
 }
 
 func TestValidateRules(t *testing.T) {
