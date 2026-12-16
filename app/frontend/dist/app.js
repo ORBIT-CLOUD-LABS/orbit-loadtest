@@ -2137,23 +2137,59 @@ $("#fw-camp-list").addEventListener("change", (e) => {
   if (c.checked) fwCampPicked.add(id); else fwCampPicked.delete(id);
   renderFwCamps();
 });
+// 캠페인 정리는 "비활성 → 유실 집계 → 삭제" 순서다(DeleteServerCampaigns). 진행 중·멈춤
+// 캠페인은 먼저 비활성으로 바꾸고, io에서 그 캠페인을 받는 중·설치 중인 차량이 남으면 지우지
+// 않고 알린다. 사용자가 그래도 지우기를 고르면 그 캠페인만 다시 보내 지운다.
+const flightText = (f) => `받는 중 ${f?.downloading || 0}대 · 설치 중 ${f?.installing || 0}대`;
+const flightTotal = (f) => (f?.downloading || 0) + (f?.installing || 0);
 $("#fw-camp-delete").addEventListener("click", async () => {
   const ids = [...fwCampPicked];
-  const picked = fwCamps.filter((c) => fwCampPicked.has(c.campaignId));
-  const names = picked.map((c) => c.name);
-  const active = picked.filter((c) => c.status === "ACTIVE").length;
-  if (!ids.length || !(await ask(`캠페인 ${ids.length}개(${names.slice(0, 5).join(", ")}${names.length > 5 ? " 외" : ""})를 서버에서 지웁니까? 업데이트 결과·차량 이벤트 이력도 함께 지워지고 되돌릴 수 없습니다.${active ? `\n진행 중인 캠페인 ${active}개가 들어 있습니다.` : ""}`, "삭제"))) return;
-  alertMsg("#fw-camp-msg", "지우는 중…");
+  if (!ids.length) return;
+  alertMsg("#fw-camp-msg", "캠페인 상태와 io 차량을 확인하는 중…");
+  let checks;
+  try { checks = (await api().CheckServerCampaigns(ids)) || []; } catch (e) { alertMsg("#fw-camp-msg", errText(e), true); return; }
+  alertMsg("#fw-camp-msg", "");
+  const nameOf = (id) => fwCamps.find((c) => c.campaignId === id)?.name || `#${id}`;
+  const lines = checks.map((c) => `· ${nameOf(c.campaignId)} — ${(CAMP_STATUS[c.status] || [c.status || "서버에 없음"])[0]} · ${flightText(c.inFlight)}`);
+  const live = checks.filter((c) => c.status === "ACTIVE" || c.status === "PAUSED").length;
+  const busy = checks.filter((c) => flightTotal(c.inFlight) > 0).length;
+  if (!(await ask(`캠페인 ${ids.length}개를 서버에서 지웁니까? 업데이트 결과·차량 이벤트 이력도 함께 지워지고 되돌릴 수 없습니다. 지우기 전 집계는 결과 저장 폴더의 CSV에 남깁니다.\n${lines.slice(0, 10).join("\n")}${lines.length > 10 ? `\n외 ${lines.length - 10}개` : ""}${live ? `\n진행 중·멈춤 캠페인 ${live}개는 먼저 비활성으로 바꿉니다.` : ""}${busy ? `\n받는 중·설치 중 차량이 남은 캠페인 ${busy}개는 비활성으로만 바꾸고 지우지 않습니다.` : ""}`, "삭제"))) return;
+  alertMsg("#fw-camp-msg", "비활성으로 바꾸고 지우는 중…");
   try {
-    const res = await api().DeleteServerCampaigns(ids);
+    let out = await api().DeleteServerCampaigns(ids, false);
+    let res = out.results || [];
+    const statsFiles = [out.statsFile].filter(Boolean);
+    const statsErrors = [out.statsError].filter(Boolean);
+    const held = res.filter((r) => !r.deleted && flightTotal(r.inFlight) > 0);
+    if (held.length && await ask(`캠페인 ${held.length}개는 비활성으로 바꿨지만 차량이 남아 지우지 않았습니다.\n${held.map((r) => `· ${r.name || `#${r.campaignId}`} — ${flightText(r.inFlight)}`).join("\n")}\n지금 지우면 이 차량들의 결과가 서버에 남지 않습니다. 0대가 된 뒤 다시 지우는 것을 권합니다. 그래도 지웁니까?`, "그래도 삭제")) {
+      alertMsg("#fw-camp-msg", "지우는 중…");
+      // 두 번째 호출이 실패해도 첫 호출에서 지운 결과와 집계 파일은 화면에 반영한다.
+      try {
+        out = await api().DeleteServerCampaigns(held.map((r) => r.campaignId), true);
+        const again = new Map((out.results || []).map((r) => [r.campaignId, r]));
+        res = res.map((r) => again.has(r.campaignId) ? { ...again.get(r.campaignId), status: r.status, deactivated: r.deactivated } : r);
+        if (out.statsFile) statsFiles.push(out.statsFile);
+        if (out.statsError) statsErrors.push(out.statsError);
+      } catch (e) {
+        const heldIds = new Set(held.map((r) => r.campaignId));
+        res = res.map((r) => heldIds.has(r.campaignId) ? { ...r, error: errText(e) } : r);
+      }
+    }
     const fails = {};
-    for (const r of res) if (r.error) fails[r.campaignId] = r.error;
-    const ok = res.length - Object.keys(fails).length;
-    for (const r of res) if (!r.error) fwCampPicked.delete(r.campaignId);
-    fwCamps = fwCamps.filter((c) => !res.some((r) => r.campaignId === c.campaignId && !r.error));
+    for (const r of res) if (!r.deleted) fails[r.campaignId] = r.error || "지우지 않음";
+    const ok = res.filter((r) => r.deleted).length;
+    for (const r of res) if (r.deleted) fwCampPicked.delete(r.campaignId);
+    const deactivated = new Set(res.filter((r) => r.deactivated).map((r) => r.campaignId));
+    fwCamps = fwCamps.filter((c) => !res.some((r) => r.campaignId === c.campaignId && r.deleted))
+      .map((c) => deactivated.has(c.campaignId) ? { ...c, status: "INACTIVE" } : c);
     renderFwCamps(fails);
     renderFwServerList();
-    alertMsg("#fw-camp-msg", `삭제됨 ${ok}개${Object.keys(fails).length ? ` · 실패 ${Object.keys(fails).length}개` : ""}`, Object.keys(fails).length > 0);
+    const nFail = Object.keys(fails).length;
+    const tail = [
+      statsFiles.length ? `집계 ${statsFiles.join(", ")}` : "",
+      statsErrors.length ? `집계 파일 쓰기 실패: ${statsErrors.join(", ")}` : "",
+    ].filter(Boolean).join(" · ");
+    alertMsg("#fw-camp-msg", `삭제됨 ${ok}개${nFail ? ` · 지우지 않음 ${nFail}개` : ""}${tail ? ` · ${tail}` : ""}`, nFail > 0 || statsErrors.length > 0);
   } catch (e) { alertMsg("#fw-camp-msg", errText(e), true); }
 });
 renderFwCamps();
