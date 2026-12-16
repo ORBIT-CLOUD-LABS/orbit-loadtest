@@ -57,6 +57,14 @@ ENROLLMENT_KEY=<등록 키>
 
 → 기대: 앱 `설정 > io 연결 확인`에 `env-ok`가 나온다.
 
+차량은 이 주소의 이름(`ota.orbit-labs.space`)과 CDN 이름(`cdn.orbit-labs.space`)을 띄울 때 io에서 푼 주소로 쓴다. io에서는 이 이름이 rp 서비스 VIP로 풀려 fw의 주소 변환을 거치지 않는다. 실제 차량처럼 fw 바깥 VIP로 붙이려면 앱 `설정 > 실행 환경 > 접속 주소 고정`에 그 주소를 넣는다(이름·인증서는 그대로). 넣기 전에 io에서 그 주소 443으로 접속이 되는지 확인한다.
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' --resolve ota.orbit-labs.space:443:<fw 바깥 VIP> https://ota.orbit-labs.space/
+```
+
+→ 기대: 인증서 오류 없이 HTTP 상태 코드가 나온다.
+
 ## 4. 이미지 미리 받기 (선택)
 
 앱이 필요할 때 받지만, 처음 띄우기를 빠르게 하려면 미리 받는다.
