@@ -173,8 +173,8 @@ func checkTargets(part Part, st Step) []string {
 	if len(st.Targets) == 0 {
 		p = append(p, fmt.Sprintf("%s에 대상이 없습니다", st.Part))
 	}
-	if st.MaxTargets < 1 || st.MaxTargets > len(st.Targets) {
-		p = append(p, fmt.Sprintf("함께 내릴 대상 수(maxTargets)는 1~%d입니다", len(st.Targets)))
+	if st.MaxTargets < 1 || st.MaxTargets > MaxInfraFaultTargets {
+		p = append(p, fmt.Sprintf("함께 내릴 대상 수(maxTargets)는 1~%d입니다(장애 스크립트가 한 번에 받는 대상 수)", MaxInfraFaultTargets))
 	}
 	seen := map[string]bool{}
 	for _, n := range st.Targets {
@@ -191,12 +191,6 @@ func checkTargets(part Part, st Step) []string {
 			p = append(p, fmt.Sprintf("대상 목록에 없는 %q", n))
 		} else if t.Class != part.Targets {
 			p = append(p, fmt.Sprintf("%s는 %s 대상이 아닙니다", n, part.Name))
-		}
-	}
-	// 둘 이상을 함께 내릴 수 있으면, 고를 수 있는 대상에 같은 쌍의 Main과 Sub가 함께 있으면 안 된다.
-	if st.MaxTargets > 1 {
-		for _, pair := range PairConflicts(st.Targets) {
-			p = append(p, fmt.Sprintf("같은 쌍(%s)의 Main과 Sub를 함께 내릴 수 있습니다", pair))
 		}
 	}
 	return p
