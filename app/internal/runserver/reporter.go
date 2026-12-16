@@ -66,27 +66,19 @@ type Reporter struct {
 }
 
 // Write는 작업 하나의 보고서 파일을 모두 만들어 write로 남긴다. 구간은 실행 시작부터 end까지다.
-// 같은 작업으로 다시 부르면 같은 파일을 덮어쓴다. 지표·통계 조회가 실패하면 그 항목만 재지 못함으로 남긴다.
+// 지표·통계 조회가 실패하면 그 항목만 재지 못함으로 남긴다.
 func (p *Reporter) Write(ctx context.Context, job runqueue.Job, st scenario.State, end time.Time, write func(name string, data []byte) error) (runreport.Report, error) {
+	return p.write(ctx, job, st, end, nil, write)
+}
+
+// write는 보고서를 만든다. prev가 있으면(다시 만들기) io·OTA 서버에서 읽는 부분(차량 수·묶음, 결과 요약,
+// 유실 대조)은 다시 읽지 않고 prev 값을 그대로 쓴다. 회차 뒤 묶음을 지우거나 캠페인을 지우면 그 값이
+// 지금 상태로 바뀌어 처음 결과를 잃기 때문이다. 지표(Grafana)에서 읽는 부분만 다시 만든다.
+func (p *Reporter) write(ctx context.Context, job runqueue.Job, st scenario.State, end time.Time, prev *runreport.Report, write func(name string, data []byte) error) (runreport.Report, error) {
 	now := time.Now()
 	if p.Now != nil {
 		now = p.Now()
 	}
-	snap, err := p.Fleet.Status(ctx)
-	if err != nil {
-		return runreport.Report{}, err
-	}
-	lines, err := p.Fleet.BatchFlowLogs(ctx, "")
-	if err != nil {
-		return runreport.Report{}, err
-	}
-	updates := scenarioUpdates(lines, st)
-	md, csv, err := scenarioReport(snap, updates, st, p.GrafanaURL, now)
-	if err != nil {
-		return runreport.Report{}, err
-	}
-	files := map[string]string{ReportFile: md, ReportCSVFile: csv}
-
 	from := st.StartedAt
 	if from.IsZero() {
 		from = job.StartedAt
@@ -95,15 +87,24 @@ func (p *Reporter) Write(ctx context.Context, job runqueue.Job, st scenario.Stat
 		RunID: job.ID, Title: scenarioTitle(st),
 		Range:    rangereport.Range{Text: fmt.Sprintf("회차 %d %s", job.ID, scenarioTitle(st)), From: from, To: end},
 		Location: filepath.Join(p.Dir, strconv.FormatInt(job.ID, 10)), Generated: now,
+		Canceled:   job.Status == runqueue.StatusCanceled,
 		Conditions: runreport.Conditions{ScenarioFile: st.File, Access: p.Access},
 	}
-	for _, b := range snap.Batches {
-		rep.Conditions.Vehicles += b.Total
-		bc := runreport.BatchCondition{Name: b.Name, Vehicles: b.Total}
-		if spec, err := p.Fleet.BatchSpec(ctx, b.Name); err == nil && spec.AgentVersion != "" {
-			bc.AgentImage = p.AgentImage + ":" + spec.AgentVersion
+	files := map[string]string{}
+	var lost runreport.Value
+	if prev != nil {
+		rep.Conditions.Vehicles, rep.Conditions.Batches, rep.Loss = prev.Conditions.Vehicles, prev.Conditions.Batches, prev.Loss
+		lost = runreport.Value{Err: "처음 보고서에 유실 값 없음"}
+		for _, c := range prev.Verdict.Checks {
+			if c.Metric == runreport.MetricLost {
+				lost = c.Value
+			}
 		}
-		rep.Conditions.Batches = append(rep.Conditions.Batches, bc)
+	} else {
+		var err error
+		if lost, err = p.readIO(ctx, st, now, &rep, files); err != nil {
+			return runreport.Report{}, err
+		}
 	}
 
 	var m runreport.Measurements
@@ -130,11 +131,7 @@ func (p *Reporter) Write(ctx context.Context, job runqueue.Job, st scenario.Stat
 		}
 		rep.Conditions.ImagesErr = "Grafana 토큰 없음"
 	}
-	if p.Stats != nil {
-		rep.Loss, m[runreport.MetricLost] = runreport.CountLoss(ctx, p.Stats, updates, st.CampaignIDs())
-	} else {
-		m[runreport.MetricLost] = runreport.Value{Err: "OTA 토큰 없음"}
-	}
+	m[runreport.MetricLost] = lost
 	rep.Verdict = runreport.Judge(p.Criteria, m)
 	rep.Files = []string{VerdictFile, VerdictJSONFile}
 	if _, ok := files[RangeFile]; ok {
@@ -149,13 +146,51 @@ func (p *Reporter) Write(ctx context.Context, job runqueue.Job, st scenario.Stat
 	files[VerdictJSONFile] = string(js)
 
 	// 보고서는 분석 계정(Claude)에게도 넘기므로 비밀값을 가리고 사설 IP를 VM 이름으로 바꿔 남긴다.
+	// 다시 만들 때 io 기준 파일(report.md·report.csv)은 files에 없어 처음 것을 그대로 둔다.
 	f := redact.Default()
 	for _, name := range rep.Files {
-		if err := write(name, []byte(f.String(files[name]))); err != nil {
+		data, ok := files[name]
+		if !ok {
+			continue
+		}
+		if err := write(name, []byte(f.String(data))); err != nil {
 			return rep, err
 		}
 	}
 	return rep, nil
+}
+
+// readIO는 io 차량 현황·업데이트 기록과 캠페인 통계를 읽어 결과 요약 파일, 시험 조건의 차량 수·묶음,
+// 유실 대조를 채우고 유실 건수를 돌려준다.
+func (p *Reporter) readIO(ctx context.Context, st scenario.State, now time.Time, rep *runreport.Report, files map[string]string) (runreport.Value, error) {
+	snap, err := p.Fleet.Status(ctx)
+	if err != nil {
+		return runreport.Value{}, err
+	}
+	lines, err := p.Fleet.BatchFlowLogs(ctx, "")
+	if err != nil {
+		return runreport.Value{}, err
+	}
+	updates := scenarioUpdates(lines, st)
+	md, csv, err := scenarioReport(snap, updates, st, p.GrafanaURL, now)
+	if err != nil {
+		return runreport.Value{}, err
+	}
+	files[ReportFile], files[ReportCSVFile] = md, csv
+	for _, b := range snap.Batches {
+		rep.Conditions.Vehicles += b.Total
+		bc := runreport.BatchCondition{Name: b.Name, Vehicles: b.Total}
+		if spec, err := p.Fleet.BatchSpec(ctx, b.Name); err == nil && spec.AgentVersion != "" {
+			bc.AgentImage = p.AgentImage + ":" + spec.AgentVersion
+		}
+		rep.Conditions.Batches = append(rep.Conditions.Batches, bc)
+	}
+	if p.Stats == nil {
+		return runreport.Value{Err: "OTA 토큰 없음"}, nil
+	}
+	var lost runreport.Value
+	rep.Loss, lost = runreport.CountLoss(ctx, p.Stats, updates, st.CampaignIDs())
+	return lost, nil
 }
 
 // Send는 판정 요약을 알린다. Notify가 없으면 아무것도 하지 않는다.
@@ -174,8 +209,9 @@ var ErrJobNotFinished = errors.New("끝나지 않은 작업은 보고서를 다�
 var ErrNoState = errors.New("실행 상태가 없는 작업(시작 전에 끝남)은 보고서를 만들 수 없습니다")
 
 // Rebuild는 끝난 작업의 보고서를 같은 작업 ID(RUN_ID)로 다시 만들어 덮어쓴다. 구간은 실행 시작부터
-// 작업이 끝난 시각까지라 처음 만들 때와 거의 같다. 차량 현황·업데이트 기록은 지금 io에서 다시 읽는다.
-// 알림은 보내지 않는다.
+// 작업이 끝난 시각까지라 처음 만들 때와 거의 같다. 처음 보고서(verdict.json)가 있으면 io·OTA 서버에서
+// 읽은 부분(결과 요약, 차량 수·묶음, 유실 대조)은 그대로 두고 지표로 재는 부분만 다시 만든다.
+// 처음 보고서가 없으면(보고서를 못 남긴 작업) 모두 지금 상태로 만든다. 알림은 보내지 않는다.
 func (p *Reporter) Rebuild(ctx context.Context, q *runqueue.Queue, id int64) (runreport.Report, error) {
 	job, err := q.Job(id)
 	if err != nil {
@@ -195,7 +231,17 @@ func (p *Reporter) Rebuild(ctx context.Context, q *runqueue.Queue, id int64) (ru
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return runreport.Report{}, fmt.Errorf("실행 상태 읽기 실패: %w", err)
 	}
-	return p.Write(ctx, job, st, job.EndedAt, func(name string, data []byte) error { return q.WriteFile(id, name, data) })
+	var prev *runreport.Report
+	switch b, err := q.File(id, VerdictJSONFile); {
+	case err == nil:
+		prev = &runreport.Report{}
+		if err := json.Unmarshal(b, prev); err != nil {
+			return runreport.Report{}, fmt.Errorf("처음 보고서(%s) 읽기 실패: %w", VerdictJSONFile, err)
+		}
+	case !errors.Is(err, runqueue.ErrNotFound):
+		return runreport.Report{}, err
+	}
+	return p.write(ctx, job, st, job.EndedAt, prev, func(name string, data []byte) error { return q.WriteFile(id, name, data) })
 }
 
 // pinsIn은 from~to 안에 찍힌 annotation을 시각 순으로 고른다(목록은 최근 것부터다).

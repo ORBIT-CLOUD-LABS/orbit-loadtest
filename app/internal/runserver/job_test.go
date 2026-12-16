@@ -3,6 +3,7 @@ package runserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,8 @@ func (o *jobOTA) counts() (registered int, statuses []string) {
 type jobFleet struct {
 	mu      sync.Mutex
 	version string
+	// gone이면 차량을 지운 뒤처럼 현황을 읽지 못한다.
+	gone bool
 }
 
 func (f *jobFleet) setVersion(v string) {
@@ -65,9 +68,18 @@ func (f *jobFleet) setVersion(v string) {
 	f.version = v
 }
 
+func (f *jobFleet) setGone() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.gone = true
+}
+
 func (f *jobFleet) Status(context.Context) (fleet.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.gone {
+		return fleet.Snapshot{}, errors.New("차량 없음")
+	}
 	return fleet.Snapshot{Vehicles: []fleet.VehicleStatus{{ID: "v1", Model: "K6-A", CurrentVersion: f.version, Container: "running"}}}, nil
 }
 
@@ -183,15 +195,20 @@ func TestScenarioJobRunsToEndAndWritesReport(t *testing.T) {
 	assert.Contains(t, sent.all()[0], "보고서: /var/lib/orbit-runserver/1")
 
 	// 같은 작업 ID로 다시 만든다. 구간은 처음과 같고 알림은 다시 보내지 않는다.
+	// 그사이 io 차량을 지워도(현황을 못 읽어도) 처음 보고서의 결과 요약·유실 대조를 그대로 쓴다.
 	first := savedState(t, q, j.ID).StartedAt
 	done, _ := q.Job(j.ID)
+	f.setGone()
 	rep, err := e.Reports.Rebuild(context.Background(), q, j.ID)
 	require.NoError(t, err)
 	assert.Equal(t, j.ID, rep.RunID)
 	assert.True(t, rep.Range.From.Equal(first))
 	assert.True(t, rep.Range.To.Equal(done.EndedAt))
-	_, err = q.File(j.ID, VerdictFile)
-	assert.NoError(t, err)
+	require.Len(t, rep.Loss, 1)
+	assert.Equal(t, int64(1), rep.Loss[0].CampaignID)
+	again, err := q.File(j.ID, ReportFile)
+	require.NoError(t, err)
+	assert.Equal(t, md, again, "결과 요약은 처음 것을 둔다")
 	assert.Len(t, sent.all(), 1)
 }
 
@@ -262,6 +279,9 @@ func TestScenarioJobCancelStopsCampaigns(t *testing.T) {
 	assert.False(t, savedState(t, q, j.ID).Running)
 	_, err = q.File(j.ID, ReportFile)
 	assert.NoError(t, err, "취소한 작업도 보고서를 남긴다")
+	verdict, err := q.File(j.ID, VerdictFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(verdict), "(취소됨, 취소 전까지 잰 값)", "취소한 회차는 끝까지 돌린 회차와 구분한다")
 	assert.ErrorIs(t, e.Pause(context.Background()), ErrNoRun)
 }
 

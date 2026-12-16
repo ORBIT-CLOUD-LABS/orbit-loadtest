@@ -81,7 +81,12 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	if err := e.wait(ctx, r); err != nil {
 		return err
 	}
-	return e.writeReport(context.WithoutCancel(ctx), run, r.State())
+	ended := run.Job
+	if errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
+		// 보고서·알림에 취소된 회차임을 적는다. 큐는 Execute가 돌아온 뒤에 canceled로 바꾼다.
+		ended.Status = runqueue.StatusCanceled
+	}
+	return e.writeReport(context.WithoutCancel(ctx), run, ended, r.State())
 }
 
 // wait는 시나리오가 끝날 때까지 진행을 읽는다. 취소되면 캠페인을 끄고(Stop) 돌아오고,
@@ -115,14 +120,14 @@ func (e *ScenarioExecutor) wait(ctx context.Context, r *scenario.Runner) error {
 	return nil
 }
 
-func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, st scenario.State) error {
+func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, job runqueue.Job, st scenario.State) error {
 	rctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
 	now := time.Now
 	if e.Deps.Now != nil {
 		now = e.Deps.Now
 	}
-	rep, err := e.Reports.Write(rctx, run.Job, st, now(), run.WriteFile)
+	rep, err := e.Reports.Write(rctx, job, st, now(), run.WriteFile)
 	if err != nil {
 		return fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)
 	}

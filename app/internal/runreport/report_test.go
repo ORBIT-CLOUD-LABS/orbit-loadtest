@@ -117,4 +117,10 @@ func TestReportSummary(t *testing.T) {
 	r := sampleReport()
 	r.Verdict = Judge(Criteria{}, Measurements{MetricRecovery: {}, MetricErrorRate: {}, MetricP95: {}, MetricP99: {}, MetricLost: {}})
 	assert.Equal(t, "**[판정 보류]** 회차 12 · 카나리 | 3단계\n기준 미정: 복구 시간, 오류율, 응답 시간 p95, 응답 시간 p99, 유실 건수\n보고서: /var/lib/orbit-runserver/12", r.Summary())
+
+	r.Canceled = true
+	r.Verdict = Judge(Criteria{LatencyP99Seconds: ptr(1)}, Measurements{MetricP99: {Open: true}})
+	assert.Contains(t, r.Summary(), "회차 12 · 카나리 | 3단계 (취소됨, 취소 전까지 잰 값)")
+	assert.Contains(t, r.Summary(), "걸린 기준: 응답 시간 p99 측정 범위 넘음 (기준 1.00초)")
+	assert.Contains(t, r.Markdown(), "# 회차 12 판정: 카나리 | 3단계 (취소됨, 취소 전까지 잰 값)")
 }

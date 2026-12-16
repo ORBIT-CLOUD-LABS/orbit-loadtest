@@ -119,7 +119,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/discord-webhook-url` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음) |
 | 합격 기준 | `/etc/orbit-loadtest/criteria.json` (`-criteria-file`로 넘김. 없으면 모든 항목이 기준 미정이라 판정 보류) |
 
-회차가 끝나면(취소 포함) 작업 폴더에 아래 보고서를 남기고, 판정 요약(합격·불합격·판정 보류, 걸린 기준, 보고서 위치)을 Discord로 보낸다. 알림이 실패해도 보고서는 남고 작업 로그에 `판정 알림 실패`가 붙는다.
+회차가 끝나면(취소 포함, 취소한 회차는 제목에 `취소됨`을 붙인다) 작업 폴더에 아래 보고서를 남기고, 판정 요약(합격·불합격·판정 보류, 걸린 기준, 보고서 위치)을 Discord로 보낸다. 알림이 실패해도 보고서는 남고 작업 로그에 `판정 알림 실패`가 붙는다.
 
 | 파일 | 내용 |
 | --- | --- |
@@ -131,9 +131,9 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 
 | 항목 | 재는 법 |
 | --- | --- |
-| 복구 시간 | 장애 기록지(#98)가 있으면 주입~복구 중 가장 긴 것. 그 전까지는 구간에 울린 알림(Watchdog, 구간 전부터 울리던 알림 제외)의 감지~해제 중 가장 긴 것. 구간 끝까지 울리면 복구 안 됨으로 넘은 것으로 본다 |
+| 복구 시간 | 장애 기록지(#98)가 있으면 주입~복구 중 가장 긴 것. 그 전까지는 구간에 울린 알림(Watchdog, 구간 전부터 울리던 알림 제외)의 감지~해제 중 가장 긴 것. 구간 끝까지 울리면 복구 안 됨으로 넘은 것으로 본다. 구간 안에서 꺼졌다 다시 울린 알림은 첫 감지~마지막 울림으로 묶여 길게 잡힌다 |
 | 오류율 | 차량 API(`/api/v1/vehicles/{vehicleId}/...`) 5xx ÷ 전체 요청, 구간 전체 |
-| 응답 시간 p95·p99 | 차량 API `http_server_requests_seconds_bucket`의 구간 전체 분위수 |
+| 응답 시간 p95·p99 | 차량 API `http_server_requests_seconds_bucket`의 구간 전체 분위수. 가장 큰 bucket을 넘으면 측정 범위 넘음으로 넘은 것으로 본다 |
 | 유실 건수 | 차량·캠페인마다 마지막 결과를 센 차량 보고와 캠페인 통계 API 총계 대조(`ha/update_loss.py --api-url`과 같은 기준, 추정값) |
 | server·Edge 이미지 | `kube_pod_container_info`(namespace `ota`·`cdn`)의 `image` label |
 
@@ -212,7 +212,7 @@ ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
 | `POST /v1/jobs/{id}/pause`, `/resume`, `/next?force=true` | 돌고 있는 작업의 일시 중지, 다시 시작, 사람 확인이 필요한 다음 단계 시작 |
 | `GET /v1/jobs/{id}/log`, `/report`, `/report.csv` | 작업 로그, 결과 요약(Markdown), 차량별 기록(CSV) |
 | `GET /v1/jobs/{id}/verdict`, `/verdict.json`, `/range` | 판정 보고서(Markdown·JSON), 구간 리포트 |
-| `POST /v1/jobs/{id}/report` | 끝난 작업의 보고서를 같은 작업 ID로 다시 만든다(구간은 처음과 같음, 알림은 보내지 않음). 판정을 JSON으로 돌려준다 |
+| `POST /v1/jobs/{id}/report` | 끝난 작업의 보고서를 같은 작업 ID로 다시 만든다. 구간은 처음과 같고, io·OTA 서버에서 읽은 부분(결과 요약, 차량 수·묶음, 유실 대조)은 처음 보고서 값을 그대로 두고 지표(Grafana)로 재는 부분만 다시 만든다. 알림은 보내지 않는다. 판정을 JSON으로 돌려준다 |
 | `GET /v1/fleet` | io 차량 현황 |
 | `POST /v1/faults` | 장애 걸기·풀기. 본문 `{"action": "netem" 또는 "clear-netem", "ids": [...], "netem": {"delayMs": 200}, "clearAfterSec": 300}` |
 

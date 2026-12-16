@@ -89,6 +89,15 @@ func TestMeasure(t *testing.T) {
 	}
 }
 
+func TestMeasureLatencyAboveTopBucket(t *testing.T) {
+	src := &promSource{rules: []promRule{{match: "histogram_quantile(0.99", res: []grafana.PromSample{sample(math.Inf(1))}}}}
+	m := Measure(context.Background(), src, testRange(), nil)
+	assert.True(t, m[MetricP99].Open, "가장 큰 bucket을 넘으면 값은 몰라도 넘은 것이다")
+	assert.Empty(t, m[MetricP99].Err)
+	v := Judge(Criteria{LatencyP99Seconds: ptr(1)}, m)
+	assert.Equal(t, StatusFail, v.Checks[3].Status)
+}
+
 func TestMeasureAlertRecovery(t *testing.T) {
 	r := testRange()
 	firing := alert(r.From.Add(20*time.Minute), "PodNotReady")

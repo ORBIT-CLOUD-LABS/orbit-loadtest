@@ -11,8 +11,10 @@ import (
 // Report는 회차 하나의 판정 보고서다. JSON으로도 남겨 앱·분석 계정이 읽는다.
 type Report struct {
 	// RunID는 실행 서버 작업 ID다. 보고서 폴더 이름이다.
-	RunID      int64             `json:"runId"`
-	Title      string            `json:"title"`
+	RunID int64  `json:"runId"`
+	Title string `json:"title"`
+	// Canceled는 시나리오를 끝까지 돌리지 않고 취소한 회차다. 판정은 취소 전까지 잰 값이다.
+	Canceled   bool              `json:"canceled,omitempty"`
 	Range      rangereport.Range `json:"range"`
 	Conditions Conditions        `json:"conditions"`
 	Verdict    Verdict           `json:"verdict"`
@@ -37,7 +39,7 @@ func (r Report) Markdown() string {
 		fmt.Fprintf(&b, "| %s |\n", strings.Join(cells, " | "))
 	}
 
-	fmt.Fprintf(&b, "# 회차 %d 판정: %s\n\n", r.RunID, r.Title)
+	fmt.Fprintf(&b, "# 회차 %d 판정: %s%s\n\n", r.RunID, r.Title, r.canceledText())
 	fmt.Fprintf(&b, "작성: %s\n\n", r.Generated.Format("2006-01-02 15:04:05 MST"))
 	fmt.Fprintf(&b, "구간: %s ~ %s (%s)\n", tf(r.Range.From), tf(r.Range.To), r.Range.To.Sub(r.Range.From).Round(time.Second))
 
@@ -118,7 +120,7 @@ func (r Report) Markdown() string {
 // Summary는 Discord로 보내는 요약(판정, 걸린 기준, 보고서 위치)이다.
 func (r Report) Summary() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "**[%s]** 회차 %d · %s\n", r.Verdict.Outcome, r.RunID, r.Title)
+	fmt.Fprintf(&b, "**[%s]** 회차 %d · %s%s\n", r.Verdict.Outcome, r.RunID, r.Title, r.canceledText())
 	if failed := r.Verdict.Failed(); len(failed) > 0 {
 		fmt.Fprintf(&b, "걸린 기준: %s\n", checkList(failed))
 	}
@@ -141,6 +143,14 @@ func (r Report) Summary() string {
 	return b.String()
 }
 
+// canceledText는 취소한 회차의 제목 뒤에 붙는 표시다. 끝까지 돌린 회차와 판정을 헷갈리지 않게 한다.
+func (r Report) canceledText() string {
+	if r.Canceled {
+		return " (취소됨, 취소 전까지 잰 값)"
+	}
+	return ""
+}
+
 // checkList는 넘은 항목을 "항목 측정값 (기준 값)"으로 잇는다.
 func checkList(cs []Check) string {
 	parts := make([]string, len(cs))
@@ -154,8 +164,10 @@ func valueText(m Metric, v Value) string {
 	switch {
 	case v.Err != "":
 		return "재지 못함"
-	case v.Open:
+	case v.Open && m == MetricRecovery:
 		return m.Format(v.V) + " 넘게 (복구 안 됨)"
+	case v.Open:
+		return "측정 범위 넘음"
 	}
 	return m.Format(v.V)
 }

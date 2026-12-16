@@ -122,7 +122,8 @@ func LoadCriteria(path string) (Criteria, error) {
 // Value는 측정값 하나다. Err가 비어 있지 않으면 재지 못한 것이고 그 이유다.
 type Value struct {
 	V float64 `json:"value"`
-	// Open은 구간이 끝날 때까지 끝나지 않았다는 뜻이다(복구 안 됨). V는 그때까지 걸린 시간이다.
+	// Open은 값이 V보다 크지만 얼마인지 모른다는 뜻이다. 복구 시간이면 구간이 끝날 때까지 복구되지 않았고
+	// V는 그때까지 걸린 시간이다. 응답 시간이면 가장 큰 histogram bucket을 넘었다(V는 0).
 	Open bool   `json:"open,omitempty"`
 	Err  string `json:"error,omitempty"`
 	// Note는 값의 출처·대상이다(예: 가장 오래 걸린 알림).
@@ -182,7 +183,7 @@ func (v Verdict) Failed() []Check {
 	return out
 }
 
-// Judge는 측정값을 기준과 맞춘다. 복구가 끝나지 않은 값(Open)은 기준이 있으면 넘은 것으로 본다.
+// Judge는 측정값을 기준과 맞춘다. 상한을 모르는 값(Open)은 기준이 있으면 넘은 것으로 본다.
 func Judge(c Criteria, m Measurements) Verdict {
 	v := Verdict{Outcome: Pass}
 	for _, metric := range Metrics {

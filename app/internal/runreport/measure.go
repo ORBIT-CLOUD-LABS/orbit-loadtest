@@ -58,6 +58,8 @@ func faultRecovery(faults []FaultRecord, end time.Time) Value {
 
 // alertRecovery는 구간 안에서 울린 알림 중 감지(울리기 시작)부터 해제까지 가장 오래 걸린 시간이다.
 // 구간 전부터 울리던 알림은 이 회차가 만든 것이 아니라 뺀다. 울린 알림이 없으면 0이다.
+// rangereport.Alerts는 구간 안에서 꺼졌다 다시 울린 알림을 한 줄(첫 감지~마지막 울림)로 묶으므로
+// 그런 알림은 실제 복구 시간보다 길게 잡힌다. 장애 기록지(#98)가 들어오면 그쪽 값을 쓴다.
 func alertRecovery(ctx context.Context, src rangereport.Source, r rangereport.Range) Value {
 	alerts, err := rangereport.Alerts(ctx, src, r)
 	if err != nil {
@@ -69,7 +71,7 @@ func alertRecovery(ctx context.Context, src rangereport.Source, r rangereport.Ra
 		if a.FiringAtStart {
 			continue
 		}
-		v := Value{V: a.End.Sub(a.Start).Seconds(), Note: a.Name + " 감지~해제 (장애 기록지 없음, 알림 기준)"}
+		v := Value{V: a.End.Sub(a.Start).Seconds(), Note: a.Name + " 첫 감지~마지막 울림 (장애 기록지 없음, 알림 기준)"}
 		if a.FiringAtEnd {
 			v.V, v.Open = r.To.Sub(a.Start).Seconds(), true
 		}
@@ -100,8 +102,12 @@ func latency(ctx context.Context, src rangereport.Source, at time.Time, dur stri
 	if err != nil {
 		return failed("지표를 읽지 못함: %v", err)
 	}
-	if len(res) == 0 || math.IsNaN(res[0].Value) || math.IsInf(res[0].Value, 0) {
+	if len(res) == 0 || math.IsNaN(res[0].Value) {
 		return failed("차량 API 요청 없음")
+	}
+	if math.IsInf(res[0].Value, 1) {
+		// 분위수가 가장 큰 bucket 경계(le) 위에 있다. 값은 모르지만 기준을 넘은 것으로 본다.
+		return Value{Open: true, Note: "가장 큰 histogram bucket을 넘음"}
 	}
 	return Value{V: res[0].Value, Note: "차량 API 구간 전체"}
 }
