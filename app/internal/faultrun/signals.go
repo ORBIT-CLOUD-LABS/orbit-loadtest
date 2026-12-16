@@ -27,12 +27,22 @@ type Snapshot struct {
 // Empty는 읽은 신호가 하나도 없는지다.
 func (s Snapshot) Empty() bool { return len(s.VIP) == 0 && len(s.Pods) == 0 }
 
-// Changed는 base(넣기 전)와 비교해 장애가 보이는지다. VIP 주인이 바뀌었거나 파드가 줄었으면 참이다.
+// Changed는 base(넣기 전)와 비교해 장애가 보이는지다. VIP 주인이 바뀌었거나, 넣기 전에 읽힌 쌍의 노드가
+// 사라졌거나(VIP를 갖지 않은 노드를 끈 때), 파드가 줄었으면 참이다.
 // 부하로 파드가 늘어나는 것(HPA)은 장애로 보지 않는다. 지금 읽히지 않는 신호(수집 공백)는 비교하지 않는다.
 func (s Snapshot) Changed(base Snapshot) bool {
 	for pair, was := range base.VIP {
-		if now, ok := s.VIP[pair]; ok && now != was {
+		now, ok := s.VIP[pair]
+		if !ok {
+			continue
+		}
+		if now != was {
 			return true
+		}
+		for _, n := range base.VIPNodes[pair] {
+			if !slices.Contains(s.VIPNodes[pair], n) {
+				return true
+			}
 		}
 	}
 	for d, was := range base.Pods {

@@ -51,6 +51,9 @@ func TestVIPRestoredNeedsOneOwnerAndEveryNode(t *testing.T) {
 
 	down := snap("host=fw-2", "host=fw-2")
 	assert.False(t, down.Restored(base), "한 노드가 돌아오지 않았다")
+	// nopreempt로 주인이 fw-2에 남은 뒤 fw-1을 끄면 주인은 그대로고 노드만 사라진다
+	afterMove := snap("host=fw-2", both...)
+	assert.True(t, snap("host=fw-2", "host=fw-2").Changed(afterMove), "주인 아닌 노드가 꺼진 것도 감지한다")
 	assert.Equal(t, "VIP fw 노드 host=fw-1 읽히지 않음", down.diff(base))
 
 	none := snap("없음", both...)
