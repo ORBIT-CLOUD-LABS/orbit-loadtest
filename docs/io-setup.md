@@ -4,6 +4,20 @@
 io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 순서를 여기에 남긴다.
 설치 세션에서는 [설치·실환경 확인 체크리스트](install-checklist.md)를 위에서부터 따라간다. 다른 저장소 선행 작업, 자격증명 파일 순서, 기능별 실환경 확인이 거기에 있다.
 
+## 스크립트로 설치
+
+아래 1~3·5절, 실행 서버 설치·갱신·자동 회차 플래그, 실행 서버 인프라 장애 키, 알림 경로 감시 설치는 Mac에서 [`deploy/io/install.sh`](../deploy/io/README.md) 한 번으로 한다. 다시 실행하면 갱신하고, 조건이 맞지 않아 건너뛴 단계는 조건이 맞은 뒤 다시 실행하면 붙는다. 아래 손 절차는 스크립트가 하는 일을 이해하거나 스크립트 없이 고칠 때 참고로 남긴다.
+
+```bash
+./deploy/io/install.sh <io SSH 호스트> --dry-run   # 바꿀 것만 보기
+./deploy/io/install.sh <io SSH 호스트> --fault-host <astra 주소> --vault-role-id <role id>
+./deploy/io/install.sh <io SSH 호스트> status      # 단계별 요약과 다른 저장소 약속 점검
+```
+
+→ 기대: 요약에 `2 실행 서버: 설치됨`과 `/v1/health` 응답이 나온다. 건너뛴 단계는 이유와 어느 저장소를 기다리는지가 나온다.
+
+스크립트가 하지 않는 것: 이미지 미리 받기(4절), astra 쪽 계정·`authorized_keys`([astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), 조회 래퍼(#107 뒤), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
+
 | 항목 | 값 |
 | --- | --- |
 | 호스트 | io (Load Generator, i5-10400 6C/12T, 32GB, 500GB, NIC 1Gbps) |
@@ -157,7 +171,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 
 ### 설치
 
-Mac에서 io용으로 빌드해 올린다.
+[스크립트로 설치](#스크립트로-설치)가 아래를 한다. 손으로 할 때는 Mac에서 io용으로 빌드해 올린다.
 
 ```bash
 cd app
@@ -212,7 +226,7 @@ sudo systemctl restart orbit-runserver
 
 ### 갱신
 
-설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. unit이 `LoadCredential`로 읽는 파일이 없으면 systemd가 서비스를 띄우지 않으므로, 자동 회차(#104)·판정 알림(#106)·인프라 장애 자동 복구(#98) 전에 설치한 io는 unit을 바꾸기 전에 빈 파일이라도 만들어 둔다. 인프라 장애 키를 넣는 법은 "인프라 장애 키 > 실행 서버 키"다.
+`deploy/io/install.sh <io>`를 다시 실행하면 새 커밋이면 빌드해 올리고, 실행 파일·unit·`runserver.env`가 바뀐 것이 있을 때만 다시 시작한다. 빠진 자격증명 파일은 빈 파일로 먼저 만든다. 손으로 할 때는 설치처럼 빌드해 올린 뒤 실행 파일만 바꾸고 다시 시작한다. 돌던 작업은 `state.json`에서 이어 가고, 기다리던 작업도 그대로 남는다. unit 파일을 바꿨으면 `daemon-reload`도 한다. unit이 `LoadCredential`로 읽는 파일이 없으면 systemd가 서비스를 띄우지 않으므로, 자동 회차(#104)·판정 알림(#106)·인프라 장애 자동 복구(#98) 전에 설치한 io는 unit을 바꾸기 전에 빈 파일이라도 만들어 둔다. 인프라 장애 키를 넣는 법은 "인프라 장애 키 > 실행 서버 키"다.
 
 ```bash
 # 자동 회차(#104)·판정 알림(#106)·인프라 장애 자동 복구(#98) 전에 설치한 io에서 unit을 바꿀 때만
@@ -426,6 +440,8 @@ EOF
 
 #### 실행 서버 키
 
+`deploy/io/install.sh <io> --fault-host <astra 주소>`가 키가 비어 있으면 만들고 공개키를 보인다. astra에 등록한 뒤 같은 명령을 다시 실행하면 `orbit-fault list`가 되는 것을 보고 `-fault-host`를 붙인다. 손으로 할 때는 아래를 따른다.
+
 실행 서버가 인프라 장애를 넣고 자동 복구하려면(#98) 전용 키를 systemd 자격증명으로 넘긴다. 키 파일이 비어 있거나 `-fault-host`가 없으면 실행 서버는 뜨지만 인프라 장애 요청에 503으로 답한다. astra 호스트 키는 처음 붙을 때 `/var/lib/orbit-runserver/orbit-fault-known_hosts`에 받아 둔다.
 
 ```bash
@@ -511,6 +527,6 @@ curl -sS -m 5 'http://192.168.100.107:9093/api/v2/alerts' -G --data-urlencode 'f
 
 → 기대: `1` 이상. 시간 초과면 metric VM 방화벽(9093은 Tailscale 출발지만 허용)에 io 주소를 추가해야 한다. 그 규칙은 orbit-infrastructure에서 관리한다.
 
-설치(스크립트·systemd 타이머·환경 파일 `/etc/orbit-loadtest/alert-watchdog.env`)와 확인 방법은 [`watchdog/README.md`](../watchdog/README.md)를 따른다.
+설치(스크립트·systemd 타이머·환경 파일 `/etc/orbit-loadtest/alert-watchdog.env`)는 `deploy/io/install.sh <io> --ask-optional`이 위 두 접속이 되고 웹후크를 받았을 때 한다. 아니면 이유를 보이고 건너뛴다. 손 절차와 확인 방법은 [`watchdog/README.md`](../watchdog/README.md)를 따른다.
 
 → 기대: `systemctl list-timers orbit-alert-watchdog.timer`에 다음 실행이 1분 안으로 나오고, `--test-notify`로 보낸 시험 메시지가 장애 채널에 온다.

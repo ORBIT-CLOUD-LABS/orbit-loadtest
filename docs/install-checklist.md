@@ -45,7 +45,7 @@
 
 값은 io·astra에서 직접 넣는다. 저장소·문서·로그에 남기지 않는다.
 
-> **unit을 적용하기 전에 아래 실행 서버 파일 6개를 먼저 만든다.** unit이 `LoadCredential`로 읽는 파일이 하나라도 없으면 systemd가 서비스를 띄우지 않는다. 쓰지 않는 값은 빈 파일로 둔다. 이미 설치한 io를 갱신할 때도 같다([갱신](io-setup.md#갱신)) (#106, #136, #137).
+> **unit을 적용하기 전에 아래 실행 서버 파일 6개를 먼저 만든다.** 설치 스크립트는 빠진 파일을 빈 파일로 먼저 만들고, 하나라도 없으면 unit을 적용하지 않고 멈춘다. unit이 `LoadCredential`로 읽는 파일이 하나라도 없으면 systemd가 서비스를 띄우지 않는다. 쓰지 않는 값은 빈 파일로 둔다. 이미 설치한 io를 갱신할 때도 같다([갱신](io-setup.md#갱신)) (#106, #136, #137).
 
 | 계정·파일 | 위치 | 비고 | 절차 |
 | --- | --- | --- | --- |
@@ -67,7 +67,11 @@
 
 ## 3. 설치 순서
 
-각 단계의 → 기대 확인은 링크한 절에 있다.
+1·3·4·5·6·8번의 io 쪽은 Mac에서 [`deploy/io/install.sh <io>`](../deploy/io/README.md)를 실행하면 한다(#144). 먼저 `--dry-run`으로 바꿀 것을 보고, 끝의 요약에서 단계별 설치됨·건너뜀·이유와 [다른 저장소 약속 점검](../deploy/io/README.md#다른-저장소-약속-점검) 결과를 본다. 조건이 맞지 않아 건너뛴 단계는 1절 선행 작업이 끝난 뒤 다시 실행하면 붙는다. 아래 링크한 손 절차는 참고로 남긴다. 각 단계의 → 기대 확인은 링크한 절에 있다.
+
+- [ ] `./deploy/io/install.sh <io> --dry-run`
+- [ ] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력)
+- [ ] `./deploy/io/install.sh <io> status`의 약속 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
 
 1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
 2. [ ] 인프라 장애 키와 astra 스크립트: astra 계정·스크립트·`authorized_keys`, 앱 계정 키 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다
