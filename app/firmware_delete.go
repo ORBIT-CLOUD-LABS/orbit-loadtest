@@ -77,45 +77,6 @@ func (a *App) ServerCampaigns() ([]ota.Campaign, error) {
 	return cs, nil
 }
 
-// CampaignDeletion은 캠페인 하나의 삭제 결과다. Error가 비면 지워졌다.
-type CampaignDeletion struct {
-	CampaignID int64  `json:"campaignId"`
-	Error      string `json:"error,omitempty"`
-}
-
-// DeleteServerCampaigns는 고른 캠페인을 서버에서 지운다. 업데이트 결과·차량 이벤트 이력도
-// 함께 지워지고 되돌릴 수 없다. 펌웨어를 지우기 전에 그 펌웨어를 쓰는 캠페인을 지울 때 쓴다.
-func (a *App) DeleteServerCampaigns(ids []int64) ([]CampaignDeletion, error) {
-	c, err := a.otaAdmin()
-	if err != nil {
-		return nil, err
-	}
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
-	defer cancel()
-	out := make([]CampaignDeletion, 0, len(ids))
-	for _, id := range ids {
-		d := CampaignDeletion{CampaignID: id}
-		if err := c.DeleteCampaign(ctx, id); err != nil {
-			d.Error = deleteCampaignError(err)
-		}
-		out = append(out, d)
-	}
-	return out, nil
-}
-
-func deleteCampaignError(err error) string {
-	var ae *ota.APIError
-	if errors.As(err, &ae) {
-		if ae.Code == "CAMPAIGN_NOT_FOUND" {
-			return "서버에 없습니다(이미 지워짐)"
-		}
-		if ae.Status == 404 || ae.Status == 405 {
-			return "서버가 삭제를 지원하지 않습니다(orbit-server 캠페인 삭제 API 배포 확인)"
-		}
-	}
-	return fmt.Sprint(err)
-}
-
 func deleteFirmwareError(err error) string {
 	var ae *ota.APIError
 	if errors.As(err, &ae) {
