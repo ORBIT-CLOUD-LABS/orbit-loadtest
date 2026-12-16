@@ -244,9 +244,6 @@ func checkFaultChoice(st catalog.Step, fc FaultChoice) []string {
 				p = append(p, fmt.Sprintf("항목에 없는 대상 %s", t))
 			}
 		}
-		for _, pair := range catalog.PairConflicts(fc.Targets) {
-			p = append(p, fmt.Sprintf("같은 쌍(%s)의 Main과 Sub를 함께 내립니다", pair))
-		}
 	}
 	ranges := map[string][]catalog.Range{}
 	for name, r := range st.Values {

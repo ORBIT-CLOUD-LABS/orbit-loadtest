@@ -2,7 +2,6 @@ package catalog
 
 import (
 	"math"
-	"slices"
 	"strings"
 )
 
@@ -160,7 +159,7 @@ const (
 )
 
 // Target은 인프라 장애를 넣을 수 있는 대상이다. 같은 Pair의 Main과 Sub를 함께 내리면
-// 서비스가 끊기므로 한 항목이 둘을 함께 고를 수 없다.
+// 서비스가 끊기는데, 장애는 한 번에 대상 하나(MaxInfraFaultTargets)만 내리므로 둘이 함께 내려가지 않는다.
 type Target struct {
 	Name  string
 	Class TargetClass
@@ -238,28 +237,4 @@ func IsUntouchable(name string) bool {
 		}
 	}
 	return false
-}
-
-// PairConflicts는 names 가운데 같은 쌍의 Main과 Sub가 함께 든 쌍 이름을 돌려준다.
-// 계획(#109)이 실제로 고른 대상을 볼 때도 쓴다.
-func PairConflicts(names []string) []string {
-	sides := map[string]map[Side]bool{}
-	for _, n := range names {
-		t, ok := FindTarget(n)
-		if !ok || t.Pair == "" {
-			continue
-		}
-		if sides[t.Pair] == nil {
-			sides[t.Pair] = map[Side]bool{}
-		}
-		sides[t.Pair][t.Side] = true
-	}
-	var out []string
-	for pair, s := range sides {
-		if s[SideMain] && s[SideSub] {
-			out = append(out, pair)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
