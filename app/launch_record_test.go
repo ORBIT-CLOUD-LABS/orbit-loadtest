@@ -20,15 +20,21 @@ func TestLaunchText(t *testing.T) {
 	assert.Equal(t, "1216-1-LT 1,500대 · 접속 주소 ota.orbit-labs.space:203.0.113.10 (접속 주소 고정)", launchText(p))
 }
 
-// 구간 안의 띄우기와 구간 시작 전 마지막 띄우기만 시각 순으로 고른다.
+// 구간 끝까지, 구간 시작 전 24시간 안에 띄운 기록을 모두 시각 순으로 고른다.
 func TestLaunchesFor(t *testing.T) {
-	r := rangereport.Range{From: time.UnixMilli(1000), To: time.UnixMilli(2000)}
+	from := time.Date(2026, 12, 16, 10, 10, 0, 0, time.UTC)
+	r := rangereport.Range{From: from, To: from.Add(10 * time.Minute)}
+	at := func(d time.Duration) int64 { return from.Add(d).UnixMilli() }
 	list := []grafana.Item{ // 최근 것부터
-		{Time: 2500, Text: "after"},
-		{Time: 1500, Text: "in"},
-		{Time: 900, Text: "last-before"},
-		{Time: 500, Text: "older"},
+		{Time: at(15 * time.Minute), Text: "after"},
+		{Time: at(5 * time.Minute), Text: "in"},
+		{Time: at(-5 * time.Minute), Text: "before-b"},
+		{Time: at(-10 * time.Minute), Text: "before-a"},
+		{Time: at(-25 * time.Hour), Text: "too-old"},
 	}
-	got := launchesFor(list, r)
-	assert.Equal(t, []rangereport.Pin{{Text: "last-before", At: time.UnixMilli(900)}, {Text: "in", At: time.UnixMilli(1500)}}, got)
+	var got []string
+	for _, p := range launchesFor(list, r) {
+		got = append(got, p.Text)
+	}
+	assert.Equal(t, []string{"before-a", "before-b", "in"}, got)
 }

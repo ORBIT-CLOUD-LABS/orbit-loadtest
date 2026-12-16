@@ -39,21 +39,22 @@ func (a *App) recordLaunch(p fleet.Progress, at time.Time) error {
 	return err
 }
 
-// launchesFor는 구간 안의 띄우기와, 구간 시작 전 마지막 띄우기(구간에도 돌고 있었을 묶음)를
-// 시각 순으로 고른다. list는 최근 것부터다.
+// launchLookback은 구간 시작 전 띄우기를 얼마나 거슬러 볼지다. 묶음이 언제 멈췄는지는
+// 기록에 없어, 구간에도 돌았을 수 있는 묶음을 빠뜨리지 않게 넉넉히 본다.
+const launchLookback = 24 * time.Hour
+
+// launchesFor는 구간 끝까지, 구간 시작 전 launchLookback 안에 띄운 기록을 시각 순으로 고른다.
+// 여러 묶음이 다른 접속 주소로 함께 돌았으면 모두 보여야 하므로 하나로 줄이지 않는다.
+// list는 최근 것부터다.
 func launchesFor(list []grafana.Item, r rangereport.Range) []rangereport.Pin {
 	var out []rangereport.Pin
+	since := r.From.Add(-launchLookback)
 	for i := len(list) - 1; i >= 0; i-- {
 		t := time.UnixMilli(list[i].Time)
-		if t.After(r.To) {
+		if t.Before(since) || t.After(r.To) {
 			continue
 		}
-		p := rangereport.Pin{Text: list[i].Text, At: t}
-		if t.Before(r.From) {
-			out = []rangereport.Pin{p} // 구간 전 것은 가장 늦은 하나만 남긴다
-			continue
-		}
-		out = append(out, p)
+		out = append(out, rangereport.Pin{Text: list[i].Text, At: t})
 	}
 	return out
 }
