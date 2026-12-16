@@ -434,8 +434,9 @@ type beforeSwitch struct{ plan.State }
 func (beforeSwitch) Unsettled(context.Context) (string, error)       { return "", nil }
 func (beforeSwitch) OpenCampaigns(context.Context) ([]string, error) { return nil, nil }
 
-// ServerTargetCount는 조회 API가 아예 없으면(settle.ErrNoServerCount) 기다려도 풀리지 않으므로 그 오류를 돌려
-// 묶음을 켜기 전에 계획을 rejected로 옮기게 한다. 묶음을 켠 뒤 검사에서 waitable로 보고 끝없이 기다리지 않게 한다.
+// ServerTargetCount는 서버에 조회 API가 아예 없으면(settle.ErrNoServerCount, orbit-server v2.8.0 전) 기다려도
+// 풀리지 않으므로 그 오류를 돌려 묶음을 켜기 전에 계획을 rejected로 옮기게 한다. 묶음을 켠 뒤 검사에서 waitable로
+// 보고 끝없이 기다리지 않게 한다. API가 있으면 서버 수와 io에 켜진 수의 대조는 묶음을 켠 뒤 검사가 한다.
 func (b beforeSwitch) ServerTargetCount(ctx context.Context, t plan.Target) (int, error) {
 	if _, err := b.State.ServerTargetCount(ctx, t); errors.Is(err, settle.ErrNoServerCount) {
 		return 0, err

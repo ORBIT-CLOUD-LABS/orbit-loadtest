@@ -18,6 +18,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/plan"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/settle"
 )
 
 type fakeQueue struct {
@@ -68,6 +69,9 @@ func (q *fakeQueue) payload(t *testing.T, id int64) runserver.ScenarioJob {
 type fakeCluster struct {
 	unsettled string
 	open      []string
+	// serverDiff는 서버 대상 차량 수가 io보다 많은 대수다. serverErr면 서버 수를 읽지 못한다.
+	serverDiff int
+	serverErr  error
 }
 
 func (c *fakeCluster) Unsettled(context.Context) (string, error)       { return c.unsettled, nil }
@@ -75,7 +79,9 @@ func (c *fakeCluster) OpenCampaigns(context.Context) ([]string, error) { return 
 func (c *fakeCluster) CurrentVersions(context.Context, string, plan.Target) ([]string, error) {
 	return []string{"1.0.0"}, nil
 }
-func (c *fakeCluster) ServerTargetCount(context.Context, plan.Target) (int, error) { return 1000, nil }
+func (c *fakeCluster) ServerTargetCount(context.Context, plan.Target) (int, error) {
+	return 1000 + c.serverDiff, c.serverErr
+}
 func (c *fakeCluster) IOTargetCount(context.Context, string, plan.Target) (int, error) {
 	return 1000, nil
 }
@@ -389,6 +395,37 @@ func TestBadPlansAreMovedToRejected(t *testing.T) {
 	assert.FileExists(t, filepath.Join(r.claude, rejectedDir, "unknown.json"))
 	assert.Contains(t, strings.Join(r.sent, "\n"), "상시 시험 계획 실행 안 함: unknown.json")
 	assert.Empty(t, r.q.Jobs())
+}
+
+func TestCanaryPlanIsRejectedWithoutServerCountAPI(t *testing.T) {
+	r := newRig(t)
+	r.cluster.serverErr = settle.ErrNoServerCount
+	r.writePlan(t, "canary.json", canaryPlan)
+	require.NoError(t, r.s.Enable(false, true))
+
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+	assert.Empty(t, r.fleets.ensured, "묶음을 켜기 전에 거른다")
+	assert.FileExists(t, filepath.Join(r.claude, rejectedDir, "canary.json"))
+	assert.Contains(t, r.last(), settle.ErrNoServerCount.Error())
+}
+
+func TestCanaryPlanWaitsWhileServerAndIOCountsDiffer(t *testing.T) {
+	r := newRig(t)
+	r.cluster.serverDiff = 3
+	r.writePlan(t, "canary.json", canaryPlan)
+	require.NoError(t, r.s.Enable(false, true))
+
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+	assert.Equal(t, []string{"fleet-porter"}, r.fleets.ensured, "묶음을 켠 뒤 io에 켜진 수와 대조한다")
+	assert.FileExists(t, filepath.Join(r.claude, "canary.json"))
+	assert.Contains(t, r.last(), "서버에 등록된 대상 차량 1003대와 io에 켜진 대상 차량 1000대가 다릅니다")
+
+	r.cluster.serverDiff = 0
+	r.s.Now = func() time.Time { return time.Now().Add(waitRetry) }
+	r.step()
+	assert.Len(t, r.q.Jobs(), 1, "수가 같아지면 실행한다")
 }
 
 func TestWaitablePlanProblemsKeepPlanAndBlock(t *testing.T) {
