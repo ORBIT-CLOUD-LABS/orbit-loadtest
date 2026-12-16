@@ -66,8 +66,10 @@ type Scheduler struct {
 	Notify func(ctx context.Context, msg string) error
 	Now    func() time.Time
 
-	dir  string
-	mu   sync.Mutex
+	dir string
+	// rest·poll은 시험에서 휴지·확인 간격을 줄일 때 쓴다. 0이면 Config 값이다.
+	rest, poll time.Duration
+	mu         sync.Mutex
 	st   State
 	wake chan struct{}
 }
@@ -210,7 +212,7 @@ func (s *Scheduler) HoldStanding(ctx context.Context, reason string, untilPlan b
 
 // Run은 ctx가 끝날 때까지 일정을 돈다.
 func (s *Scheduler) Run(ctx context.Context) {
-	t := time.NewTicker(s.Config.Poll())
+	t := time.NewTicker(s.pollFor())
 	defer t.Stop()
 	for {
 		s.step(ctx)
