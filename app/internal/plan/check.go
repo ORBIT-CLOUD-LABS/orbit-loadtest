@@ -39,7 +39,7 @@ type State interface {
 	OpenCampaigns(ctx context.Context) ([]string, error)
 	// CurrentVersions는 묶음 안 대상 차량의 지금 버전(서로 다른 값)이다.
 	CurrentVersions(ctx context.Context, fleet string, t Target) ([]string, error)
-	// ServerTargetCount는 서버에 등록된 대상 차량 수다(서버 대상 차량 수 조회 API).
+	// ServerTargetCount는 서버에 등록된 대상 차량 수다(서버 대상 차량 수 조회 API). t.Models는 비어 있지 않다.
 	ServerTargetCount(ctx context.Context, t Target) (int, error)
 	// IOTargetCount는 io에 켜진 대상 차량 수다.
 	IOTargetCount(ctx context.Context, fleet string, t Target) (int, error)
@@ -371,10 +371,19 @@ func (c Checker) checkCluster(ctx context.Context, p *problems) {
 }
 
 // checkCanary는 서버에 등록된 대상 차량 수와 io에 켜진 대상 차량 수가 같은지 본다.
-// 다르면 단계 비율이 io 차량 기준과 어긋나 단계 진행을 판정할 수 없다.
+// 다르면 단계 비율이 io 차량 기준과 어긋나 단계 진행을 판정할 수 없다. 서버는 차종을 하나씩 세므로 차종이
+// 비었으면(묶음 전체) 시나리오가 캠페인을 등록할 때처럼 묶음의 차종으로 채워 묻는다.
 func (c Checker) checkCanary(ctx context.Context, run *Run, p *problems) {
 	t := run.Plan.Scenario.Target
-	server, err := c.State.ServerTargetCount(ctx, t)
+	serverTarget := t
+	if len(t.Models) == 0 {
+		if it, ok := c.Catalog.Find(run.Fleet); ok && it.Fleet != nil {
+			for _, m := range it.Fleet.Models {
+				serverTarget.Models = append(serverTarget.Models, m.Model)
+			}
+		}
+	}
+	server, err := c.State.ServerTargetCount(ctx, serverTarget)
 	if err != nil {
 		p.failed(CheckCanaryCount, "서버의 대상 차량 수", err)
 		return

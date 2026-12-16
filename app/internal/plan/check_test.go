@@ -20,6 +20,8 @@ type fakeState struct {
 	versions   []string
 	server, io int
 	serverErr  error
+	// serverTarget은 서버 대상 차량 수를 물은 조건이다.
+	serverTarget Target
 }
 
 func (f *fakeState) Unsettled(context.Context) (string, error)       { return f.unsettled, nil }
@@ -27,7 +29,8 @@ func (f *fakeState) OpenCampaigns(context.Context) ([]string, error) { return f.
 func (f *fakeState) CurrentVersions(context.Context, string, Target) ([]string, error) {
 	return f.versions, nil
 }
-func (f *fakeState) ServerTargetCount(context.Context, Target) (int, error) {
+func (f *fakeState) ServerTargetCount(_ context.Context, t Target) (int, error) {
+	f.serverTarget = t
 	return f.server, f.serverErr
 }
 func (f *fakeState) IOTargetCount(context.Context, string, Target) (int, error) { return f.io, nil }
@@ -219,6 +222,15 @@ func TestCanaryCountIsCheckedOnlyForCanary(t *testing.T) {
 	require.True(t, res.OK(), res.Problems)
 	assert.Equal(t, "fleet-five-models", res.Run.Fleet, "전체 일괄 배포는 차종 5개 묶음을 쓴다")
 	assert.Equal(t, 800, res.Run.TargetVehicles)
+}
+
+func TestCanaryServerCountAsksFleetModelsWhenTargetHasNone(t *testing.T) {
+	f := newFixture(t, true)
+	f.sub.Plan.Scenario.Target.Models = nil
+	require.True(t, f.check().OK())
+	assert.Equal(t, []string{"PORTER"}, f.state.serverTarget.Models, "묶음의 차종으로 채워 묻는다")
+	assert.Equal(t, []string{"HW1"}, f.state.serverTarget.HWVersions)
+	assert.Nil(t, f.sub.Plan.Scenario.Target.Models, "계획 자체는 바꾸지 않는다")
 }
 
 func TestConsecutiveLimitSkipsHumanPlans(t *testing.T) {
