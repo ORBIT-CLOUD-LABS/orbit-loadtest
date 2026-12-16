@@ -371,6 +371,16 @@
     <section id="tab-faults" class="tab">
       <div class="cols">
         <div class="col-main">
+          <div class="card infra-box">
+            <div class="card-head"><h3>인프라</h3><span class="spacer"></span><button id="infra-status" class="link">지금 장애 확인</button></div>
+            <p class="muted small">io를 거쳐 astra의 장애 스크립트를 부릅니다. 목록에 있는 대상만 고를 수 있고, 한 번에 장애 하나만 넣습니다. 넣으면 Grafana 핀을 남기고 길이가 지나면 되돌립니다.</p>
+            <div class="grid">
+              <label>종류 <select id="infra-kind"></select></label>
+              <label>대상 <select id="infra-target"></select></label>
+              <label>길이 (초) <input id="infra-duration" type="number" min="1" max="3600" value="60"></label>
+            </div>
+            <div class="row"><button id="infra-apply" class="danger-fill">넣기</button><button id="infra-recover">되돌리기</button></div>
+          </div>
           <div class="card fault-target">
             <div class="card-head"><h3>대상</h3><span class="target-line">→ <b id="fault-target-count">0</b>대 <span id="fault-none" class="badge warn">대상 없음</span></span></div>
             <label class="radio"><input type="radio" name="fault-target" value="selected" checked> 차량 화면에서 고른 차량 <b id="fault-count">0</b>대</label>
@@ -460,6 +470,12 @@
               <span id="sshkey-state" class="badge"></span>
               <span></span>
               <button type="button" id="sshkey-register">io에 등록</button>
+            </div>
+            <div class="set-row token">
+              <span><b>실행 서버 사용</b><small>시나리오 실행·조작과 지연·손실 장애를 io 실행 서버에 맡김 · 끄면 앱 안에서 실행</small></span>
+              <span id="run-server-state" class="badge"></span>
+              <span></span>
+              <label class="switch"><input type="checkbox" id="use-run-server"><i></i></label>
             </div>
           </div>
           <div class="card">
@@ -620,6 +636,7 @@
 
       <h2>장애 주입</h2>
       <p>대상은 차량 화면에서 고른 차량, 묶음에서 무작위 비율, 묶음에서 특정 상태(예: DOWNLOADING)인 차량 가운데 고릅니다. 자동 풀기 시간을 넣으면 io에서 스스로 풀어 앱을 닫아도 됩니다. <b>시나리오</b>는 대상과 장애를 묶어 둔 것으로 한 번에 겁니다.</p>
+      <p><b>인프라</b> 카드는 fw · rp 쌍, 클러스터 노드, orbit-server · Edge · Traefik 파드에 장애를 넣습니다. io가 전용 키로 astra의 장애 스크립트를 부르므로 io에 인프라 장애 키가 설치돼 있어야 합니다. 넣기 전 확인 창에 영향 범위가 보이고, 넣으면 Grafana 핀이 남으며, 길이가 지나면 복구 짝을 부릅니다. 기다리는 동안 앱을 닫으면 복구가 불리지 않으니 <b>지금 장애 확인</b>과 <b>되돌리기</b>로 풉니다.</p>
       <p><b>설치 중 장애</b>는 대상 가운데 누르는 순간 설치 중(INSTALLING)인 차량에만 겁니다. 차량을 띄울 때 고급 설정의 <b>설치 시간</b>을 넣어야 설치 중인 차량이 잡힙니다(에이전트 1.4.0부터, 낮은 버전은 무시). <b>전원 차단</b>은 그 차량을 강제로 끄고 정한 초 뒤 다시 켜서 설치를 이어 가는지 봅니다. <b>파일 손상 후 재부팅</b>은 끈 상태에서 받아 둔 펌웨어 파일 가운데 16바이트를 바꾸고 다시 켜서 HASH_MISMATCH로 막히는지 봅니다. 받는 중인 파일은 다시 켜면 처음부터 다시 받으므로 손상이 결과에 닿지 않아 건너뜁니다.</p>
       <p><b>설치 검증 실패</b>는 대기 중인 차량에 '펌웨어를 다 받고 설치하던 중 꺼진' 상태를 만들고 다시 켭니다. 차량은 켜면서 받은 파일을 다시 확인해 <b>서명 불일치</b>·<b>모르는 키</b>는 SIGNATURE_INVALID, <b>해시 불일치</b>는 HASH_MISMATCH로 고른 캠페인에 실패를 보고합니다. 서버는 펌웨어를 등록할 때 서명을 확인하므로 이 방법으로만 일으킬 수 있습니다. 캠페인은 결과가 들어갈 실제 캠페인을 고릅니다. 서명이 거부된 캠페인은 차량이 다시 받지 않으니, 다시 시험하려면 <b>상태 지우기</b>로 돌립니다.</p>
 

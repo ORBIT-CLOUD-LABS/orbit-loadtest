@@ -1,0 +1,5 @@
+{
+  "action": "recovery.service-start",
+  "target": "rp-cdn-2:nginx",
+  "reason": "rp-cdn-2 nginx가 멈춘 채로 남아 CDN 요청이 rp-cdn-1로만 간다. 자동 복구 기록이 없다"
+}

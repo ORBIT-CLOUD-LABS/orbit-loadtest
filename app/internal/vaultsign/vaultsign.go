@@ -5,6 +5,8 @@
 // ~/.orbit/vault-token이 살아 있으면 그걸 쓰고, 아니면 키체인의 GitHub PAT
 // (orbit-github-pat)로 GitHub 로그인한 뒤 새 토큰을 같은 파일에 둔다. 그래서
 // orbit-ssh-setup.sh를 한 번 돌린 Mac이면 따로 설정할 것이 없다.
+//
+// 사람이 없는 io 실행 서버는 Client.AppRole로 서명 전용 AppRole에 로그인한다(approle.go).
 package vaultsign
 
 import (
@@ -75,9 +77,14 @@ type Client struct {
 	CACert    string                 // 내부 CA 파일 (~/.orbit/vault-ca.crt)
 	TokenFile string                 // ~/.orbit/vault-token
 	PAT       func() (string, error) // GitHub PAT. 없으면 빈 문자열
+	// AppRole이 있으면 사람 로그인(TokenFile·PAT) 대신 AppRole로 로그인한다(approle.go).
+	AppRole *AppRole
 
 	http  *http.Client
 	token string
+	// expires는 AppRole 토큰이 끝나는 때다. 사람 로그인 토큰은 0으로 두고 다시 확인하지 않는다.
+	expires time.Time
+	now     func() time.Time
 }
 
 // OrbitDir는 orbit-ssh-setup.sh가 쓰는 폴더(~/.orbit)다.
@@ -165,7 +172,11 @@ func (c *Client) call(ctx context.Context, method, path, token string, body, out
 }
 
 // login은 저장된 토큰을 확인하고, 없거나 1분 안에 끝나면 GitHub PAT로 새로 받는다.
+// AppRole이 있으면 그쪽으로 로그인한다.
 func (c *Client) login(ctx context.Context) (string, error) {
+	if c.AppRole != nil {
+		return c.appRoleLogin(ctx)
+	}
 	if c.token != "" {
 		return c.token, nil
 	}
@@ -183,7 +194,7 @@ func (c *Client) login(ctx context.Context) (string, error) {
 			err := c.call(ctx, http.MethodGet, "auth/token/lookup-self", tok, nil, &r)
 			var ae *apiError
 			switch {
-			case err == nil && r.Data.TTL > 60:
+			case err == nil && time.Duration(r.Data.TTL)*time.Second > renewBefore:
 				c.token = tok
 				return tok, nil
 			case err != nil && !errors.As(err, &ae):
@@ -235,6 +246,9 @@ func (c *Client) Sign(ctx context.Context, payload []byte) (Signature, error) {
 	if err := c.call(ctx, http.MethodPost, Mount+"/sign/"+Key, tok, in, &r); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Status == http.StatusForbidden {
+			if c.AppRole != nil {
+				return Signature{}, fmt.Errorf("펌웨어 서명 권한이 없다(AppRole의 firmware-sign 정책, 로그인 허용 주소 확인): %w", err)
+			}
 			return Signature{}, fmt.Errorf("펌웨어 서명 권한이 없다(GitHub orbit 팀의 firmware-sign 정책): %w", err)
 		}
 		return Signature{}, err

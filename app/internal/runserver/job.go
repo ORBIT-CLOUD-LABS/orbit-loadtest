@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
@@ -24,6 +25,8 @@ type ScenarioJob struct {
 	// File은 시나리오 파일 이름이다. 보고서 제목과 앱의 실행 목록에 쓴다.
 	File     string            `json:"file,omitempty"`
 	Scenario scenario.Scenario `json:"scenario"`
+	// Auto가 있으면 자동 회차다. 서버가 차량 버전에 맞춰 펌웨어를 만들어 등록하고, 끝나면 회차를 정리한다(round.go).
+	Auto *AutoRound `json:"auto,omitempty"`
 }
 
 // ScenarioExecutor는 큐의 시나리오 작업을 돌리는 runqueue.Executor다. 시나리오를 시작해 끝날 때까지
@@ -36,6 +39,8 @@ type ScenarioExecutor struct {
 	Reports *Reporter
 	// Every는 진행을 읽는 주기다. 0이면 ScenarioTick이다.
 	Every time.Duration
+	// Rounds는 자동 회차(ScenarioJob.Auto)의 준비·정리다. nil이면 자동 회차 작업은 실패한다.
+	Rounds *Rounds
 
 	mu  sync.Mutex
 	cur *scenario.Runner
@@ -62,6 +67,11 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 		}
 	}
 
+	round, err := e.round(ctx, run, &job)
+	if err != nil {
+		return err
+	}
+
 	d := e.Deps
 	d.Save = func(s scenario.State) error { return run.SaveState(s) }
 	d.Log = func(l scenario.LogEntry) { run.Log(l.At, l.Text) }
@@ -75,18 +85,27 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 		err := r.Start(sctx, job.File, job.Scenario)
 		cancel()
 		if err != nil {
-			return err
+			return errors.Join(err, e.finishRound(ctx, run, round, r))
 		}
 	}
 	if err := e.wait(ctx, r); err != nil {
 		return err
 	}
-	ended := run.Job
-	if errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
-		// 보고서·알림에 취소된 회차임을 적는다. 큐는 Execute가 돌아온 뒤에 canceled로 바꾼다.
-		ended.Status = runqueue.StatusCanceled
+	if round != nil {
+		return e.finishRound(ctx, run, round, r)
 	}
-	return e.writeReport(context.WithoutCancel(ctx), run, ended, r.State())
+	_, err = e.writeReport(context.WithoutCancel(ctx), run, endedJob(ctx, run), r.State())
+	return err
+}
+
+// endedJob은 보고서에 넘기는 작업이다. 취소된 회차면 보고서·알림에 그렇게 적도록 상태를 canceled로 둔다.
+// 큐는 Execute가 돌아온 뒤에 canceled로 바꾸므로 ctx(Execute가 받은 것)의 취소 이유로 정한다.
+func endedJob(ctx context.Context, run *runqueue.Run) runqueue.Job {
+	j := run.Job
+	if errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
+		j.Status = runqueue.StatusCanceled
+	}
+	return j
 }
 
 // wait는 시나리오가 끝날 때까지 진행을 읽는다. 취소되면 캠페인을 끄고(Stop) 돌아오고,
@@ -120,7 +139,8 @@ func (e *ScenarioExecutor) wait(ctx context.Context, r *scenario.Runner) error {
 	return nil
 }
 
-func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, job runqueue.Job, st scenario.State) error {
+// writeReport는 보고서를 남기고 판정을 알린다. 돌려준 보고서는 자동 회차 정리의 유실 집계 단계가 쓴다.
+func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, job runqueue.Job, st scenario.State) (runreport.Report, error) {
 	rctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
 	now := time.Now
@@ -129,7 +149,7 @@ func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, j
 	}
 	rep, err := e.Reports.Write(rctx, job, st, now(), run.WriteFile)
 	if err != nil {
-		return fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)
+		return rep, fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)
 	}
 	run.Logf("보고서 저장 · 판정 %s", rep.Verdict.Outcome)
 	// 알림이 실패해도 보고서는 남았으므로 작업은 실패로 만들지 않는다.
@@ -138,7 +158,7 @@ func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, j
 	if err := e.Reports.Send(nctx, rep); err != nil {
 		run.Logf("판정 알림 실패: %v", err)
 	}
-	return nil
+	return rep, nil
 }
 
 func (e *ScenarioExecutor) setCurrent(r *scenario.Runner) {

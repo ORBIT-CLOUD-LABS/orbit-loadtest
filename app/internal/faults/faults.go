@@ -1,11 +1,13 @@
-// Package faults는 고른 차량에만 장애를 건다. 차량마다 네트워크 공간이 따로라
-// 다른 차량에는 영향이 없다.
+// Package faults는 장애를 건다. 차량 장애는 고른 차량에만 걸린다(차량마다 네트워크
+// 공간이 따로라 다른 차량에는 영향이 없다). 인프라 장애(infra.go)는 io를 거쳐 astra의
+// 장애 스크립트를 부른다.
 package faults
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
 )
@@ -14,6 +16,8 @@ import (
 type Injector struct {
 	Runner   remote.Runner
 	Netshoot string
+	// Wait는 인프라 장애 길이를 기다린다. 비어 있으면 실제로 기다린다(시험에서 바꾼다).
+	Wait func(ctx context.Context, d time.Duration) error
 }
 
 // Netem은 지연(ms), 손실(%), 대역 제한(kbit/s)을 건다. 모두 0이면 오류다.
