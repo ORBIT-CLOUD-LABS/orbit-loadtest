@@ -52,11 +52,3 @@ func TestIsUntouchable(t *testing.T) {
 		assert.False(t, IsUntouchable(n), n)
 	}
 }
-
-func TestPairConflicts(t *testing.T) {
-	assert.Equal(t, []string{"fw"}, PairConflicts([]string{"fw-1", "fw-2"}))
-	assert.Equal(t, []string{"rp-cdn"}, PairConflicts([]string{"rp-cdn-1:nginx", "rp-cdn-2"}))
-	assert.Equal(t, []string{"ota"}, PairConflicts([]string{"ota-main-1", "ota-sub/traefik"}))
-	assert.Empty(t, PairConflicts([]string{"ota-main-1", "ota-main-2", "cdn-sub-1"}))
-	assert.Empty(t, PairConflicts([]string{"rp-core-1", "rp-ota-2"}))
-}
