@@ -157,10 +157,11 @@ Claude(또는 사람)가 고른 한 회차를 적는 계획 파일과 실행 전
 - **신규 항목**: 계획이 `신규` 항목을 쓰면 대상 차량 수와 장애 길이·차량 수를 `TrialConfig` 상한으로 줄인 `Run`(`Trial`, `TrialItems`)을 돌려준다. 끝나면 `catalog.RecordTrial`로 상태를 남긴다.
 - 대상 차량 수 상한, 안전 한도, 연속 상한, 신규 줄이기 값은 설정값(`plan.Config`)이다.
 - 서버의 대상 차량 수 조회 API가 아직 없다(orbit-server#277). 그때까지 `State.ServerTargetCount`가 오류를 돌려주면 카나리 단계 배포 계획은 걸린다.
+- **실행**: 실행 서버 일정(`internal/schedule`, [io-setup](../docs/io-setup.md#일정))이 계획 폴더를 읽어 돌린다. 시나리오는 항목별 틀(`scenarioDir/<항목 ID>.scenario`)에 대상 조건(차종·HW 버전·지역·공장), 간격(일정 부하), 단계 값(`phases`는 틀 앞에서부터 그만큼, `overlapPercent`)을 넣어 만들고, 목표 버전은 자동 회차가 차량의 지금 버전에서 다시 정한다. 신규 실행으로 대상 차량 수를 줄이면 차종마다 HW 버전·공장 조합 하나씩만 골라 줄인 수 안에 맞춘다. 대상 버전 조건(`currentVersionMin`·`Max`)은 캠페인 대상 조건에 넣을 수 없어 아직 거부한다. 잔잔함·대상 차량 수·지금 버전은 `settle.Checker`가 io·OTA 서버·Prometheus로 채운다.
 
 ## 상시 시험 복구 (`internal/recovery`)
 
-회차가 끝난 뒤 정한 시간(10분, `recovery.Config.Wait`) 안에 잔잔해지지 않으면 자동 복구가 실패한 것으로 보고, Claude가 복구 목록에서 고른 복구를 검사해 실행한다. 실행 서버(#105)가 회차 끝에 `recovery.Runner.Run`을 부른다.
+회차가 끝난 뒤 정한 시간(10분, `recovery.Config.Wait`) 안에 잔잔해지지 않으면 자동 복구가 실패한 것으로 보고, Claude가 복구 목록에서 고른 복구를 검사해 실행한다. 실행 서버 일정이 상시 시험 회차의 정리 휴지 단계에서 `recovery.Runner.Run`을 부른다(기다리는 시간은 일정 휴지 `restMinutes`). 복구를 고를 Claude 호출(#108)이 연결되기 전에는 요청을 받지 못한 것으로 보고 상시 시험을 멈춘다.
 
 - **복구 목록**: `recovery.List()`. 장애 부품의 복구 짝(`catalog` 복구 부품: VM 켜기, NIC 잇기, 서비스 다시 시작, 새 파드 준비 기다리기, Deployment 개수 되돌리기, netem 지우기, 차량 다시 켜기)과 캠페인 비활성이다. 사람만 코드로 더하고 Claude의 목록 추가 요청으로는 바뀌지 않는다.
 - **실행 조건**: 인프라 복구는 이번 회차에 넣은 인프라 장애의 복구 짝이고 대상도 그 장애의 대상일 때, 차량 복구는 이번 회차 차량 장애의 복구 짝일 때(대상 없음), 캠페인 비활성은 남은 활성·일시 중지 캠페인에만 실행한다. 조건이 맞는 복구(`recovery.Candidates`)가 없으면 Claude를 부르지 않고 일정을 멈춘다.

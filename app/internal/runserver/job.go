@@ -27,6 +27,11 @@ type ScenarioJob struct {
 	Scenario scenario.Scenario `json:"scenario"`
 	// Auto가 있으면 자동 회차다. 서버가 차량 버전에 맞춰 펌웨어를 만들어 등록하고, 끝나면 회차를 정리한다(round.go).
 	Auto *AutoRound `json:"auto,omitempty"`
+	// TimeoutMinutes가 0보다 크면 회차 제한 시간이다. 작업 시작에서 이만큼 지나도 시나리오가 끝나지 않으면
+	// 캠페인을 비활성으로 바꾸고 회차를 끝낸다(자동 회차면 정리 순서대로 이어 감). 일정(#105)이 채운다.
+	TimeoutMinutes int `json:"timeoutMinutes,omitempty"`
+	// Fault는 회차에 넣을 장애 하나다. 넣기와 자동 복구는 ScenarioExecutor.Faults가 한다(round_fault.go).
+	Fault *RoundFault `json:"fault,omitempty"`
 }
 
 // ScenarioExecutor는 큐의 시나리오 작업을 돌리는 runqueue.Executor다. 시나리오를 시작해 끝날 때까지
@@ -41,6 +46,8 @@ type ScenarioExecutor struct {
 	Every time.Duration
 	// Rounds는 자동 회차(ScenarioJob.Auto)의 준비·정리다. nil이면 자동 회차 작업은 실패한다.
 	Rounds *Rounds
+	// Faults는 회차에 장애를 넣고 자동으로 되돌린다. nil이면 장애가 있는 작업은 시작하지 않는다.
+	Faults RoundFaults
 
 	mu  sync.Mutex
 	cur *scenario.Runner
@@ -54,6 +61,9 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	var job ScenarioJob
 	if err := json.Unmarshal(run.Job.Payload, &job); err != nil {
 		return fmt.Errorf("작업 내용 읽기 실패: %w", err)
+	}
+	if job.Fault != nil && e.Faults == nil {
+		return ErrNoFaults
 	}
 	var saved scenario.State
 	if run.Resumed {
@@ -88,14 +98,17 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 			return errors.Join(err, e.finishRound(ctx, run, round, r))
 		}
 	}
-	if err := e.wait(ctx, r); err != nil {
-		return err
+	stopFault := e.startFault(ctx, run, job.Fault, r)
+	if err := e.wait(ctx, run, r, job.TimeoutMinutes); err != nil {
+		return errors.Join(err, stopFault())
 	}
+	// 되돌리지 못한 장애가 있어도 보고서와 정리는 남기고, 작업은 실패로 끝내 일정이 다음 회차를 넣지 않게 한다.
+	faultErr := stopFault()
 	if round != nil {
-		return e.finishRound(ctx, run, round, r)
+		return errors.Join(faultErr, e.finishRound(ctx, run, round, r))
 	}
 	_, err = e.writeReport(context.WithoutCancel(ctx), run, endedJob(ctx, run), r.State())
-	return err
+	return errors.Join(faultErr, err)
 }
 
 // endedJob은 보고서에 넘기는 작업이다. 취소된 회차면 보고서·알림에 그렇게 적도록 상태를 canceled로 둔다.
@@ -108,27 +121,41 @@ func endedJob(ctx context.Context, run *runqueue.Run) runqueue.Job {
 	return j
 }
 
-// wait는 시나리오가 끝날 때까지 진행을 읽는다. 취소되면 캠페인을 끄고(Stop) 돌아오고,
-// 서버가 꺼지면 그대로 돌아온다(다시 뜨면 이어 감).
-func (e *ScenarioExecutor) wait(ctx context.Context, r *scenario.Runner) error {
+// wait는 시나리오가 끝날 때까지 진행을 읽는다. 취소되거나 회차 제한 시간(timeoutMinutes, 작업 시작부터)이
+// 지나면 캠페인을 끄고(Stop) 돌아오고, 서버가 꺼지면 그대로 돌아온다(다시 뜨면 이어 감).
+func (e *ScenarioExecutor) wait(ctx context.Context, run *runqueue.Run, r *scenario.Runner, timeoutMinutes int) error {
 	every := e.Every
 	if every <= 0 {
 		every = ScenarioTick
 	}
 	t := time.NewTicker(every)
 	defer t.Stop()
+	var timeout <-chan time.Time
+	if timeoutMinutes > 0 {
+		// 서버가 다시 떠 이어 가도 처음 시작에서 센다.
+		left := run.Job.StartedAt.Add(time.Duration(timeoutMinutes) * time.Minute).Sub(e.now())
+		tm := time.NewTimer(max(left, 0))
+		defer tm.Stop()
+		timeout = tm.C
+	}
+	stop := func() error {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+		defer cancel()
+		if err := r.Stop(sctx); err != nil && !errors.Is(err, scenario.ErrNotRunning) {
+			return fmt.Errorf("캠페인 끄기 실패: %w", err)
+		}
+		return nil
+	}
 	for r.State().Running {
 		select {
 		case <-ctx.Done():
 			if !errors.Is(context.Cause(ctx), runqueue.ErrCanceled) {
 				return ctx.Err()
 			}
-			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
-			defer cancel()
-			if err := r.Stop(sctx); err != nil && !errors.Is(err, scenario.ErrNotRunning) {
-				return fmt.Errorf("캠페인 끄기 실패: %w", err)
-			}
-			return nil
+			return stop()
+		case <-timeout:
+			run.Logf("회차 제한 시간 %d분이 지나 캠페인을 비활성으로 바꾸고 회차를 끝냄", timeoutMinutes)
+			return stop()
 		case <-t.C:
 			// 다음 단계 캠페인 등록 도중 끊기지 않게 취소·종료와 떼어 둔다(Start와 같은 이유).
 			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tickTimeout)
@@ -143,11 +170,7 @@ func (e *ScenarioExecutor) wait(ctx context.Context, r *scenario.Runner) error {
 func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, job runqueue.Job, st scenario.State) (runreport.Report, error) {
 	rctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
-	now := time.Now
-	if e.Deps.Now != nil {
-		now = e.Deps.Now
-	}
-	rep, err := e.Reports.Write(rctx, job, st, now(), run.WriteFile)
+	rep, err := e.Reports.Write(rctx, job, st, e.now(), run.WriteFile)
 	if err != nil {
 		return rep, fmt.Errorf("시나리오는 끝났지만 보고서를 만들지 못했습니다: %w", err)
 	}
@@ -159,6 +182,13 @@ func (e *ScenarioExecutor) writeReport(ctx context.Context, run *runqueue.Run, j
 		run.Logf("판정 알림 실패: %v", err)
 	}
 	return rep, nil
+}
+
+func (e *ScenarioExecutor) now() time.Time {
+	if e.Deps.Now != nil {
+		return e.Deps.Now()
+	}
+	return time.Now()
 }
 
 func (e *ScenarioExecutor) setCurrent(r *scenario.Runner) {

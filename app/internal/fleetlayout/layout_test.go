@@ -101,6 +101,22 @@ func TestSpecsRejectNonIntegerPercent(t *testing.T) {
 	assert.ErrorContains(t, err, "정수 비율이 아닙니다")
 }
 
+func TestFleetOfMatchesTitleAndNumberOnly(t *testing.T) {
+	l, _ := load(t)
+	for batch, want := range map[string]string{
+		"1216-1-Porter1":     "fleet-porter",
+		"1216-3-FiveModels2": "fleet-five-models",
+		"1216-2-Porter":      "",
+		"1216-2-PorterX1":    "",
+		"1216-2-manual":      "",
+		"Porter1":            "",
+	} {
+		got, ok := l.FleetOf(batch)
+		assert.Equal(t, want, got, batch)
+		assert.Equal(t, want != "", ok, batch)
+	}
+}
+
 func TestParseRejectsUnknownFields(t *testing.T) {
 	_, err := Parse(strings.NewReader(`{"version":1,"fleets":[],"extra":1}`))
 	assert.Error(t, err)

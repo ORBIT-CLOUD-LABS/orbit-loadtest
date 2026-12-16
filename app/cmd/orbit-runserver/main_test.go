@@ -7,6 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/remote"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/schedule"
 )
 
 func TestCheckLoopback(t *testing.T) {
@@ -33,6 +38,34 @@ func TestParseFlags(t *testing.T) {
 	assert.ErrorContains(t, err, "-ota-token-file")
 	_, err = parseFlags([]string{"-ota-token-file", "t", "-listen", "0.0.0.0:8740"})
 	assert.ErrorContains(t, err, "로컬 주소")
+}
+
+func TestNewSchedulerWithoutFileCannotBeEnabled(t *testing.T) {
+	s, err := newScheduler("", t.TempDir(), scheduleDeps{})
+	require.NoError(t, err)
+	assert.ErrorIs(t, s.Enable(true, false), schedule.ErrNoConfig)
+	assert.False(t, s.Status().CanBaseline)
+}
+
+func TestNewSchedulerReadsConfigAndLayout(t *testing.T) {
+	dir := t.TempDir()
+	layout, err := filepath.Abs("../../internal/fleetlayout/testdata/layout.json")
+	require.NoError(t, err)
+	cfg := `{"roundTimeoutMinutes": 180, "stopFile": "` + filepath.Join(dir, "STOP") + `", "fleetSwitchMinutes": 30,
+		"layoutFile": "` + layout + `", "limits": {"values": {}, "campaignsAtOnce": 4},
+		"standing": {"humanDir": "` + dir + `/human", "claudeDir": "` + dir + `/claude", "scenarioDir": "` + dir + `"}}`
+	path := filepath.Join(dir, "schedule.json")
+	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+
+	deps := scheduleDeps{cfg: runserver.Config{OTAAdminToken: "t"}, fleet: &fleet.Manager{}, runner: remote.Local{}}
+	s, err := newScheduler(path, dir, deps)
+	require.NoError(t, err)
+	assert.True(t, s.Status().CanStanding)
+	require.NoError(t, s.Enable(false, true))
+	assert.True(t, s.Status().Standing)
+
+	_, err = newScheduler(path, dir, scheduleDeps{fleet: &fleet.Manager{}})
+	assert.ErrorIs(t, err, runserver.ErrNoOTAToken)
 }
 
 func TestReadSecret(t *testing.T) {

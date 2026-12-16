@@ -378,8 +378,8 @@ func online(vs []fleet.VehicleStatus) []fleet.VehicleStatus {
 	return out
 }
 
-// countUpdating은 펌웨어를 받거나 설치하는 중인 차량 수다.
-func countUpdating(vs []fleet.VehicleStatus) int {
+// CountUpdating은 펌웨어를 받거나 설치하는 중인 차량 수다. 켜진 차량만 넘긴다.
+func CountUpdating(vs []fleet.VehicleStatus) int {
 	n := 0
 	for _, v := range vs {
 		if v.Status == "DOWNLOADING" || v.Status == "INSTALLING" {
@@ -432,7 +432,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	vs := vehiclesOf(s, snap)
 	on := online(vs)
 	off := len(vs) - len(on)
-	updating := countUpdating(on)
+	updating := CountUpdating(on)
 	timeout := time.Duration(s.PhaseTimeoutMinutes) * time.Minute
 
 	cur := -1

@@ -55,6 +55,7 @@ type options struct {
 	images           fleet.Images
 	criteriaFile     string
 	discordFile      string
+	scheduleFile     string
 	faultHost        string
 	faultKeyFile     string
 	showVersion      bool
@@ -82,6 +83,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.images.Netshoot, "netshoot-image", def.NetshootImage, "장애 주입(tc)에 쓰는 이미지")
 	fs.StringVar(&o.criteriaFile, "criteria-file", "", "합격 기준 파일(JSON). 비면 모든 항목이 기준 미정이라 판정 보류다")
 	fs.StringVar(&o.discordFile, "discord-webhook-file", "", "회차 판정 요약을 보낼 Discord 웹훅 URL 파일. 비면 보내지 않는다")
+	fs.StringVar(&o.scheduleFile, "schedule-file", "", "일정 설정 파일(JSON: 휴지, 회차 제한 시간, 중지 파일, 잔잔함 규칙, 안전 한도, 기준·상시 시험). 비면 일정을 켤 수 없다")
 	fs.StringVar(&o.faultHost, "fault-host", "", "io에서 닿는 astra 주소(인프라 장애 스크립트). 비면 인프라 장애를 받지 않는다")
 	fs.StringVar(&o.faultKeyFile, "fault-key-file", "", "astra 장애 스크립트 전용 개인키 파일. 비었거나 빈 파일이면 인프라 장애를 받지 않는다")
 	fs.BoolVar(&o.showVersion, "version", false, "버전을 찍고 끝낸다")
@@ -231,6 +233,7 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	deps := scheduleDeps{cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, infra: infra}
 	if infraOK {
 		fr := newFaultRun(cfg, injector, q, o.dataDir)
 		// 다시 떴으면 끝나지 않은 장애의 복구 타이머를 이어 간다.
@@ -238,7 +241,18 @@ func run() error {
 			return fmt.Errorf("인프라 장애 기록 열기: %w", err)
 		}
 		api.Infra, reports.Faults = fr, fr.Sheet
+		// 일정이 넣은 회차의 장애도 같은 자동 복구로 넣고 되돌린다. 작업이 큐에서 돌기 전에 연결한다.
+		executor.Faults = roundFaults{runs: fr}
+		deps.faults = fr
 	}
+	sched, err := newScheduler(o.scheduleFile, o.dataDir, deps)
+	if err != nil {
+		return fmt.Errorf("일정: %w", err)
+	}
+	if o.scheduleFile != "" {
+		rounds.Settle = sched.Settle
+	}
+	api.Schedule = sched
 	ln, err := net.Listen("tcp", o.listen)
 	if err != nil {
 		return err
@@ -248,8 +262,10 @@ func run() error {
 	go func() { served <- srv.Serve(ln) }()
 	queued := make(chan struct{})
 	go func() { q.Run(ctx); close(queued) }()
+	go sched.Run(ctx)
 	slog.Info("실행 서버 시작", "version", version, "listen", o.listen, "data", o.dataDir, "grafana_pins", grafanaToken != "",
-		"auto_round", rounds.Ready(), "criteria", o.criteriaFile, "discord", webhook != "", "infra_faults", infraOK)
+		"auto_round", rounds.Ready(), "criteria", o.criteriaFile, "discord", webhook != "", "infra_faults", infraOK,
+		"schedule", o.scheduleFile)
 
 	select {
 	case <-ctx.Done():

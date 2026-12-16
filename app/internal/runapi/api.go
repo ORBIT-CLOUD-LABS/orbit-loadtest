@@ -1,5 +1,6 @@
 // Package runapi는 io 실행 서버의 HTTP API다. 작업 큐(넣기·취소·상태·로그·보고서), 돌고 있는
-// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황, 장애 주입, 인프라 장애 자동 복구·기록지를 JSON으로 연다.
+// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황, 장애 주입, 인프라 장애 자동 복구·기록지,
+// 서버 안 일정(켜기·끄기·상태)을 JSON으로 연다.
 // 인증이 없으므로 io의 로컬 주소에만 열고, 바깥에서는 SSH 터널로 붙는다(cmd/orbit-runserver).
 package runapi
 
@@ -19,6 +20,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/schedule"
 )
 
 // maxBody는 요청 본문 상한이다. 시나리오 파일 하나면 충분하다.
@@ -61,8 +63,17 @@ type Server struct {
 	Faults  faults.Injector
 	// Infra가 nil이면 인프라 장애 요청에 503으로 답한다(장애 스크립트 키 없음).
 	Infra InfraFaults
+	// Schedule은 서버 안 일정이다. nil이면 일정 API는 503이다.
+	Schedule Schedule
 	// Version은 실행 서버 버전이다. 앱이 맞는 서버인지 볼 때 쓴다.
 	Version string
+}
+
+// Schedule은 서버 안 일정 켜기·끄기·상태다. *schedule.Scheduler가 채운다.
+type Schedule interface {
+	Status() schedule.Status
+	Enable(baseline, standing bool) error
+	Disable()
 }
 
 // Handler는 API 경로를 묶은 http.Handler다.
@@ -90,7 +101,56 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/fleet", s.fleetStatus)
 	mux.HandleFunc("POST /v1/faults", s.injectFault)
 	s.infraRoutes(mux)
+	mux.HandleFunc("GET /v1/schedule", s.scheduleStatus)
+	mux.HandleFunc("POST /v1/schedule/on", s.scheduleOn)
+	mux.HandleFunc("POST /v1/schedule/off", s.scheduleOff)
 	return mux
+}
+
+// ScheduleOnRequest는 일정 켜기 요청이다. 켤 갈래를 하나 이상 고른다. 이미 켜진 갈래는 그대로 둔다.
+type ScheduleOnRequest struct {
+	Baseline bool `json:"baseline"`
+	Standing bool `json:"standing"`
+}
+
+// errNoSchedule은 일정 없이 뜬 서버(시험 등)다.
+var errNoSchedule = errors.New("이 실행 서버에는 일정이 없습니다")
+
+func (s *Server) scheduleStatus(w http.ResponseWriter, _ *http.Request) {
+	if s.Schedule == nil {
+		writeError(w, http.StatusServiceUnavailable, errNoSchedule)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Schedule.Status())
+}
+
+func (s *Server) scheduleOn(w http.ResponseWriter, r *http.Request) {
+	if s.Schedule == nil {
+		writeError(w, http.StatusServiceUnavailable, errNoSchedule)
+		return
+	}
+	var req ScheduleOnRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if err := s.Schedule.Enable(req.Baseline, req.Standing); err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, schedule.ErrNoConfig) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Schedule.Status())
+}
+
+func (s *Server) scheduleOff(w http.ResponseWriter, _ *http.Request) {
+	if s.Schedule == nil {
+		writeError(w, http.StatusServiceUnavailable, errNoSchedule)
+		return
+	}
+	s.Schedule.Disable()
+	writeJSON(w, http.StatusOK, s.Schedule.Status())
 }
 
 // APIVersion은 이 API의 판 번호다. 요청·응답 모양을 앱이 못 읽게 바꾸면 올린다.

@@ -121,6 +121,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/vault-secret-id`, `/etc/orbit-loadtest/cdn-edge-token`, `/etc/orbit-loadtest/discord-webhook-url`, `/etc/orbit-loadtest/orbit-fault-key` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음, 인프라 장애 키는 빈 파일이면 인프라 장애를 받지 않음) |
 | Vault CA | `/etc/orbit-loadtest/vault-ca.crt` (0644, 공개 인증서) |
 | 합격 기준 | `/etc/orbit-loadtest/criteria.json` (`-criteria-file`로 넘김. 없으면 모든 항목이 기준 미정이라 판정 보류) |
+| 일정 | 설정 `/etc/orbit-loadtest/schedule.json`(`-schedule-file`로 넘김. 없으면 일정을 켤 수 없음), 상태 `/var/lib/orbit-runserver/schedule/state.json`, 아래 "일정" |
 
 회차가 끝나면(취소 포함, 취소한 회차는 제목에 `취소됨`을 붙인다) 작업 폴더에 아래 보고서를 남기고, 판정 요약(합격·불합격·판정 보류, 걸린 기준, 보고서 위치)을 Discord로 보낸다. 알림이 실패해도 보고서는 남고 작업 로그에 `판정 알림 실패`가 붙는다.
 
@@ -252,6 +253,8 @@ ssh -N -L 8740:127.0.0.1:8740 <계정>@io.orbit-labs.space
 | `POST /v1/infra-faults/retry`, `/dismiss` | 복구 실패한 장애의 복구 짝 다시 부르기, 손으로 되돌린 뒤 막힘 풀기 |
 | `GET /v1/infra-faults/sheet`, `/sheet.csv`, `/sheet.md` | 장애 기록지 전체(회차 밖에서 넣은 장애 포함). JSON, CSV, Markdown 표 |
 | `GET /v1/jobs/{id}/faults.csv`, `/faults.md` | 그 회차의 장애 기록지 |
+| `GET /v1/schedule` | 일정 상태: 켜진 갈래(`baseline`·`standing`), 다음 실행 시각(`nextRun`), 일정이 넣은 작업(`current`), 멈춘·막힌 이유(`held`·`blocked`), 중지 파일 여부 |
+| `POST /v1/schedule/on`, `/off` | 일정 켜기(본문 `{"baseline": true, "standing": true}`, 고른 갈래만 켬. 상시 시험을 켜면 멈춰 기다리던 것도 풂)·끄기(돌던 작업은 끝까지 돎) |
 
 ```bash
 jq -n --arg owner "$USER" --slurpfile s my.scenario '{owner: $owner, file: "my.scenario", scenario: $s[0]}' \
@@ -270,12 +273,41 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 1. 시나리오 대상 차종의 켜진 차량에서 대수와 지금 버전을 읽고, 가장 높은 버전의 패치 자리를 올려 단계(일정 부하는 버전 목록) 수만큼 다음 버전을 정한다. 시나리오에 적은 기준 버전·단계 버전은 쓰지 않는다.
 2. 차종×버전 펌웨어를 만들어 AppRole로 서명하고 등록한다. 같은 차종·버전이 이미 서버에 있으면 앞 회차가 남긴 것이라 회차를 시작하지 않는다.
 3. 캠페인 이름 끝에 RUN_ID를 붙여(`P1-<차종>-<버전>-<RUN_ID>`) 시나리오를 돌린다. 서버 펌웨어에는 이름 칸이 없어 회차 기록(`round.json`)으로 RUN_ID와 묶는다.
-4. 끝나면(취소 포함) 이 순서로 정리한다: 캠페인 비활성 → 휴지·잔잔함 확인(#105) → 보고서(판정 보고서·Discord 포함) → 유실 집계(#106, 보고서가 캠페인 통계 API로 유실을 재지 못했으면 여기서 멈추고 캠페인을 지우지 않는다) → io에 남은 차량을 시작 버전으로 되돌리기 → io에 없는 차량(지운 컨테이너)만 서버 차량 기록 지우기 → 그 회차 캠페인 삭제 → 그 회차 펌웨어 삭제 → Edge 캐시 확인.
+4. 끝나면(취소·회차 제한 시간 포함) 이 순서로 정리한다: 캠페인 비활성 → 휴지·잔잔함 확인(일정이 넣은 회차만, 아래 "일정") → 보고서(판정 보고서·Discord 포함) → 유실 집계(#106, 보고서가 캠페인 통계 API로 유실을 재지 못했으면 여기서 멈추고 캠페인을 지우지 않는다) → io에 남은 차량을 시작 버전으로 되돌리기 → io에 없는 차량(지운 컨테이너)만 서버 차량 기록 지우기 → 그 회차 캠페인 삭제 → 그 회차 펌웨어 삭제 → Edge 캐시 확인.
 5. Edge 캐시 확인은 지운 펌웨어 경로(`/firmware/<차종>/<버전>/firmware.bin`)가 서버 퍼지 목록에 실린 것을 본 뒤 Edge가 두 번 읽을 시간(15초)을 더 기다린다. Edge Pod는 캐시를 지웠는지 바깥에 알리지 않아 Pod마다 확인하지는 못한다.
 
 한 단계라도 실패하면 거기서 멈추고 `rounds/pending`이 남아 다음 자동 회차가 시작하지 않는다. 작업 로그에서 멈춘 단계를 보고 OTA 서버에 남은 그 RUN_ID의 캠페인·펌웨어를 정리한 뒤 `sudo rm /var/lib/orbit-runserver/rounds/pending`으로 푼다.
 
 시작 중(캠페인 등록 도중)에 서버가 죽어 실행 상태가 남지 않은 작업은 캠페인을 두 번 등록하지 않도록 이어 가지 않고 실패로 끝낸다. 그때는 OTA 서버에 그 작업의 캠페인이 남았는지 확인한다.
+
+#### 일정
+
+서버 안 일정을 켜 두면 사람 없이 자동 회차를 하나씩 큐에 넣는다. 갈래는 기준 시험(설정의 `baseline.rounds`를 차례로 돌고 처음부터 다시)과 상시 시험(계획 폴더의 계획 파일, `app/README.md` "상시 시험 계획")이고, 둘 다 켜면 번갈아 넣는다. 일정이 넣은 작업의 작업자는 `일정`이다. 큐에 다른 작업이 있으면 끝나기를 기다린다.
+
+회차를 넣기 전에 차례로 본다. 하나라도 걸리면 시작하지 않고 이유를 Discord로 알린다(같은 이유는 한 번).
+
+1. 중지 파일(`stopFile`)이 있으면 새 회차를 시작하지 않는다. 돌던 회차는 끝까지 마친다.
+2. 안전 한도(`limits`): 대상 차량 수(`vehicles`, 처리량), 장애 길이(`durationSec`), 펌웨어 크기(`firmwareSizeMb`), 동시 캠페인 수(`campaignsAtOnce`)와 계획이 쓰는 값(`phases` 등). 정하지 않은 한도도 넘은 것으로 본다. 넘은 기준 시험은 기준 시험을 끄고, 상시 계획은 `rejected/`로 옮긴다.
+3. 차량 묶음 전환: 시나리오가 쓰는 묶음(`fleetlayout` 구성 파일의 제목으로 io 묶음을 찾음)만 켜 둔다. 다른 묶음(구성으로 띄우지 않은 묶음 포함)을 먼저 끄고, 꺼진 것을 확인한 뒤 쓰는 묶음을 켠다(한 번도 띄우지 않았으면 구성대로 띄움). 2,000대가 모두 켜져 대기 상태(`IDLE`)가 될 때까지 `fleetSwitchMinutes` 기다리고, 안 되면 시작하지 않고 휴지만큼 뒤에 다시 본다. 같은 묶음이 이미 모두 대기 상태면 바꾸지 않는다.
+4. 앞 회차 잔잔함: 받는 중인 차량 0대, 잔잔함 규칙(`settle`, Prometheus 조회. 파드 수 최소 개수, VIP 제자리, DB 연결 평소 수준 등)이 모두 기준 안, 활성·일시 중지 캠페인 0개. 상시 계획은 이것을 포함한 실행 전 검사 9개(`plan.Checker`)를 본다. 기다리면 풀리는 검사(잔잔함, 남은 캠페인, 카나리 대상 차량 수)로만 걸린 계획은 두고 다시 보고, 그 밖의 이유로 걸린 계획은 `rejected/`로 옮긴다. 서버의 대상 차량 수 조회 API(orbit-server#277)가 없는 동안 카나리 계획은 기다려도 풀리지 않으므로 묶음을 켜기 전에 `rejected/`로 옮긴다.
+
+회차는 장애를 하나까지만 넣는다. 계획의 시각(시작에서 분, 또는 진행률 %)이 되면 인프라 장애 자동 복구(`/v1/infra-faults`와 같은 `faultrun`, 넣은 쪽 `일정 <RUN_ID>`)로 넣고, 길이가 지나 복구가 끝날 때까지 회차 정리를 기다린다. 서버가 다시 떠 회차를 이어 가도 같은 장애를 두 번 넣지 않는다. 복구에 실패하면 그 회차는 실패로 끝나 일정이 꺼지고, 막힘(`GET /v1/infra-faults`의 `blocked`)을 `retry`·`dismiss`로 풀기 전에는 일정을 다시 켜도 새 회차를 시작하지 않고 Discord로 알린다. 인프라 장애 키(`-fault-host`·`-fault-key-file`)가 없는 서버나 차량 장애 계획은 큐에 넣지 않고 `rejected/`로 옮긴다(직접 넣은 장애 작업은 실행기가 시작하지 않고 실패로 끝낸다). 회차가 제한 시간(`roundTimeoutMinutes`)을 넘으면 캠페인을 비활성으로 바꾸고 회차를 끝낸 뒤 정리 순서대로 이어 간다. 정리의 휴지 단계에서 `restMinutes`(기본 10분) 동안 쉬며 잔잔해지기를 기다리고, 시작·끝에 `[POINT] 휴지 시작 · <RUN_ID>`·`[POINT] 휴지 끝 · <RUN_ID>` 핀(태그 `pin:rest`)을 남긴다. 상시 시험 회차가 휴지 안에 잔잔해지지 않으면 복구 흐름(`app/README.md` "상시 시험 복구")을 탄다.
+
+회차 시작·끝·중단을 Discord로 알린다. 회차가 실패하거나 취소되면 일정을 모두 끈다(확인한 뒤 다시 켠다). 상시 시험은 Claude 분석 호출(#108)이 실패하거나 다음 계획 파일이 없으면 상시 시험만 멈추고 알린다. 계획 파일이 생기면 이어 가고, 기준 시험은 그대로 돈다. 복구 흐름이 사람을 부르면 상시 시험은 사람이 다시 켤 때까지 멈춘다. 돌린 계획은 `done/`으로 옮기고, 신규 항목을 쓴 회차가 끝나면 목록 파일(`catalogFile`)에 결과(`검증됨`·`사용 안 함`)를 남긴다.
+
+설정 파일은 잔잔함 기준·안전 한도 값이 정해지지 않아 저장소에 두지 않는다. 형식은 `app/internal/schedule/testdata/schedule.json`(값은 예시)이고, 모르는 필드는 거부한다. 서비스는 `/etc`에 쓰지 못하므로(`ProtectSystem=full`) 목록 파일·계획·중지 파일은 `/var/lib/orbit-runserver` 아래에 둔다.
+
+```bash
+sudo install -m 0644 schedule.json /etc/orbit-loadtest/schedule.json
+sudo install -m 0644 fleet-layout.json /etc/orbit-loadtest/fleet-layout.json     # layoutFile
+sudo install -d -o orbit-runserver -g orbit-runserver -m 0750 /var/lib/orbit-runserver/baseline /var/lib/orbit-runserver/plans
+# ORBIT_RUNSERVER_ARGS에 -schedule-file /etc/orbit-loadtest/schedule.json을 더한다
+sudo editor /etc/orbit-loadtest/runserver.env
+sudo systemctl restart orbit-runserver
+curl -sS -X POST -d '{"baseline": true}' 127.0.0.1:8740/v1/schedule/on
+```
+
+→ 기대: `실행 서버 시작` 줄에 `schedule=/etc/orbit-loadtest/schedule.json`이 나오고, `GET /v1/schedule`의 `nextRun`이 지금 시각이다. 멈추려면 `sudo -u orbit-runserver touch <stopFile>`(돌던 회차만 끝냄) 또는 `POST /v1/schedule/off`.
 
 ## 조회 래퍼 orbit-query (분석 계정)
 
