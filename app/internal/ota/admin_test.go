@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -144,25 +145,30 @@ func TestTargetVehicleCount(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrNoTargetCountAPI)
 }
 
-func TestTargetVehicleCountWithoutAPI(t *testing.T) {
+func TestTargetVehicleCountClassifiesFailures(t *testing.T) {
 	for name, tc := range map[string]struct {
 		status int
-		body   string
-		noAPI  bool
+		code   string
+		want   error // nil이면 기다리면 풀릴 수 있는 실패
 	}{
-		"경로 없음 404":               {http.StatusNotFound, `{"isSuccess":false,"code":"RESOURCE_NOT_FOUND","message":"없음"}`, true},
-		"v2.8.0 전 캠페인 상세로 읽은 400": {http.StatusBadRequest, `{"isSuccess":false,"code":"INVALID_INPUT","message":"잘못"}`, true},
-		"권한 없음 403":               {http.StatusForbidden, `{"isSuccess":false,"code":"FORBIDDEN","message":"안 됨"}`, false},
+		"경로 없음 404":               {http.StatusNotFound, "RESOURCE_NOT_FOUND", ErrNoTargetCountAPI},
+		"v2.8.0 전 캠페인 상세로 읽은 400": {http.StatusBadRequest, "INVALID_INPUT", ErrNoTargetCountAPI},
+		"권한 없음 403":               {http.StatusForbidden, "FORBIDDEN", ErrTargetCountRefused},
+		"요청 과다 429":               {http.StatusTooManyRequests, "TOO_MANY_REQUESTS", nil},
+		"서버 오류 500":               {http.StatusInternalServerError, "INTERNAL_ERROR", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(tc.body))
+				_, _ = fmt.Fprintf(w, `{"isSuccess":false,"code":%q,"message":"x"}`, tc.code)
 			}))
 			defer srv.Close()
 			_, err := Client{BaseURL: srv.URL, Token: "tok"}.TargetVehicleCount(context.Background(), Target{Model: "PORTER"})
-			require.Error(t, err)
-			assert.Equal(t, tc.noAPI, errors.Is(err, ErrNoTargetCountAPI))
+			var ae *APIError
+			require.ErrorAs(t, err, &ae, "서버 응답을 남긴다")
+			for _, sentinel := range []error{ErrNoTargetCountAPI, ErrTargetCountRefused} {
+				assert.Equal(t, sentinel == tc.want, errors.Is(err, sentinel), sentinel.Error())
+			}
 		})
 	}
 }
