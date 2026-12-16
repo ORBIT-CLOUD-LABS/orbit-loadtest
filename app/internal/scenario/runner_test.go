@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -259,6 +260,43 @@ func TestRunnerReminderConditions(t *testing.T) {
 
 	s.Phases[1].Reminders[0].When = "x"
 	assert.Contains(t, s.Validate(), `2단계 손 작업 알림 조건 "x"를 모릅니다`)
+}
+
+// 제한 시간이 지나도 끝나지 않은 단계는 끝내고, 이유를 실행 기록과 핀에 남긴다.
+func TestRunnerPhaseTimeout(t *testing.T) {
+	e := newEnv(t)
+	var pins []string
+	e.runner.deps.Pin = func(_ context.Context, cat, text string, _ time.Time) error {
+		pins = append(pins, cat+" "+text)
+		return nil
+	}
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	s.PhaseTimeoutMinutes = 30
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	start := e.now.Add(3 * time.Minute)
+	e.upgrade(3, "1.1.0")
+
+	e.now = start.Add(29 * time.Minute)
+	e.runner.Tick(ctx)
+	assert.Equal(t, PhaseRunning, e.runner.State().Phases[0].Status)
+
+	e.now = start.Add(30 * time.Minute)
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, PhaseDone, st.Phases[0].Status)
+	assert.True(t, st.Phases[0].TimedOut)
+	assert.True(t, logHas(st, "1단계 제한 시간 30분 0초 지나 끝냄 · 1단계 30% · 남은 차량 7대"))
+	assert.Equal(t, []string{"POINT 1단계 1.1.0 · 제한 시간"}, pins)
+}
+
+func TestLoadDefaultsPhaseTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.scenario")
+	require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"title":"old","phases":[]}`), 0o644))
+	s, err := Load(path)
+	require.NoError(t, err)
+	assert.Equal(t, DefaultPhaseTimeoutMinutes, s.PhaseTimeoutMinutes)
 }
 
 func logHas(st State, text string) bool {

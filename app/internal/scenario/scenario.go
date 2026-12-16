@@ -11,7 +11,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// DefaultPhaseTimeoutMinutes는 단계 제한 시간 기본값(2시간)이다.
+const DefaultPhaseTimeoutMinutes = 120
 
 // FileVersion은 시나리오 파일 형식 버전이다.
 const FileVersion = 1
@@ -38,9 +42,12 @@ type Scenario struct {
 	// StartDelayMinutes는 등록하고 캠페인 시작(startAt)까지 기다리는 시간이다.
 	StartDelayMinutes int `json:"startDelayMinutes"`
 	// DurationMinutes는 캠페인 적용 기간(startAt~endAt)이다.
-	DurationMinutes int       `json:"durationMinutes"`
-	Phases          []Phase   `json:"phases"`
-	AutoPause       AutoPause `json:"autoPause"`
+	DurationMinutes int `json:"durationMinutes"`
+	// PhaseTimeoutMinutes는 단계 제한 시간이다. 캠페인 시작에서 이만큼 지나도 끝나지 않으면 단계를 끝낸다.
+	// 0(옛 파일)이면 DefaultPhaseTimeoutMinutes다.
+	PhaseTimeoutMinutes int       `json:"phaseTimeoutMinutes"`
+	Phases              []Phase   `json:"phases"`
+	AutoPause           AutoPause `json:"autoPause"`
 }
 
 // ModelTarget은 대상 차종과 조건이다. 빈 목록은 전체다.
@@ -117,7 +124,7 @@ type AutoPause struct {
 func New() Scenario {
 	return Scenario{
 		Version: FileVersion, Title: "새 시나리오", BaseVersion: "1.0.0", NamePattern: DefaultNamePattern,
-		StartDelayMinutes: 3, DurationMinutes: 120,
+		StartDelayMinutes: 3, DurationMinutes: 120, PhaseTimeoutMinutes: DefaultPhaseTimeoutMinutes,
 		// 빈 목록으로 둬야 JSON이 null이 아닌 []가 된다. null이면 화면에서 차종을 고를 때 멈췄다.
 		Models:    []ModelTarget{},
 		Phases:    []Phase{{Version: "1.1.0", Start: StartRule{Mode: StartAfter}}},
@@ -144,6 +151,9 @@ func Load(path string) (Scenario, error) {
 	}
 	if s.Models == nil {
 		s.Models = []ModelTarget{}
+	}
+	if s.PhaseTimeoutMinutes == 0 {
+		s.PhaseTimeoutMinutes = DefaultPhaseTimeoutMinutes
 	}
 	return s, nil
 }
@@ -179,6 +189,9 @@ func (s Scenario) Validate() []string {
 	}
 	if s.DurationMinutes <= 0 {
 		p = append(p, "진행 시간은 1분 이상이어야 합니다")
+	}
+	if s.PhaseTimeoutMinutes < 0 {
+		p = append(p, "단계 제한 시간은 0분 이상이어야 합니다")
 	}
 	if s.StartDelayMinutes < 0 {
 		p = append(p, "시작 지연은 0분 이상이어야 합니다")
@@ -222,6 +235,15 @@ func (s Scenario) Validate() []string {
 		}
 	}
 	return p
+}
+
+// PhaseTimeout은 단계 제한 시간이다. 정하지 않았으면 기본값이다.
+func (s Scenario) PhaseTimeout() time.Duration {
+	m := s.PhaseTimeoutMinutes
+	if m <= 0 {
+		m = DefaultPhaseTimeoutMinutes
+	}
+	return time.Duration(m) * time.Minute
 }
 
 // CampaignName은 이름 규칙에 단계·차종·버전을 넣는다.

@@ -83,14 +83,16 @@ type PhaseState struct {
 	Total        int           `json:"total"`
 	Done         int           `json:"done"`
 	// Off는 대상 가운데 꺼진 차량 수다. Total·Done에는 들지 않는다. 진행 중일 때만 갱신한다.
-	Off            int          `json:"off"`
-	ByModel        []ModelCount `json:"byModel"`
-	Succeeded      int64        `json:"succeeded"`
-	Failed         int64        `json:"failed"`
-	RemindersSent  []bool       `json:"remindersSent,omitempty"`
-	PinsSent       []bool       `json:"pinsSent,omitempty"`
-	LastProgress   int          `json:"lastProgress"`
-	LastProgressAt time.Time    `json:"lastProgressAt,omitzero"`
+	Off           int          `json:"off"`
+	ByModel       []ModelCount `json:"byModel"`
+	Succeeded     int64        `json:"succeeded"`
+	Failed        int64        `json:"failed"`
+	RemindersSent []bool       `json:"remindersSent,omitempty"`
+	PinsSent      []bool       `json:"pinsSent,omitempty"`
+	// TimedOut은 제한 시간이 지나 끝낸 단계다. 모든 차량이 목표 버전이 된 것은 아니다.
+	TimedOut       bool      `json:"timedOut,omitempty"`
+	LastProgress   int       `json:"lastProgress"`
+	LastProgressAt time.Time `json:"lastProgressAt,omitzero"`
 }
 
 // CampaignRef는 실행기가 등록한 캠페인이다.
@@ -369,6 +371,8 @@ func (r *Runner) Tick(ctx context.Context) {
 	vs := vehiclesOf(s, snap)
 	on := online(vs)
 	off := len(vs) - len(on)
+	updating := countUpdating(on)
+	timeout := s.PhaseTimeout()
 
 	cur := -1
 	for i := range r.st.Phases {
@@ -386,11 +390,13 @@ func (r *Runner) Tick(ctx context.Context) {
 			if p.Total > 0 && p.Done >= p.Total {
 				p.Status, p.DoneAt = PhaseDone, now
 				r.logf("%d단계 완료 · 켜진 차량 %d대 · 꺼진 차량 %d대 · %s", i+1, p.Total, off, dur(now.Sub(p.StartAt)))
+			} else if !r.st.Paused && !now.Before(p.StartAt.Add(timeout)) {
+				r.endTimedOut(ctx, i, now, updating)
 			}
 		}
 	}
 	r.fetchStats(ctx)
-	r.remind(now, countUpdating(on))
+	r.remind(now, updating)
 	r.pinPhases(ctx, now)
 	r.watch(snap, vs, now, cur)
 	if !r.st.Paused {
@@ -401,6 +407,21 @@ func (r *Runner) Tick(ctx context.Context) {
 	if all := r.st.Phases; len(all) > 0 && all[len(all)-1].Status == PhaseDone {
 		r.st.Running, r.st.Finished, r.st.Next = false, true, nil
 		r.logf("시나리오 완료 · %s", dur(now.Sub(r.st.StartedAt)))
+	}
+}
+
+// endTimedOut은 제한 시간이 지나도 끝나지 않은 i단계를 끝낸다. 캠페인은 그대로 두고(남은 차량은
+// 다음 체크인에 가장 높은 활성 목표 버전을 받는다), 실행 기록과 핀에 '제한 시간'으로 남긴다.
+func (r *Runner) endTimedOut(ctx context.Context, i int, now time.Time, updating int) {
+	p := &r.st.Phases[i]
+	p.Status, p.DoneAt, p.TimedOut = PhaseDone, now, true
+	r.logf("%d단계 제한 시간 %s 지나 끝냄 · %s", i+1, dur(r.st.Scenario.PhaseTimeout()), phaseProgress(*p, updating))
+	if r.deps.Pin == nil {
+		return
+	}
+	text := PhasePinText(i, p.Version, "제한 시간")
+	if err := r.deps.Pin(ctx, "POINT", text, now); err != nil {
+		r.logf("%d단계 핀 실패 · %s", i+1, err)
 	}
 }
 
