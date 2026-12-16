@@ -453,7 +453,12 @@ install_analysis() {
   [ -d "$DATA/plans" ] || act "$DATA/plans 만들기 (0750)" mkd 0750 orbit-runserver:orbit-runserver "$DATA/plans"
   [ -d "$DATA/requests" ] || act "$DATA/requests 만들기 (0750)" mkd 0750 orbit-runserver:orbit-runserver "$DATA/requests"
   for d in $ANALYSIS_DIRS; do
-    [ -d "$DATA/$d" ] || act "분석 쓰기 폴더 $DATA/$d (2770)" mkd 2770 orbit-runserver:orbit-runserver "$DATA/$d"
+    if [ ! -d "$DATA/$d" ]; then
+      act "분석 쓰기 폴더 $DATA/$d (2770)" mkd 2770 orbit-runserver:orbit-runserver "$DATA/$d"
+    elif [ -z "$(find "$DATA/$d" -maxdepth 0 -perm 2770)" ]; then
+      # 손으로 먼저 만든 폴더(예: 계획 폴더 0750)는 분석 계정이 쓰지 못하므로 권한을 맞춘다
+      act "분석 쓰기 폴더 $DATA/$d 권한 맞추기 (2770)" sh -c "chown orbit-runserver:orbit-runserver '$DATA/$d' && chmod 2770 '$DATA/$d'"
+    fi
   done
 
   if [ "$DRY" = 1 ]; then

@@ -228,6 +228,8 @@ expect_no_secret() {
     ! grep -qF -- "$s" "$CALLS" || fail "명령 인자에 비밀값: $s"
   done
 }
+# has_mode <경로> <8진 권한>: 권한이 정확히 그 값이면 참
+has_mode() { [ -n "$(find "$1" -maxdepth 0 -perm "$2")" ]; }
 snapshot() { (cd "$ROOT" && find . -print0 | sort -z | xargs -0 ls -ld 2>/dev/null | awk '{print $1, $5, $NF}'; find . -type f -exec cksum {} +) | sort; }
 
 E=/etc/orbit-loadtest
@@ -439,10 +441,10 @@ cfg() { python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); a,b=sys.arg
 [ "$(cfg elasticsearch.password)" = "$ESPW" ] || fail "ES 비밀번호를 쓰지 않음"
 [ "$(cfg elasticsearch.url) $(cfg elasticsearch.username)" = "https://es.test:9200 reader" ] || fail "ES 주소·계정"
 [ "$(cfg astra.host) $(cfg astra.user) $(cfg astra.identityFile)" = "astra.test orbit-query /etc/orbit-query/astra_ed25519" ] || fail "astra 설정"
-[ "$(ls -ld "$ROOT/etc/orbit-query/config.json" | cut -c1-10)" = "-rw-------" ] || fail "설정 파일이 0600이 아님"
-[ "$(ls -ld "$ROOT/etc/orbit-query" | cut -c1-10)" = "drwx------" ] || fail "설정 폴더가 0700이 아님"
+has_mode "$ROOT/etc/orbit-query/config.json" 600 || fail "설정 파일이 0600이 아님"
+has_mode "$ROOT/etc/orbit-query" 700 || fail "설정 폴더가 0700이 아님"
 for d in analysis plans/claude requests/catalog requests/recovery; do
-  [ "$(ls -ld "$ROOT/var/lib/orbit-runserver/$d" | cut -c1-10)" = "drwxrws---" ] || fail "$d 폴더가 2770이 아님: $(ls -ld "$ROOT/var/lib/orbit-runserver/$d")"
+  has_mode "$ROOT/var/lib/orbit-runserver/$d" 2770 || fail "$d 폴더가 2770이 아님"
 done
 expect_out 'command="/usr/local/sbin/orbit-query-astra.sh io" ssh-ed25519 AAAAfake'
 expect_out "6 분석(orbit-query): 설치됨, 조회 일부 못 함 — astra 조회 강제 명령 안 됨"
@@ -466,11 +468,14 @@ expect_not_called "useradd"
 expect_not_called "visudo"
 expect_no_out "조회 래퍼 astra 키 만듦"
 
-CASE="6 분석: 분석 계정이 docker 그룹이면 빼고, 자격증명이 읽히면 다름"
+CASE="6 분석: 분석 계정이 docker 그룹이면 빼고, 쓰기 폴더 권한을 맞추고, 자격증명이 읽히면 다름"
 echo "orbit-analysis orbit-runserver docker" >"$ST/groups-orbit-analysis"
 touch "$ST/leak"
+chmod 0750 "$ROOT/var/lib/orbit-runserver/plans/claude"
 run ""
 expect_called "gpasswd -d orbit-analysis docker"
+expect_out "분석 쓰기 폴더 $ROOT/var/lib/orbit-runserver/plans/claude 권한 맞추기 (2770)"
+has_mode "$ROOT/var/lib/orbit-runserver/plans/claude" 2770 || fail "손으로 만든 계획 폴더 권한을 맞추지 않음"
 expect_out "[다름] /etc/orbit-loadtest/vault-secret-id 읽기 — 기대: 거부 / 실제: 읽힘"
 expect_out "[다름] 실행 서버 API 소켓(작업 넣기) — 기대: 거부 / 실제: 붙음"
 rm -f "$ST/leak"
