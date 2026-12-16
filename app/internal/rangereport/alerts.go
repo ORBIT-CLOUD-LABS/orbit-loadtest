@@ -55,7 +55,8 @@ func Alerts(ctx context.Context, src Source, r Range) ([]Alert, error) {
 		return nil, err
 	}
 
-	id := func(m map[string]string) string { return m["alertname"] + "|" + alertTarget(m) }
+	// severity도 넣는다. 같은 이름·대상에 단계만 다른 규칙(HikariConnectionsPending warning·critical)이 함께 울린다.
+	id := func(m map[string]string) string { return m["alertname"] + "|" + m["severity"] + "|" + alertTarget(m) }
 	byID := map[string]*Alert{}
 	var out []*Alert
 	for _, s := range first {

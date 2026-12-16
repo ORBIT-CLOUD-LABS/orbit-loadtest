@@ -111,6 +111,28 @@ func TestAlerts(t *testing.T) {
 	}
 }
 
+func TestAlertsSameNameDifferentSeverity(t *testing.T) {
+	from := time.Unix(0, 0)
+	r := Range{Text: "x", From: from, To: from.Add(10 * time.Minute)}
+	warn := []string{"alertname", "HikariConnectionsPending", "severity", "warning", "pod", "orbit-server-1"}
+	crit := []string{"alertname", "HikariConnectionsPending", "severity", "critical", "pod", "orbit-server-1"}
+	src := &alertSource{
+		from:  from,
+		first: []grafana.PromSample{alertSample(from.Add(time.Minute), warn...), alertSample(from.Add(3*time.Minute), crit...)},
+		last:  []grafana.PromSample{alertSample(from.Add(8*time.Minute), warn...), alertSample(from.Add(6*time.Minute), crit...)},
+		atEnd: []grafana.PromSample{alertSample(from.Add(10*time.Minute), warn...)},
+	}
+	alerts, err := Alerts(context.Background(), src, r)
+	require.NoError(t, err)
+	require.Len(t, alerts, 2)
+	assert.Equal(t, "warning", alerts[0].Severity)
+	assert.True(t, alerts[0].End.Equal(from.Add(8*time.Minute)))
+	assert.True(t, alerts[0].FiringAtEnd)
+	assert.Equal(t, "critical", alerts[1].Severity)
+	assert.True(t, alerts[1].End.Equal(from.Add(6*time.Minute)))
+	assert.False(t, alerts[1].FiringAtEnd)
+}
+
 func TestAlertsNone(t *testing.T) {
 	r := Range{Text: "x", From: time.Unix(0, 0), To: time.Unix(600, 0)}
 	md := Build(context.Background(), &alertSource{from: r.From}, r, nil, nil, "", time.Unix(700, 0))
