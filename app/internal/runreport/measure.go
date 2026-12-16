@@ -42,18 +42,23 @@ func Measure(ctx context.Context, src rangereport.Source, r rangereport.Range, f
 // 복구하지 못한 장애는 구간 끝까지 잰 Open 값이다.
 func faultRecovery(faults []FaultRecord, end time.Time) Value {
 	var worst Value
-	for _, f := range faults {
+	for i, f := range faults {
 		v := Value{Note: f.Name + " 주입~복구 (장애 기록지)"}
 		if f.Recovered.IsZero() {
 			v.V, v.Open = end.Sub(f.Injected).Seconds(), true
 		} else {
 			v.V = f.Recovered.Sub(f.Injected).Seconds()
 		}
-		if v.Open && !worst.Open || v.Open == worst.Open && v.V >= worst.V {
+		if i == 0 || worse(v, worst) {
 			worst = v
 		}
 	}
 	return worst
+}
+
+// worse는 복구 시간 a가 b보다 나쁜지다. 복구 안 됨(Open)이 가장 나쁘고, 그다음은 긴 쪽이다.
+func worse(a, b Value) bool {
+	return a.Open && !b.Open || a.Open == b.Open && a.V > b.V
 }
 
 // alertRecovery는 구간 안에서 울린 알림 중 감지(울리기 시작)부터 해제까지 가장 오래 걸린 시간이다.
@@ -75,7 +80,7 @@ func alertRecovery(ctx context.Context, src rangereport.Source, r rangereport.Ra
 		if a.FiringAtEnd {
 			v.V, v.Open = r.To.Sub(a.Start).Seconds(), true
 		}
-		if !found || v.Open && !worst.Open || v.Open == worst.Open && v.V > worst.V {
+		if !found || worse(v, worst) {
 			worst, found = v, true
 		}
 	}

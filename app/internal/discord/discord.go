@@ -19,7 +19,7 @@ const MaxContent = 2000
 
 const timeout = 30 * time.Second
 
-// Webhook은 웹훅 하나다. URL이 비면 보내지 않는다.
+// Webhook은 웹훅 하나다. URL이 비면 Send가 ErrNoURL이다.
 type Webhook struct {
 	URL string
 	// HTTP가 nil이면 http.DefaultClient를 쓴다.

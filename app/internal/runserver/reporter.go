@@ -125,8 +125,9 @@ func (p *Reporter) write(ctx context.Context, job runqueue.Job, st scenario.Stat
 			rep.Conditions.ServerImages, rep.Conditions.EdgeImages = server, edge
 		}
 	} else {
+		// 유실 건수는 아래에서 덮어쓴다.
 		m = runreport.Measurements{}
-		for _, metric := range []runreport.Metric{runreport.MetricRecovery, runreport.MetricErrorRate, runreport.MetricP95, runreport.MetricP99} {
+		for _, metric := range runreport.Metrics {
 			m[metric] = runreport.Value{Err: "Grafana 토큰 없음"}
 		}
 		rep.Conditions.ImagesErr = "Grafana 토큰 없음"
