@@ -112,3 +112,41 @@ func TestReporterWrite(t *testing.T) {
 	assert.Contains(t, sent[0], "보고서: /var/lib/orbit-runserver/7")
 	assert.NotContains(t, sent[0], "192.168.100.102")
 }
+
+func TestReporterWritesFaultSheet(t *testing.T) {
+	start := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	var asked [2]time.Time
+	recovery := 60.0
+	p := &Reporter{
+		Fleet: &specFleet{}, Grafana: reportGrafana{}, Criteria: runreport.Criteria{RecoverySeconds: &recovery},
+		Faults: func(from, to time.Time) []runreport.FaultRecord {
+			asked = [2]time.Time{from, to}
+			return []runreport.FaultRecord{{
+				RunID: 7, Name: "VM 강제 종료 rp-cdn-1 60초", Kind: "VM 강제 종료", Target: "rp-cdn-1",
+				Injected: start.Add(time.Minute), Detected: start.Add(time.Minute + 5*time.Second),
+				RecoveryStarted: start.Add(2 * time.Minute), Recovered: start.Add(2*time.Minute + 40*time.Second),
+			}}
+		},
+		Now: func() time.Time { return end },
+	}
+	st := scenario.State{Scenario: scenario.Scenario{Title: "장애"}, StartedAt: start}
+	files := map[string]string{}
+	rep, err := p.Write(context.Background(), runqueue.Job{ID: 7}, st, end, func(name string, data []byte) error {
+		files[name] = string(data)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, [2]time.Time{start, end}, asked, "회차 구간의 장애만 읽는다")
+	assert.Contains(t, rep.Files, FaultsFile)
+	assert.Contains(t, rep.Files, FaultsCSVFile)
+	assert.Contains(t, files[FaultsCSVFile], "7,VM 강제 종료,rp-cdn-1,2026-12-16 14:01:00,2026-12-16 14:01:05,2026-12-16 14:02:00,2026-12-16 14:02:40,5,40,-")
+	assert.Contains(t, files[FaultsFile], "# 회차 7 장애 기록지: 장애")
+	assert.Contains(t, files[VerdictFile], "| 7 | VM 강제 종료 | rp-cdn-1 |")
+	for _, c := range rep.Verdict.Checks {
+		if c.Metric == runreport.MetricRecovery {
+			assert.Equal(t, 40.0, c.Value.V, "복구 시간은 장애 기록지의 복구 시작~복구 끝이다")
+			assert.Equal(t, runreport.StatusPass, c.Status)
+		}
+	}
+}
