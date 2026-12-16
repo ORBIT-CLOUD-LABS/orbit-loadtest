@@ -294,7 +294,8 @@ rerun_last() {
   at=$(state_get recovered "$LAST_FILE")
   [[ $at =~ ^[0-9]+$ ]] || reject "되돌릴 장애가 없음. 마지막 장애를 되돌린 시각을 읽지 못함"
   elapsed=$(($(date +%s) - at))
-  if [ "$mins" -eq 0 ] || [ "$elapsed" -gt $((mins * 60)) ]; then
+  [ "$mins" -ne 0 ] || reject "되돌릴 장애가 없음. 다시 복구를 받지 않게 설정됨(rerun_minutes 0)"
+  if [ "$elapsed" -gt $((mins * 60)) ]; then
     reject "되돌릴 장애가 없음. 마지막 장애를 되돌린 지 $((elapsed / 60))분이 지나 다시 복구를 받지 않음(rerun_minutes $mins)"
   fi
   if run_recovery "$part" "$t" "$LAST_FILE"; then

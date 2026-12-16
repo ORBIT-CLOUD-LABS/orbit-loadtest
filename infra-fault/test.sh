@@ -224,6 +224,7 @@ sed -i.bak "s/^recovered .*/recovered $(date +%s)/" "$WORK/state/last"
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 2
 expect_no_action
+expect_log "다시 복구를 받지 않게 설정됨(rerun_minutes 0)"
 echo "rerun_minutes 1h" >"$WORK/conf"
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 2
