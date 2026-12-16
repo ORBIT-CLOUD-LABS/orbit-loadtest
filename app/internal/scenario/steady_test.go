@@ -39,7 +39,10 @@ func TestSteadyPlan(t *testing.T) {
 	}
 	assert.Equal(t, 30, hold)
 	// 차종 5묶음이면 차종마다 약 7개
-	assert.Equal(t, 7, baseline().VersionsNeeded(5))
+	s := New()
+	s.Kind, s.Steady = KindSteady, baseline()
+	s.Models = make([]ModelTarget, 5)
+	assert.Equal(t, 7, s.VersionsNeeded())
 }
 
 func TestSteadySections(t *testing.T) {

@@ -49,6 +49,7 @@ type SteadyCampaign struct {
 	CampaignRef
 	Version string    `json:"version"`
 	StartAt time.Time `json:"startAt"`
+	EndAt   time.Time `json:"endAt"`
 }
 
 func (st *SteadyState) clone() *SteadyState {
@@ -78,7 +79,7 @@ func (st *SteadyState) pins() []sectionPin {
 // startSteady는 일정 부하를 시작한다. 첫 묶음 캠페인을 바로 등록한다. r.mu를 잡고 부른다.
 func (r *Runner) startSteady(ctx context.Context, now time.Time) error {
 	cfg := r.st.Scenario.Steady
-	t0 := now.Add(time.Duration(r.st.Scenario.StartDelayMinutes) * time.Minute)
+	t0 := now.Add(r.st.Scenario.startDelay())
 	up, hold := t0.Add(cfg.rampUp()), t0.Add(cfg.launchEnd())
 	st := &SteadyState{
 		Section: SectionRampUp, NextAt: t0, Planned: len(cfg.Plan()),
@@ -94,6 +95,14 @@ func (r *Runner) startSteady(ctx context.Context, now time.Time) error {
 	return r.launchSteady(ctx, now)
 }
 
+// setNext는 다음 묶음 시작 시각을 at으로 정한다. 유지 구간 끝 이후면 새 캠페인을 그만 시작한다(비움).
+func (st *SteadyState) setNext(at time.Time) {
+	if !at.Before(st.Sections[1].End) {
+		at = time.Time{}
+	}
+	st.NextAt = at
+}
+
 // launchSteady는 다음 묶음의 캠페인을 등록하고 다음 시작 시각을 정한다. 실패하면 다음 틱에 다시 한다.
 func (r *Runner) launchSteady(ctx context.Context, now time.Time) error {
 	s, st := r.st.Scenario, r.st.Steady
@@ -104,38 +113,26 @@ func (r *Runner) launchSteady(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("일정 부하 버전이 모자라 새 캠페인을 멈춤 · %d번째 버전 필요", seq+1)
 	}
 	startAt := st.NextAt
-	if lead := time.Duration(s.StartDelayMinutes) * time.Minute; now.Add(lead).Sub(startAt) > lateLimit {
-		startAt = now.Add(lead)
+	if late := now.Add(s.startDelay()); late.Sub(startAt) > lateLimit {
+		startAt = late
 		r.logf("묶음 시작이 %s 늦어 지금부터 다시 셈", dur(startAt.Sub(st.NextAt)))
 	}
-	if !startAt.Before(st.Sections[1].End) {
-		st.NextAt = time.Time{}
+	if st.setNext(startAt); st.NextAt.IsZero() {
 		return nil
 	}
+	// 등록에 실패하면 NextAt은 startAt으로 남아 다음 틱에 다시 등록한다.
 	client, err := r.deps.OTA()
 	if err != nil {
 		return err
 	}
 	m, version := s.Models[group], cfg.Versions[seq]
-	art, err := findArtifact(ctx, client, m.Model, version)
+	ref, err := registerCampaign(ctx, client, s, m, seq+1, version, startAt)
 	if err != nil {
 		return err
 	}
-	name := s.CampaignName(seq+1, m.Model, version)
-	id, err := client.RegisterCampaign(ctx, ota.NewCampaign{
-		Name: name, ArtifactID: art.ArtifactID, TargetVersion: version,
-		Target:  ota.Target{Model: m.Model, HWVersions: m.HWVersions, Regions: m.Regions, Factories: m.Factories},
-		StartAt: startAt.UTC(), EndAt: startAt.Add(time.Duration(s.DurationMinutes) * time.Minute).UTC(),
-	})
-	if err != nil {
-		return fmt.Errorf("%s 등록 실패: %w", name, err)
-	}
-	st.Campaigns = append(st.Campaigns, SteadyCampaign{CampaignRef: CampaignRef{ID: id, Model: m.Model, Name: name}, Version: version, StartAt: startAt})
+	st.Campaigns = append(st.Campaigns, SteadyCampaign{CampaignRef: ref, Version: version, StartAt: startAt, EndAt: startAt.Add(s.duration())})
 	st.Launches++
-	st.NextAt = startAt.Add(cfg.gap(startAt.Sub(st.Sections[0].Start)))
-	if !st.NextAt.Before(st.Sections[1].End) {
-		st.NextAt = time.Time{}
-	}
+	st.setNext(startAt.Add(cfg.gap(startAt.Sub(st.Sections[0].Start))))
 	r.logf("묶음 %d(%s) %s 캠페인 등록 · %s 시작 · %d / %d", group+1, m.Model, version, startAt.Local().Format("15:04:05"), st.Launches, st.Planned)
 	return nil
 }
@@ -172,7 +169,7 @@ func (r *Runner) tickSteady(ctx context.Context, snap fleet.Snapshot, now time.T
 	if r.st.Paused || st.NextAt.IsZero() {
 		return
 	}
-	if lead := time.Duration(s.StartDelayMinutes) * time.Minute; now.Before(st.NextAt.Add(-lead)) {
+	if now.Before(st.NextAt.Add(-s.startDelay())) {
 		return
 	}
 	if err := r.launchSteady(ctx, now); err != nil {
@@ -206,18 +203,6 @@ func steadyByModel(s Scenario, st *SteadyState, on []fleet.VehicleStatus) []Mode
 	for _, c := range st.Campaigns {
 		latest[c.Model] = c.Version
 	}
-	idx := map[string]int{}
-	out := make([]ModelCount, 0, len(s.Models))
-	for _, m := range s.Models {
-		idx[m.Model] = len(out)
-		out = append(out, ModelCount{Model: m.Model})
-	}
-	for _, v := range on {
-		mc := &out[idx[v.Model]]
-		mc.Total++
-		if want := latest[v.Model]; want != "" && CompareVersions(v.CurrentVersion, want) >= 0 {
-			mc.Done++
-		}
-	}
-	return out
+	_, _, by := progress(s, on, func(model string) string { return latest[model] })
+	return by
 }

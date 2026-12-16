@@ -82,12 +82,11 @@ func (st Steady) Plan() []time.Duration {
 	return out
 }
 
-// VersionsNeeded는 묶음 groups개로 돌릴 때 묶음마다 필요한 버전 수다.
-func (st Steady) VersionsNeeded(groups int) int {
+// versionsNeeded는 캠페인 n개를 묶음 groups개로 돌릴 때 묶음마다 필요한 버전 수다.
+func versionsNeeded(n, groups int) int {
 	if groups <= 0 {
 		return 0
 	}
-	n := len(st.Plan())
 	return (n + groups - 1) / groups
 }
 
@@ -108,16 +107,15 @@ func (st Steady) validate(base string, groups int) []string {
 	}
 	prev := base
 	for _, v := range st.Versions {
-		if _, ok := parseVersion(v); !ok {
-			p = append(p, fmt.Sprintf("일정 부하 버전 %q가 x.y.z 형식이 아닙니다", v))
-		} else if prev != "" && CompareVersions(v, prev) <= 0 {
-			p = append(p, fmt.Sprintf("일정 부하 버전 %s는 앞 버전 %s보다 높아야 합니다", v, prev))
+		if bad := versionProblem("일정 부하 버전", v, prev); bad != "" {
+			p = append(p, bad)
 		}
 		prev = v
 	}
 	if len(p) == 0 {
-		if need := st.VersionsNeeded(groups); len(st.Versions) < need {
-			p = append(p, fmt.Sprintf("일정 부하 버전이 모자랍니다. 캠페인 %d개를 묶음 %d개에 돌리면 차종마다 %d개가 필요한데 %d개입니다", len(st.Plan()), groups, need, len(st.Versions)))
+		n := len(st.Plan())
+		if need := versionsNeeded(n, groups); len(st.Versions) < need {
+			p = append(p, fmt.Sprintf("일정 부하 버전이 모자랍니다. 캠페인 %d개를 묶음 %d개에 돌리면 차종마다 %d개가 필요한데 %d개입니다", n, groups, need, len(st.Versions)))
 		}
 	}
 	return p

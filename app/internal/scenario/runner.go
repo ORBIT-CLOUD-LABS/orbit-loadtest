@@ -276,8 +276,7 @@ func (r *Runner) startPhase(ctx context.Context, i int) error {
 		return err
 	}
 	now := r.deps.Now()
-	startAt := now.Add(time.Duration(s.StartDelayMinutes) * time.Minute)
-	endAt := startAt.Add(time.Duration(s.DurationMinutes) * time.Minute)
+	startAt := now.Add(s.startDelay())
 	var refs []CampaignRef
 	rollback := func() {
 		for _, c := range refs {
@@ -285,22 +284,12 @@ func (r *Runner) startPhase(ctx context.Context, i int) error {
 		}
 	}
 	for _, m := range s.Models {
-		art, err := findArtifact(ctx, client, m.Model, ph.Version)
+		ref, err := registerCampaign(ctx, client, s, m, i+1, ph.Version, startAt)
 		if err != nil {
 			rollback()
 			return err
 		}
-		name := s.CampaignName(i+1, m.Model, ph.Version)
-		id, err := client.RegisterCampaign(ctx, ota.NewCampaign{
-			Name: name, ArtifactID: art.ArtifactID, TargetVersion: ph.Version,
-			Target:  ota.Target{Model: m.Model, HWVersions: m.HWVersions, Regions: m.Regions, Factories: m.Factories},
-			StartAt: startAt.UTC(), EndAt: endAt.UTC(),
-		})
-		if err != nil {
-			rollback()
-			return fmt.Errorf("%s 등록 실패: %w", name, err)
-		}
-		refs = append(refs, CampaignRef{ID: id, Model: m.Model, Name: name})
+		refs = append(refs, ref)
 	}
 	p := &r.st.Phases[i]
 	p.Status = PhaseRunning
@@ -311,6 +300,24 @@ func (r *Runner) startPhase(ctx context.Context, i int) error {
 	r.st.Samples = nil
 	r.logf("%d단계 캠페인 %d개 등록 · %s 시작", i+1, len(refs), startAt.Local().Format("15:04"))
 	return nil
+}
+
+// registerCampaign은 차종 m에 version 캠페인을 등록한다. 이름의 {단계}는 seq이고, 기간은 startAt부터 진행 시간이다.
+func registerCampaign(ctx context.Context, client OTA, s Scenario, m ModelTarget, seq int, version string, startAt time.Time) (CampaignRef, error) {
+	art, err := findArtifact(ctx, client, m.Model, version)
+	if err != nil {
+		return CampaignRef{}, err
+	}
+	name := s.CampaignName(seq, m.Model, version)
+	id, err := client.RegisterCampaign(ctx, ota.NewCampaign{
+		Name: name, ArtifactID: art.ArtifactID, TargetVersion: version,
+		Target:  ota.Target{Model: m.Model, HWVersions: m.HWVersions, Regions: m.Regions, Factories: m.Factories},
+		StartAt: startAt.UTC(), EndAt: startAt.Add(s.duration()).UTC(),
+	})
+	if err != nil {
+		return CampaignRef{}, fmt.Errorf("%s 등록 실패: %w", name, err)
+	}
+	return CampaignRef{ID: id, Model: m.Model, Name: name}, nil
 }
 
 func findArtifact(ctx context.Context, c OTA, model, version string) (ota.Artifact, error) {
@@ -364,8 +371,9 @@ func countUpdating(vs []fleet.VehicleStatus) int {
 	return n
 }
 
-// progress는 version 이상인 차량 수를 차종별로 센다. vs는 켜진 차량만 넘긴다.
-func progress(s Scenario, vs []fleet.VehicleStatus, version string) (done, total int, by []ModelCount) {
+// progress는 차종마다 want(차종) 버전 이상인 차량 수를 센다. want가 빈 차종은 완료로 세지 않는다.
+// vs는 켜진 차량만 넘긴다.
+func progress(s Scenario, vs []fleet.VehicleStatus, want func(model string) string) (done, total int, by []ModelCount) {
 	idx := map[string]int{}
 	for _, m := range s.Models {
 		idx[m.Model] = len(by)
@@ -375,7 +383,7 @@ func progress(s Scenario, vs []fleet.VehicleStatus, version string) (done, total
 		mc := &by[idx[v.Model]]
 		mc.Total++
 		total++
-		if CompareVersions(v.CurrentVersion, version) >= 0 {
+		if w := want(v.Model); w != "" && CompareVersions(v.CurrentVersion, w) >= 0 {
 			mc.Done++
 			done++
 		}
@@ -412,7 +420,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	cur := -1
 	for i := range r.st.Phases {
 		p := &r.st.Phases[i]
-		p.Done, p.Total, p.ByModel = progress(s, on, p.Version)
+		p.Done, p.Total, p.ByModel = progress(s, on, func(string) string { return p.Version })
 		if p.Status == PhaseRunning {
 			cur = i
 			if p.Done > p.LastProgress {
@@ -637,9 +645,9 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 	}
 	if st := r.st.Steady; st != nil {
 		// 진행 시간이 지난 캠페인은 서버에서 끝났으므로 상태를 바꾸지 않는다.
-		now, d := r.deps.Now(), time.Duration(r.st.Scenario.DurationMinutes)*time.Minute
+		now := r.deps.Now()
 		for _, c := range st.Campaigns {
-			if now.Before(c.StartAt.Add(d)) {
+			if now.Before(c.EndAt) {
 				refs = append(refs, c.CampaignRef)
 			}
 		}

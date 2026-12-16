@@ -199,10 +199,7 @@ type ScenarioCheck struct {
 func (a *App) CheckScenario(s scenario.Scenario) (ScenarioCheck, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
-	out := ScenarioCheck{Problems: s.Validate(), ByModel: map[string]int{}, Campaigns: s.PlannedCampaigns()}
-	if s.Kind == scenario.KindSteady {
-		out.VersionsNeeded = s.Steady.VersionsNeeded(len(s.Models))
-	}
+	out := ScenarioCheck{Problems: s.Validate(), ByModel: map[string]int{}, Campaigns: s.PlannedCampaigns(), VersionsNeeded: s.VersionsNeeded()}
 	if out.Problems == nil {
 		out.Problems = []string{}
 	}

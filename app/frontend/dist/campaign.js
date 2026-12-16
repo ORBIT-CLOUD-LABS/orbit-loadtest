@@ -100,10 +100,12 @@ const STEADY_DEFAULT = { intervalSeconds: 120, rampUpMinutes: 10, holdMinutes: 6
 
 const isSteady = (s) => s?.kind === "steady";
 
+const steadyPlanText = (c) => `캠페인 ${c.campaigns.toLocaleString()}개 예정 · 차종마다 버전 ${c.versionsNeeded}개 필요`;
+
 function steadyCardHTML(s) {
   const st = s.steady || {};
   const c = camp.check;
-  const plan = c ? `캠페인 ${c.campaigns.toLocaleString()}개 예정 · 차종마다 버전 ${c.versionsNeeded}개 필요` : "";
+  const plan = c ? steadyPlanText(c) : "";
   return `<div class="card">
     <div class="card-head"><h3>일정 부하</h3><span class="badge">묶음 ${(s.models || []).length}개</span></div>
     <p class="muted small">차종 하나가 묶음 하나입니다. 간격마다 다음 묶음에 그 묶음의 다음 버전 캠페인을 시작합니다. 올리기 구간은 간격 2배에서 정한 값까지 줄이고, 내리기 구간은 새 캠페인 없이 남은 다운로드를 기다립니다. 구간마다 시작·끝 핀을 남깁니다.</p>
@@ -247,7 +249,7 @@ async function runCheck() {
   const b = $("#camp-summary");
   if (b) b.innerHTML = summaryHTML();
   const plan = $("#steady-plan");
-  if (plan && camp.check) plan.textContent = `캠페인 ${camp.check.campaigns.toLocaleString()}개 예정 · 차종마다 버전 ${camp.check.versionsNeeded}개 필요`;
+  if (plan && camp.check) plan.textContent = steadyPlanText(camp.check);
   updatePageSub();
 }
 
@@ -640,23 +642,18 @@ function steadySub(r) {
 function renderHomeScenario() {
   const r = camp.run;
   const on = r && (r.running || r.finished);
-  if (on && r.steady) {
-    const st = r.steady;
-    $("#home-scenario-title").textContent = r.scenario.title || r.file.split("/").pop();
-    $("#home-scenario-meter").hidden = false;
-    $("#home-scenario-meter i").style.width = `${st.planned ? (st.launches * 100) / st.planned : 0}%`;
-    $("#home-scenario-owner").hidden = !camp.readonly;
-    $("#home-scenario-owner").textContent = camp.readonly ? camp.readonly.owner : "";
-    $("#home-scenario-sub").textContent = steadySub(r);
-    return;
-  }
-  const p = on ? curPhase(r) : null;
   $("#home-scenario-title").textContent = on ? (r.scenario.title || r.file.split("/").pop()) : "없음";
   $("#home-scenario-meter").hidden = !on;
-  if (on) $("#home-scenario-meter i").style.width = `${p.total ? (p.done * 100) / p.total : 0}%`;
   $("#home-scenario-owner").hidden = !(on && camp.readonly);
   $("#home-scenario-owner").textContent = camp.readonly ? camp.readonly.owner : "";
-  $("#home-scenario-sub").textContent = !on ? "캠페인 탭에서 시나리오를 열고 실행합니다"
+  if (!on) {
+    $("#home-scenario-sub").textContent = "캠페인 탭에서 시나리오를 열고 실행합니다";
+    return;
+  }
+  const p = r.steady ? null : curPhase(r);
+  const [done, total] = p ? [p.done, p.total] : [r.steady.launches, r.steady.planned];
+  $("#home-scenario-meter i").style.width = `${total ? (done * 100) / total : 0}%`;
+  $("#home-scenario-sub").textContent = !p ? steadySub(r)
     : r.finished ? `${r.phases.length}단계 모두 끝남`
     : `${p.index + 1} / ${r.phases.length}단계 · ${p.version} · ${p.done.toLocaleString()} / ${p.total.toLocaleString()}대${r.paused ? " · 일시 중지" : ""}`;
 }

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DefaultPhaseTimeoutMinutes는 단계 제한 시간 기본값(2시간)이다.
@@ -222,10 +223,8 @@ func (s Scenario) validatePhases() []string {
 	prev := s.BaseVersion
 	for i, ph := range s.Phases {
 		n := i + 1
-		if _, ok := parseVersion(ph.Version); !ok {
-			p = append(p, fmt.Sprintf("%d단계 버전 %q가 x.y.z 형식이 아닙니다", n, ph.Version))
-		} else if prev != "" && CompareVersions(ph.Version, prev) <= 0 {
-			p = append(p, fmt.Sprintf("%d단계 버전 %s는 앞 버전 %s보다 높아야 합니다", n, ph.Version, prev))
+		if bad := versionProblem(fmt.Sprintf("%d단계 버전", n), ph.Version, prev); bad != "" {
+			p = append(p, bad)
 		}
 		prev = ph.Version
 		switch ph.Start.Mode {
@@ -258,6 +257,28 @@ func (s Scenario) validatePhases() []string {
 		}
 	}
 	return p
+}
+
+// versionProblem은 버전 v가 x.y.z 형식이고 앞 버전 prev보다 높은지 본다. 맞으면 빈 문자열이다.
+func versionProblem(label, v, prev string) string {
+	if _, ok := parseVersion(v); !ok {
+		return fmt.Sprintf("%s %q가 x.y.z 형식이 아닙니다", label, v)
+	}
+	if prev != "" && CompareVersions(v, prev) <= 0 {
+		return fmt.Sprintf("%s %s는 앞 버전 %s보다 높아야 합니다", label, v, prev)
+	}
+	return ""
+}
+
+func (s Scenario) startDelay() time.Duration { return time.Duration(s.StartDelayMinutes) * time.Minute }
+func (s Scenario) duration() time.Duration   { return time.Duration(s.DurationMinutes) * time.Minute }
+
+// VersionsNeeded는 일정 부하에서 차종마다 필요한 버전 수다. 단계별 배포면 0이다.
+func (s Scenario) VersionsNeeded() int {
+	if s.Kind != KindSteady {
+		return 0
+	}
+	return versionsNeeded(len(s.Steady.Plan()), len(s.Models))
 }
 
 // TargetVersions는 실행하며 캠페인에 쓸 버전이다. 실행 전 펌웨어 확인에 쓴다.
