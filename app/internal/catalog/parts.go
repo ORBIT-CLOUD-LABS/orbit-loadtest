@@ -136,6 +136,12 @@ func (p Part) param(name string) (Param, bool) {
 	return Param{}, false
 }
 
+// HasParam은 부품이 그 이름의 값을 받는지다.
+func (p Part) HasParam(name string) bool {
+	_, ok := p.param(name)
+	return ok
+}
+
 // ScenarioTypes는 코드에 있는 시나리오 종류다.
 var ScenarioTypes = map[string]string{
 	"constant-load":        "일정 부하",

@@ -2,7 +2,9 @@ package faults
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -20,16 +22,19 @@ const FaultHost = "orbit-fault"
 // 그동안 부른 쪽이 꺼졌을 때 장애가 오래 남는다.
 const MaxInfraDurationSec = 3600
 
-// recoveryTimeout은 길이를 기다리던 중 취소돼도 복구를 마저 부를 때 주는 시간이다.
-// 파드 준비 기다리기(스크립트 ROLLOUT_TIMEOUT 300s)보다 길다.
-const recoveryTimeout = 6 * time.Minute
+// RecoveryTimeout은 복구 짝 한 번에 주는 시간이다. 새 파드 준비 기다리기는 스크립트가
+// 파드 Ready(ROLLOUT_TIMEOUT 300s)를 기다린 뒤 Deployment마다(edge는 3개) rollout을 다시
+// 300s까지 기다리므로 최대 20분이 걸린다. 그보다 길다.
+const RecoveryTimeout = 25 * time.Minute
+
+// rejectExitCode는 장애 스크립트가 넣기 전에 거부할 때의 종료 코드다(orbit-fault.sh reject).
+const rejectExitCode = 2
 
 // InfraKind는 화면에서 고를 수 있는 인프라 장애 종류다.
 type InfraKind struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
 	Targets      string `json:"targets"`
-	Recovery     string `json:"recovery"`
 	RecoveryName string `json:"recoveryName"`
 	// Timed는 길이를 받는지다. 받지 않으면(파드 강제 삭제) 넣자마자 복구(준비 기다리기)를 부른다.
 	Timed bool `json:"timed"`
@@ -39,8 +44,6 @@ type InfraKind struct {
 type InfraTarget struct {
 	Name  string `json:"name"`
 	Class string `json:"class"`
-	Pair  string `json:"pair"`
-	Side  string `json:"side"`
 }
 
 // InfraOptions는 고를 수 있는 종류와 대상 전체다. catalog에 없는 것은 들어가지 않는다.
@@ -59,25 +62,24 @@ func Options() InfraOptions {
 		rec, _ := catalog.FindPart(p.Recovery)
 		o.Kinds = append(o.Kinds, InfraKind{
 			ID: p.ID, Name: p.Name, Targets: string(p.Targets),
-			Recovery: p.Recovery, RecoveryName: rec.Name, Timed: timed(p),
+			RecoveryName: rec.Name, Timed: timed(p),
 		})
 	}
 	for _, t := range catalog.Targets() {
-		if catalog.IsUntouchable(t.Name) {
-			continue
-		}
-		o.Targets = append(o.Targets, InfraTarget{Name: t.Name, Class: string(t.Class), Pair: t.Pair, Side: string(t.Side)})
+		o.Targets = append(o.Targets, InfraTarget{Name: t.Name, Class: string(t.Class)})
 	}
 	return o
 }
 
-func timed(p catalog.Part) bool {
-	for _, q := range p.Params {
-		if q.Name == catalog.ParamDurationSec {
-			return true
-		}
+func timed(p catalog.Part) bool { return p.HasParam(catalog.ParamDurationSec) }
+
+// splitTarget은 대상 이름을 VM·클러스터와 서비스·워크로드로 나눈다(rp-cdn-2:nginx, ota-main/edge).
+// VM 대상은 sub가 비어 있다.
+func splitTarget(name string) (host, sep, sub string) {
+	if i := strings.IndexAny(name, ":/"); i >= 0 {
+		return name[:i], name[i : i+1], name[i+1:]
 	}
-	return false
+	return name, "", ""
 }
 
 // InfraFault는 검사를 통과한 인프라 장애 하나다. NewInfraFault로만 만든다.
@@ -137,10 +139,7 @@ func (f InfraFault) Label() string {
 
 // Impact는 넣기 전 확인 창에 보일 영향 범위다.
 func (f InfraFault) Impact() string {
-	host, sub := f.Target.Name, ""
-	if i := strings.IndexAny(host, ":/"); i >= 0 {
-		host, sub = host[:i], host[i+1:]
-	}
+	host, _, sub := splitTarget(f.Target.Name)
 	var lines []string
 	switch f.Part.ID {
 	case "infra.vm-poweroff":
@@ -172,13 +171,10 @@ func (f InfraFault) otherSide() []string {
 	if f.Target.Pair == "" {
 		return nil
 	}
-	suffix := ""
-	if i := strings.IndexAny(f.Target.Name, ":/"); i >= 0 {
-		suffix = f.Target.Name[i:]
-	}
+	_, sep, sub := splitTarget(f.Target.Name)
 	var out []string
 	for _, t := range catalog.Targets() {
-		if t.Pair == f.Target.Pair && t.Side != f.Target.Side && t.Class == f.Target.Class && strings.HasSuffix(t.Name, suffix) {
+		if t.Pair == f.Target.Pair && t.Side != f.Target.Side && t.Class == f.Target.Class && strings.HasSuffix(t.Name, sep+sub) {
 			out = append(out, t.Name)
 		}
 	}
@@ -211,24 +207,47 @@ func (f Injector) InjectInfra(ctx context.Context, fault InfraFault, onInjected 
 	out, err := f.Runner.Run(ctx, InfraScript(fault.Part.ID, fault.Target.Name))
 	res.Output = strings.TrimSpace(out)
 	if err != nil {
-		return res, fmt.Errorf("%s 넣기: %w", fault.Label(), err)
+		injectErr := fmt.Errorf("%s 넣기: %w", fault.Label(), err)
+		if rejected(err) {
+			return res, injectErr
+		}
+		// 넣다가 실패하면 스크립트는 장애가 반쯤 들어갔을 수 있어 상태를 남긴다. 복구 짝으로 되돌린다.
+		if rerr := f.recoverAfter(ctx, fault, &res); rerr != nil {
+			return res, errors.Join(injectErr, rerr)
+		}
+		return res, injectErr
 	}
 	if onInjected != nil {
 		onInjected(res.Output)
 	}
 	waitErr := f.wait(ctx, time.Duration(fault.DurationSec)*time.Second)
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recoveryTimeout)
-	defer cancel()
-	out, err = f.Runner.Run(rctx, InfraScript(fault.Recovery.ID, fault.Target.Name))
-	res.RecoveryOutput = strings.TrimSpace(out)
-	if err != nil {
-		return res, fmt.Errorf("%s %s: %w", fault.Target.Name, fault.Recovery.Name, err)
+	if err := f.recoverAfter(ctx, fault, &res); err != nil {
+		return res, err
 	}
-	res.Recovered = true
 	if waitErr != nil {
 		return res, fmt.Errorf("길이를 다 기다리지 못하고 되돌렸습니다: %w", waitErr)
 	}
 	return res, nil
+}
+
+// recoverAfter는 ctx가 끝났어도 RecoveryTimeout만큼 따로 시간을 주어 복구 짝을 부르고 res에 남긴다.
+func (f Injector) recoverAfter(ctx context.Context, fault InfraFault, res *InfraResult) error {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecoveryTimeout)
+	defer cancel()
+	out, err := f.RecoverInfra(rctx, fault)
+	res.RecoveryOutput = out
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", fault.Target.Name, fault.Recovery.Name, err)
+	}
+	res.Recovered = true
+	return nil
+}
+
+// rejected는 장애 스크립트가 넣기 전에 거부했는지다(exit rejectExitCode). 거부면 상태가 남지 않아
+// 되돌릴 것이 없고, 다른 호출의 장애가 남아 있을 수 있어 복구를 부르면 안 된다.
+func rejected(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == rejectExitCode
 }
 
 // RecoverInfra는 지금 장애의 복구 짝을 부른다. 넣은 뒤 복구가 불리지 못했을 때 쓴다.

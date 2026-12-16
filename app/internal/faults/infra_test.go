@@ -2,7 +2,8 @@ package faults
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -15,13 +16,14 @@ import (
 // scriptRunner는 받은 스크립트를 남기고, fail에 든 스크립트는 실패로 답한다.
 type scriptRunner struct {
 	scripts []string
-	fail    map[string]bool
+	fail    map[string]int // 스크립트 → 종료 코드(2는 거부, 1은 넣다가 실패)
 }
 
 func (r *scriptRunner) Run(_ context.Context, script string) (string, error) {
 	r.scripts = append(r.scripts, script)
-	if r.fail[script] {
-		return "", errors.New("거부: 지금 장애가 있음")
+	if code := r.fail[script]; code != 0 {
+		err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		return "", fmt.Errorf("ssh io: %w: 장애 스크립트 실패", err)
 	}
 	return "ok\n", nil
 }
@@ -36,7 +38,8 @@ func TestOptionsComeFromCatalog(t *testing.T) {
 		p, ok := catalog.FindPart(k.ID)
 		require.True(t, ok)
 		assert.Equal(t, catalog.PartInfraFault, p.Kind)
-		assert.Equal(t, p.Recovery, k.Recovery)
+		rec, _ := catalog.FindPart(p.Recovery)
+		assert.Equal(t, rec.Name, k.RecoveryName)
 	}
 	assert.Contains(t, ids, "infra.vm-poweroff")
 	assert.Len(t, o.Targets, len(catalog.Targets()))
@@ -61,6 +64,26 @@ func TestNewInfraFaultRejectsOffList(t *testing.T) {
 	} {
 		_, err := NewInfraFault(c.part, c.target, c.sec)
 		assert.Error(t, err, "%s %s %d", c.part, c.target, c.sec)
+	}
+}
+
+// catalog에 인프라 장애 부품을 더하면 Impact에도 무엇이 멈추는지 적는다.
+func TestImpactDescribesEveryKind(t *testing.T) {
+	o := Options()
+	for _, k := range o.Kinds {
+		for _, tg := range o.Targets {
+			if tg.Class != k.Targets {
+				continue
+			}
+			sec := 0
+			if k.Timed {
+				sec = 60
+			}
+			f, err := NewInfraFault(k.ID, tg.Name, sec)
+			require.NoError(t, err)
+			assert.NotContains(t, f.Impact(), k.Name+": ", k.ID)
+			break
+		}
 	}
 }
 
@@ -106,15 +129,30 @@ func TestInjectInfraRecoversAfterDuration(t *testing.T) {
 }
 
 func TestInjectInfraStopsWhenRejected(t *testing.T) {
-	r := &scriptRunner{fail: map[string]bool{InfraScript("infra.vm-poweroff", "fw-1"): true}}
+	r := &scriptRunner{fail: map[string]int{InfraScript("infra.vm-poweroff", "fw-1"): rejectExitCode}}
 	inj := Injector{Runner: r, Wait: func(context.Context, time.Duration) error { t.Fatal("넣지 못했는데 기다림"); return nil }}
 	f, err := NewInfraFault("infra.vm-poweroff", "fw-1", 10)
 	require.NoError(t, err)
 
 	res, err := inj.InjectInfra(context.Background(), f, func(string) { t.Fatal("넣지 못했는데 핀") })
-	assert.ErrorContains(t, err, "거부")
+	assert.Error(t, err)
 	assert.False(t, res.Recovered)
 	assert.Len(t, r.scripts, 1)
+}
+
+func TestInjectInfraRecoversWhenInjectFails(t *testing.T) {
+	r := &scriptRunner{fail: map[string]int{InfraScript("infra.deployment-zero", "cdn-main/edge"): 1}}
+	inj := Injector{Runner: r, Wait: func(context.Context, time.Duration) error { t.Fatal("넣지 못했는데 기다림"); return nil }}
+	f, err := NewInfraFault("infra.deployment-zero", "cdn-main/edge", 10)
+	require.NoError(t, err)
+
+	res, err := inj.InjectInfra(context.Background(), f, func(string) { t.Fatal("넣지 못했는데 핀") })
+	assert.Error(t, err)
+	assert.True(t, res.Recovered)
+	assert.Equal(t, []string{
+		InfraScript("infra.deployment-zero", "cdn-main/edge"),
+		InfraScript("recovery.deployment-restore", "cdn-main/edge"),
+	}, r.scripts)
 }
 
 func TestInjectInfraRecoversWhenCanceled(t *testing.T) {

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -53,7 +52,7 @@ func (a *App) InjectInfraFault(part, target string, durationSec int) (faults.Inf
 	defer cancel()
 	res, err := a.injector().InjectInfra(ctx, f, func(out string) {
 		a.infraLog(f.Label()+" 넣음: "+out, false)
-		if _, perr := a.AddPin(infraPinCategory(f.Target.Name), "인프라 장애 "+f.Label(), 0); perr != nil {
+		if _, perr := a.AddPin(infraPinCategory(f.Target.Pair), "인프라 장애 "+f.Label(), 0); perr != nil {
 			a.infraLog("핀을 남기지 못했습니다: "+perr.Error(), true)
 		}
 	})
@@ -71,7 +70,7 @@ func (a *App) RecoverInfraFault(part, target string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	ctx, cancel := context.WithTimeout(a.ctx, faults.RecoveryTimeout)
 	defer cancel()
 	return a.injector().RecoverInfra(ctx, f)
 }
@@ -83,12 +82,12 @@ func (a *App) InfraFaultStatus() (string, error) {
 	return a.injector().InfraStatus(ctx)
 }
 
-// infraPinCategory는 대상에 맞는 핀 분류다. fw는 망, CDN 쪽 rp·클러스터는 CDN, 나머지는 서버다.
-func infraPinCategory(target string) string {
-	switch {
-	case strings.HasPrefix(target, "fw-"):
+// infraPinCategory는 대상 쌍에 맞는 핀 분류다. fw는 망, CDN 쪽 rp·클러스터는 CDN, 나머지는 서버다.
+func infraPinCategory(pair string) string {
+	switch pair {
+	case "fw":
 		return "NETWORK"
-	case strings.HasPrefix(target, "rp-cdn-"), strings.HasPrefix(target, "cdn-"):
+	case "rp-cdn", "cdn":
 		return "CDN"
 	default:
 		return "SERVER"
