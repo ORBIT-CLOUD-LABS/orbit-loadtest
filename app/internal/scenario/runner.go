@@ -122,13 +122,17 @@ type NextInfo struct {
 	PrevOff       int `json:"prevOff"`
 }
 
+// percent는 단계 진행률(%)이다. 대상이 없으면 0이다.
+func (p PhaseState) percent() int {
+	if p.Total == 0 {
+		return 0
+	}
+	return p.Done * 100 / p.Total
+}
+
 // phaseProgress는 단계 진행 한 줄이다. 강제 시작 기록과 손 작업 알림에 붙인다.
 func phaseProgress(p PhaseState, updating int) string {
-	pct := 0
-	if p.Total > 0 {
-		pct = p.Done * 100 / p.Total
-	}
-	return fmt.Sprintf("%d단계 %d%% · 남은 차량 %d대 · 받는 중 %d대 · 꺼진 차량 %d대", p.Index+1, pct, p.Total-p.Done, updating, p.Off)
+	return fmt.Sprintf("%d단계 %d%% · 남은 차량 %d대 · 받는 중 %d대 · 꺼진 차량 %d대", p.Index+1, p.percent(), p.Total-p.Done, updating, p.Off)
 }
 
 // Condition은 다음 단계 시작 조건 하나다.
@@ -405,7 +409,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	if !r.st.Paused {
 		r.autoPause(ctx, now, cur)
 	}
-	r.planNext(ctx, on)
+	r.planNext(ctx, updating)
 
 	if all := r.st.Phases; len(all) > 0 && all[len(all)-1].Status == PhaseDone {
 		r.st.Running, r.st.Finished, r.st.Next = false, true, nil
@@ -610,7 +614,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 }
 
 // planNext는 다음 단계 조건을 계산하고, 다 맞고 사람 확인이 필요 없으면 시작한다.
-func (r *Runner) planNext(ctx context.Context, on []fleet.VehicleStatus) {
+func (r *Runner) planNext(ctx context.Context, updating int) {
 	next := -1
 	for i, p := range r.st.Phases {
 		if p.Status == PhaseWaiting {
@@ -622,7 +626,7 @@ func (r *Runner) planNext(ctx context.Context, on []fleet.VehicleStatus) {
 		r.st.Next = nil
 		return
 	}
-	info := r.conditions(ctx, next, on)
+	info := r.conditions(ctx, next, updating)
 	r.st.Next = &info
 	if info.Ready && !info.NeedsConfirm && !r.st.Paused {
 		if err := r.startPhase(ctx, next); err != nil {
@@ -632,15 +636,12 @@ func (r *Runner) planNext(ctx context.Context, on []fleet.VehicleStatus) {
 	}
 }
 
-func (r *Runner) conditions(ctx context.Context, next int, on []fleet.VehicleStatus) NextInfo {
+// conditions는 다음 단계 시작 조건이다. updating은 켜진 대상 차량 가운데 받는 중인 차량 수다.
+func (r *Runner) conditions(ctx context.Context, next int, updating int) NextInfo {
 	s := r.st.Scenario
 	rule := s.Phases[next].Start
 	prev := r.st.Phases[next-1]
-	pct := 0
-	if prev.Total > 0 {
-		pct = prev.Done * 100 / prev.Total
-	}
-	updating := countUpdating(on)
+	pct := prev.percent()
 	info := NextInfo{
 		Index: next, NeedsConfirm: rule.Confirm,
 		PrevPercent: pct, PrevRemaining: prev.Total - prev.Done, PrevUpdating: updating, PrevOff: prev.Off,
