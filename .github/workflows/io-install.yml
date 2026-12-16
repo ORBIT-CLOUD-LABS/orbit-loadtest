@@ -8,6 +8,10 @@ on:
     paths:
       - "deploy/io/**"
       - "app/init/orbit-runserver.service"
+      - "app/init/orbit-analysis.socket"
+      - "app/init/orbit-analysis@.service"
+      - "analysis/CLAUDE.md"
+      - "analysis/settings.json"
       - "watchdog/alert_watchdog.py"
       - "watchdog/systemd/**"
       - ".github/workflows/io-install.yml"
