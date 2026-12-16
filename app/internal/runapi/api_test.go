@@ -92,6 +92,7 @@ type fixture struct {
 	queue   *runqueue.Queue
 	control *fakeControl
 	runner  *fakeRunner
+	server  *Server
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -105,7 +106,7 @@ func newFixture(t *testing.T) *fixture {
 	s := &Server{Queue: q, Control: c, Reports: fakeReports{}, Fleet: fakeFleet{}, Faults: faults.Injector{Runner: r, Netshoot: "netshoot"}, Version: "1.2.3"}
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { srv.Close(); cancel(); <-done })
-	return &fixture{srv: srv, exec: h, queue: q, control: c, runner: r}
+	return &fixture{srv: srv, exec: h, queue: q, control: c, runner: r, server: s}
 }
 
 func (f *fixture) do(t *testing.T, method, path string, body any) (*http.Response, []byte) {
