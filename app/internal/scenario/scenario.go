@@ -86,6 +86,8 @@ type StartRule struct {
 	OverlapPercent int    `json:"overlapPercent,omitempty"`
 	// Confirm이면 조건이 맞아도 사람이 "다음 단계 시작"을 눌러야 시작한다.
 	Confirm bool `json:"confirm,omitempty"`
+	// MaxUpdating은 시작할 때 받는 중(다운로드·설치)이어도 되는 차량 수다. 0이면 하나도 없어야 한다.
+	MaxUpdating int `json:"maxUpdating,omitempty"`
 }
 
 // Reminder는 단계 시작 뒤 정한 때에 사람에게 띄우는 손 작업 알림이다. 앱은 알리기만 한다.
@@ -192,6 +194,9 @@ func (s Scenario) Validate() []string {
 			}
 		default:
 			p = append(p, fmt.Sprintf("%d단계 시작 방식 %q를 모릅니다", n, ph.Start.Mode))
+		}
+		if ph.Start.MaxUpdating < 0 {
+			p = append(p, fmt.Sprintf("%d단계 받는 중 차량 기준은 0대 이상입니다", n))
 		}
 		for _, pin := range ph.Pins {
 			if (pin.At != PinAtStart && pin.At != PinAtDone) || pin.AfterMinutes < 0 || !slices.Contains(PinCategories, pin.Category) {

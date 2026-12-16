@@ -195,6 +195,40 @@ func TestRunnerCountsOnlineVehicles(t *testing.T) {
 	assert.True(t, logHas(st, "1단계 완료 · 켜진 차량 8대 · 꺼진 차량 2대"))
 }
 
+// 앞 단계가 50%에서 멈추고 나머지가 받는 중이면, 겹쳐 시작 비율을 넘어도 다음 단계를 자동으로 시작하지 않는다.
+func TestRunnerWaitsWhilePrevUpdating(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := testScenario()
+	s.Models[1].HWVersions = nil
+	require.NoError(t, e.runner.Start(ctx, "a", s))
+	e.upgrade(5, "1.1.0")
+	for i := 5; i < 10; i++ {
+		e.snap.Vehicles[i].Status = "DOWNLOADING"
+	}
+	e.runner.Tick(ctx)
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.Equal(t, PhaseWaiting, st.Phases[1].Status)
+	assert.Len(t, e.ota.reg, 2)
+	require.NotNil(t, st.Next)
+	assert.False(t, st.Next.Ready)
+	assert.Equal(t, 5, st.Next.PrevUpdating)
+	assert.Equal(t, 5, st.Next.PrevRemaining)
+
+	// 기준을 두면 그만큼은 받는 중이어도 시작한다
+	s.Phases[1].Start.MaxUpdating = 5
+	e2 := newEnv(t)
+	require.NoError(t, e2.runner.Start(ctx, "a", s))
+	e2.snap = e.snap
+	e2.runner.Tick(ctx)
+	assert.Equal(t, PhaseRunning, e2.runner.State().Phases[1].Status)
+
+	// 강제 시작은 그때의 진행률을 기록에 남긴다
+	require.NoError(t, e.runner.StartNext(ctx, true))
+	assert.True(t, logHas(e.runner.State(), "2단계를 조건 무시하고 강제 시작 · 1단계 50% · 남은 차량 5대 · 받는 중 5대"))
+}
+
 func logHas(st State, text string) bool {
 	for _, l := range st.Log {
 		if strings.Contains(l.Text, text) {

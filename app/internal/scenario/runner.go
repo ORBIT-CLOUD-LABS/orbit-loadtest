@@ -113,6 +113,16 @@ type NextInfo struct {
 	Conditions   []Condition `json:"conditions"`
 	Ready        bool        `json:"ready"`
 	NeedsConfirm bool        `json:"needsConfirm"`
+	// 앞 단계의 지금 진행이다. 강제 시작 확인 창과 기록에 쓴다.
+	PrevPercent   int `json:"prevPercent"`
+	PrevRemaining int `json:"prevRemaining"`
+	PrevUpdating  int `json:"prevUpdating"`
+	PrevOff       int `json:"prevOff"`
+}
+
+// progressText는 앞 단계 진행 한 줄이다. 강제 시작 기록과 손 작업 알림에 붙인다.
+func (n NextInfo) progressText() string {
+	return fmt.Sprintf("%d단계 %d%% · 남은 차량 %d대 · 받는 중 %d대 · 꺼진 차량 %d대", n.Index, n.PrevPercent, n.PrevRemaining, n.PrevUpdating, n.PrevOff)
 }
 
 // Condition은 다음 단계 시작 조건 하나다.
@@ -306,6 +316,17 @@ func online(vs []fleet.VehicleStatus) []fleet.VehicleStatus {
 	return out
 }
 
+// countUpdating은 펌웨어를 받거나 설치하는 중인 차량 수다.
+func countUpdating(vs []fleet.VehicleStatus) int {
+	n := 0
+	for _, v := range vs {
+		if v.Status == "DOWNLOADING" || v.Status == "INSTALLING" {
+			n++
+		}
+	}
+	return n
+}
+
 // progress는 version 이상인 차량 수를 차종별로 센다. vs는 켜진 차량만 넘긴다.
 func progress(s Scenario, vs []fleet.VehicleStatus, version string) (done, total int, by []ModelCount) {
 	idx := map[string]int{}
@@ -371,7 +392,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	if !r.st.Paused {
 		r.autoPause(ctx, now, cur)
 	}
-	r.planNext(ctx, snap, vs, now)
+	r.planNext(ctx, on)
 
 	if all := r.st.Phases; len(all) > 0 && all[len(all)-1].Status == PhaseDone {
 		r.st.Running, r.st.Finished, r.st.Next = false, true, nil
@@ -548,7 +569,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 }
 
 // planNext는 다음 단계 조건을 계산하고, 다 맞고 사람 확인이 필요 없으면 시작한다.
-func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.VehicleStatus, now time.Time) {
+func (r *Runner) planNext(ctx context.Context, on []fleet.VehicleStatus) {
 	next := -1
 	for i, p := range r.st.Phases {
 		if p.Status == PhaseWaiting {
@@ -560,7 +581,7 @@ func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.V
 		r.st.Next = nil
 		return
 	}
-	info := r.conditions(ctx, next, snap, vs)
+	info := r.conditions(ctx, next, on)
 	r.st.Next = &info
 	if info.Ready && !info.NeedsConfirm && !r.st.Paused {
 		if err := r.startPhase(ctx, next); err != nil {
@@ -570,16 +591,20 @@ func (r *Runner) planNext(ctx context.Context, snap fleet.Snapshot, vs []fleet.V
 	}
 }
 
-func (r *Runner) conditions(ctx context.Context, next int, snap fleet.Snapshot, vs []fleet.VehicleStatus) NextInfo {
+func (r *Runner) conditions(ctx context.Context, next int, on []fleet.VehicleStatus) NextInfo {
 	s := r.st.Scenario
 	rule := s.Phases[next].Start
 	prev := r.st.Phases[next-1]
-	info := NextInfo{Index: next, NeedsConfirm: rule.Confirm}
+	pct := 0
+	if prev.Total > 0 {
+		pct = prev.Done * 100 / prev.Total
+	}
+	updating := countUpdating(on)
+	info := NextInfo{
+		Index: next, NeedsConfirm: rule.Confirm,
+		PrevPercent: pct, PrevRemaining: prev.Total - prev.Done, PrevUpdating: updating, PrevOff: prev.Off,
+	}
 	if rule.Mode == StartOverlap {
-		pct := 0
-		if prev.Total > 0 {
-			pct = prev.Done * 100 / prev.Total
-		}
 		info.Conditions = append(info.Conditions, Condition{
 			Label: fmt.Sprintf("%d단계 %d%% 진행", next, rule.OverlapPercent), Detail: fmt.Sprintf("지금 %d%% · %d / %d대", pct, prev.Done, prev.Total),
 			OK: prev.Status != PhaseWaiting && prev.Total > 0 && pct >= rule.OverlapPercent,
@@ -589,6 +614,13 @@ func (r *Runner) conditions(ctx context.Context, next int, snap fleet.Snapshot, 
 			Label: fmt.Sprintf("%d단계 완료", next), Detail: fmt.Sprintf("%d / %d대", prev.Done, prev.Total), OK: prev.Status == PhaseDone,
 		})
 	}
+	// 앞 단계 실패·받는 중 차량은 목표 버전이 아니어서 위 진행률만으로는 보이지 않는다.
+	// 받는 중인 차량이 남아 있으면 부하가 겹쳐 단계 결과를 나눠 볼 수 없으므로 기다린다.
+	upLabel := "받는 중인 차량 없음"
+	if rule.MaxUpdating > 0 {
+		upLabel = fmt.Sprintf("받는 중인 차량 %d대 이하", rule.MaxUpdating)
+	}
+	info.Conditions = append(info.Conditions, Condition{Label: upLabel, Detail: fmt.Sprintf("지금 %d대 (다운로드·설치 중)", updating), OK: updating <= rule.MaxUpdating})
 	w := r.st.Watch
 	info.Conditions = append(info.Conditions, Condition{Label: "재시작 중인 차량 없음", Detail: fmt.Sprintf("지금 %d대", w.Restarting), OK: w.Restarting == 0})
 	if lim := s.AutoPause.DiskPercent; lim > 0 {
@@ -658,7 +690,7 @@ func (r *Runner) StartNext(ctx context.Context, force bool) error {
 	}
 	err := r.startPhase(ctx, n.Index)
 	if err == nil && !n.Ready {
-		r.logf("%d단계를 조건 무시하고 시작함", n.Index+1)
+		r.logf("%d단계를 조건 무시하고 강제 시작 · %s", n.Index+1, n.progressText())
 	}
 	if err == nil {
 		r.st.Next = nil
