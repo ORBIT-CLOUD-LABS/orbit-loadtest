@@ -28,7 +28,7 @@ type Submission struct {
 	// Author는 파일을 읽은 폴더로 정한 작성자다.
 	Author  catalog.Author
 	Request Request
-	// Raw는 요청 파일 내용 그대로다. 보고서에 남긴다.
+	// Raw는 요청 파일 내용 그대로다. 실행 서버가 보고서에 붙인다(plan.Run.Raw와 같다).
 	Raw []byte
 }
 

@@ -34,7 +34,7 @@ type Entry struct {
 	Faults []string `json:"faults,omitempty"`
 }
 
-// Condition은 실행 조건을 사람이 읽는 글로 돌려준다. Claude에 넘기는 상황에도 쓴다.
+// Condition은 실행 조건을 사람이 읽는 글로 돌려준다. Claude에 넘기는 상황(Candidate)에 담는다.
 func (e Entry) Condition() string {
 	switch e.Kind {
 	case KindInfra:

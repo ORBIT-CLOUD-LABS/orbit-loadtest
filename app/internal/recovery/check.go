@@ -12,6 +12,8 @@ import (
 type Candidate struct {
 	Entry  Entry  `json:"entry"`
 	Target string `json:"target,omitempty"`
+	// Condition은 Entry의 실행 조건 글이다. Claude가 고를 때 읽는다.
+	Condition string `json:"condition"`
 }
 
 // Candidates는 회차와 남은 캠페인(open)으로 실행 조건이 맞는 복구를 모두 돌려준다.
@@ -30,7 +32,7 @@ func Candidates(r Round, open []string) []Candidate {
 		}
 		for _, t := range targets {
 			if len(unmet(e, t, r, open)) == 0 {
-				out = append(out, Candidate{Entry: e, Target: t})
+				out = append(out, Candidate{Entry: e, Target: t, Condition: e.Condition()})
 			}
 		}
 	}

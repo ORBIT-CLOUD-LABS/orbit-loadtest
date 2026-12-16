@@ -97,36 +97,35 @@ func (r Runner) Run(ctx context.Context, round Round) (Outcome, error) {
 	if r.Config.Wait <= 0 || r.Config.Poll <= 0 {
 		return Outcome{}, errors.New("기다릴 시간과 확인 간격이 정해지지 않았습니다")
 	}
-	var out Outcome
 	unsettled, err := r.waitSettled(ctx)
 	if err != nil {
 		return Outcome{}, err
 	}
 	if unsettled == "" {
-		out.Status = StatusSettled
-		return out, nil
+		return Outcome{Status: StatusSettled}, nil
 	}
 
+	notBack := fmt.Sprintf("%s 안에 돌아오지 않았고(%s), ", r.Config.Wait, unsettled)
 	open, err := r.Cluster.OpenCampaigns(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Outcome{}, ctx.Err()
 		}
-		return r.stop(ctx, out, fmt.Sprintf("%s 안에 돌아오지 않았고(%s), 남은 캠페인을 읽지 못했습니다: %v", r.Config.Wait, unsettled, err)), nil
+		return r.stop(ctx, Outcome{}, notBack+fmt.Sprintf("남은 캠페인을 읽지 못했습니다: %v", err)), nil
 	}
 	cands := Candidates(round, open)
 	if len(cands) == 0 {
-		return r.stop(ctx, out, fmt.Sprintf("%s 안에 돌아오지 않았고(%s), 맞는 복구가 목록에 없습니다", r.Config.Wait, unsettled)), nil
+		return r.stop(ctx, Outcome{}, notBack+"맞는 복구가 목록에 없습니다"), nil
 	}
 	sub, err := r.Advisor.Advise(ctx, Situation{Round: round, Unsettled: unsettled, OpenCampaigns: open, Candidates: cands})
 	if err != nil {
 		if ctx.Err() != nil {
 			return Outcome{}, ctx.Err()
 		}
-		return r.stop(ctx, out, fmt.Sprintf("%s 안에 돌아오지 않았고(%s), 복구 요청을 받지 못했습니다: %v", r.Config.Wait, unsettled, err)), nil
+		return r.stop(ctx, Outcome{}, notBack+fmt.Sprintf("복구 요청을 받지 못했습니다: %v", err)), nil
 	}
 	d := Check(round, open, sub)
-	out.Decision = &d
+	out := Outcome{Decision: &d}
 	if !d.OK() {
 		return r.stop(ctx, out, d.Message()), nil
 	}
@@ -152,11 +151,12 @@ func (r Runner) Run(ctx context.Context, round Round) (Outcome, error) {
 		}
 	}
 	r.record(ctx, round, d, result, &out)
+	msg := d.Message() + "\n결과: " + result
 	if !recovered {
-		return r.stop(ctx, out, d.Message()+"\n결과: "+result), nil
+		return r.stop(ctx, out, msg), nil
 	}
 	out.Status = StatusRecovered
-	out.Err = errors.Join(out.Err, r.notify(ctx, d.Message()+"\n결과: "+result))
+	out.Err = errors.Join(out.Err, r.notify(ctx, msg))
 	return out, nil
 }
 
