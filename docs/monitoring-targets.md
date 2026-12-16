@@ -68,7 +68,7 @@ remote write 9090 은 k8s 노드 4대와 `192.168.100.1` 에서만 받는다. AS
 
 | 그룹 | 알림 | 조건 | 왜 |
 | --- | --- | --- | --- |
-| targets | `Watchdog` | 항상 발화 | 이 알림이 사라지면 알림 경로 자체가 죽은 것이다. 사람에게 보내지 않는다 |
+| targets | `Watchdog` | 항상 발화 | 이 알림이 사라지면 알림 경로 자체가 죽은 것이다. 사람에게 보내지 않는다. io 가 1분마다 보고 3분 동안 안 보이면 Discord 로 직접 알린다 (`watchdog/`, #111) |
 | targets | `TargetDown` | `up == 0`, 10m | node_exporter·kubelet·kube-state-metrics·Alertmanager 를 한 규칙으로 덮는다. Alloy 가 붙이는 job·instance 값에 의존하지 않게 job 별로 쪼개지 않았다 |
 | targets | `RemoteWriteRejected` | write 4xx·5xx > 0, 10m | label 붕괴 → `duplicate sample` 400 → Prometheus 2.45 가 배치 통째 Rollback. 패널이 비는 모습으로만 드러나 발견이 늦었다 (orbit-gitops#35, #38) |
 | kubernetes | `PodNotReady` | Ready=false, 10m | 복구 실험에서 보던 상태를 상시 감시로 돌린 것 |

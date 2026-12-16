@@ -184,3 +184,19 @@ sudo -u orbit-fault ssh -o BatchMode=yes <io 주소> true   # → Permission den
 ```
 
 장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 `sudo rm /var/lib/orbit-fault/active`로 지운다.
+
+## 알림 경로 감시
+
+알림은 metric VM에서 나가므로 metric VM이 죽으면 알림도 같이 죽는다. io가 1분마다 metric VM Alertmanager의 Watchdog 알림을 보고, 3분 동안 안 보이면 Discord 장애 채널로 직접 알린다(#111). 복구되면 한 번 더 알린다. 시험 중 일부러 넣은 장애의 알림은 끄지 않으며, 이 감시와 무관하다.
+
+필요한 것: io → `192.168.100.107:9093`(Alertmanager API) 접속, io → `discord.com` 443 접속, 장애 채널 Discord 웹후크(끝에 `/slack` 없음).
+
+```bash
+curl -sS -m 5 'http://192.168.100.107:9093/api/v2/alerts' -G --data-urlencode 'filter=alertname="Watchdog"' | grep -c Watchdog
+```
+
+→ 기대: `1` 이상. 시간 초과면 metric VM 방화벽(9093은 Tailscale 출발지만 허용)에 io 주소를 추가해야 한다. 그 규칙은 orbit-infrastructure에서 관리한다.
+
+설치(스크립트·systemd 타이머·환경 파일 `/etc/orbit-loadtest/alert-watchdog.env`)와 확인 방법은 [`watchdog/README.md`](../watchdog/README.md)를 따른다.
+
+→ 기대: `systemctl list-timers orbit-alert-watchdog.timer`에 다음 실행이 1분 안으로 나오고, `--test-notify`로 보낸 시험 메시지가 장애 채널에 온다.
