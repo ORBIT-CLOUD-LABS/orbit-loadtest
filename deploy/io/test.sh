@@ -449,6 +449,12 @@ expect_out "[ok] cdn-sub: get secrets -n cdn → no"
 expect_out "[ok] cdn-main: patch deployments --subresource=scale -n kube-system → yes"
 expect_out "[ok] ota-sub: patch deployments --subresource=scale -n ota → yes"
 
+CASE="astra에 닿지 않으면 항목마다 못 봄"
+run "" status --astra unreachable
+expect_rc 0
+expect_out "[다름] ota-main: delete pods -n ota — 약속: yes / 실제: 못 봄(astra sudo -n 또는 kubeconfig 없음)"
+expect_out "[다름] cdn-sub: get secrets -n cdn — 약속: no / 실제: 못 봄(astra sudo -n 또는 kubeconfig 없음)"
+
 CASE="6 분석: 계정·래퍼·sudoers·쓰기 폴더, 자격증명은 숨긴 입력"
 reset
 run "$ENROLL

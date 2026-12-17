@@ -223,8 +223,9 @@ $c create pods $app no
     got=$(sudo -n -u orbit-fault kubectl --kubeconfig "/etc/orbit-fault/kube/orbit-$c.yaml" auth can-i "$verb" "$@" -n "$ns" </dev/null 2>/dev/null)
     echo "$c $verb $res $ns $want ${got:-x}"
   done' >"$work/can-i" 2>/dev/null || true
+  # 결과가 없으면(astra 접속·sudo 실패) grep은 1로 끝나 set -e가 루프를 멈추므로, 없어도 0으로 끝나는 awk로 찾는다
   printf '%s' "$checks" | while read -r c verb res ns want; do
-    got=$(grep "^$c $verb $res $ns $want " "$work/can-i" | awk '{print $6}')
+    got=$(awk -v k="$c $verb $res $ns $want " 'index($0, k) == 1 { print $6 }' "$work/can-i")
     case $got in yes | no) ;; *) got="못 봄(astra sudo -n 또는 kubeconfig 없음)" ;; esac
     case $res in */*) asked="${res%%/*} --subresource=${res#*/}" ;; *) asked=$res ;; esac
     if [ "$got" = "$want" ]; then
