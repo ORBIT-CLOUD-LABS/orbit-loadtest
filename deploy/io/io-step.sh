@@ -365,6 +365,14 @@ set_run_args() {
   } | write_new 0644 root:root "$RUN_ENV"
 }
 
+# set_watchdog_url: alert-watchdog.env의 ALERTMANAGER_URL을 이 스크립트 값으로 바꾼다. 웹훅 등 다른 줄은 그대로 둔다.
+set_watchdog_url() {
+  {
+    grep -v '^ALERTMANAGER_URL=' "$WD_ENV"
+    printf 'ALERTMANAGER_URL=%s\n' "$ALERTMANAGER_URL"
+  } | write_new 0600 root:root "$WD_ENV"
+}
+
 # watchdog_reasons: 알림 감시를 설치하지 못하는 이유를 부른 쪽의 why에 덧붙인다
 watchdog_reasons() {
   am_ok || add_why "io → metric VM 9093 접속 안 됨(orbit-infrastructure 방화벽 대기)"
@@ -380,6 +388,10 @@ install_watchdog() {
   if [ -n "$why" ]; then
     say "  건너뜀: $why"
     return 0
+  fi
+  # 주소는 웹훅을 쓸 때 한 번 적히므로, 이 스크립트의 주소가 바뀌면 여기서 맞춘다
+  if [ "$(env_value "$WD_ENV" ALERTMANAGER_URL)" != "$ALERTMANAGER_URL" ]; then
+    act "alert-watchdog.env 갱신: ALERTMANAGER_URL=$ALERTMANAGER_URL" set_watchdog_url
   fi
   [ -d "$WD_DIR" ] || act "$WD_DIR 만들기" mkd 0755 root:root "$WD_DIR"
   if ! cmp -s "$src/alert_watchdog.py" "$WD_DIR/alert_watchdog.py"; then
