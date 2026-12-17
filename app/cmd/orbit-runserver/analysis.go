@@ -34,9 +34,10 @@ func (a analyst) Analyze(ctx context.Context, f schedule.Finished) (string, erro
 	if fault == "" {
 		fault = "장애 없음"
 	}
-	msg := fmt.Sprintf("분석: %s %s · %s — 판정 %s\n%s\n다음에 볼 것: %s\n분석 문서: %s",
+	msg := fmt.Sprintf("분석: %s %s · %s — 판정 %s\n%s\n다음에 볼 것: %s\n분석 문서: %s\n기록지: %s",
 		f.RunID, f.Combo.Scenario, fault, sum.Verdict, sum.Summary, sum.NextLook,
-		filepath.Join(a.a.Client.Dirs.Result(f.RunID), analysis.AnalysisFile))
+		filepath.Join(a.a.Client.Dirs.Result(f.RunID), analysis.AnalysisFile),
+		filepath.Join(a.a.Client.Dirs.Job(f.JobID), analysis.RecordFile))
 	return redact.Default().String(msg), nil
 }
 

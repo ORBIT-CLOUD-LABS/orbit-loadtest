@@ -49,6 +49,9 @@ func (a Analyst) Analyze(ctx context.Context, r Round) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
+	if err := PublishRecord(dirs, r.RunID, r.JobID); err != nil {
+		return sum, err
+	}
 	rec, rate, lost, err := Measured(dirs.Job(r.JobID))
 	if err != nil {
 		rec, rate, lost = "보고서 없음", "보고서 없음", "보고서 없음"
