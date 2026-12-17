@@ -180,10 +180,12 @@ func TestReporterWritesPanelShots(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Contains(t, rep.Files, panelshot.Index)
-	assert.Equal(t, "35", files["첨부/20261216-140500-r7-network-35.png"], "사진은 받은 그대로 남긴다")
-	assert.Equal(t, "23", files["첨부/20261216-140000-r7-ota-server-23.png"])
-	assert.NotContains(t, files, "첨부/20261216-140500-r7-ota-server-13.png")
-	assert.Contains(t, files[panelshot.Index], "| 사진 2 주입부터 복구 끝까지 | `첨부/20261216-140500-r7-network-35.png` |")
+	// 실행 서버 시각이 UTC여도 파일 이름과 구간은 렌더러 tz와 같은 KST로 적는다.
+	assert.Equal(t, "35", files["첨부/20261216-230500-r7-network-35.png"], "사진은 받은 그대로 남긴다")
+	assert.Equal(t, "23", files["첨부/20261216-230000-r7-ota-server-23.png"])
+	assert.NotContains(t, files, "첨부/20261216-230500-r7-ota-server-13.png")
+	assert.Contains(t, files[panelshot.Index], "| 사진 2 주입부터 복구 끝까지 | `첨부/20261216-230500-r7-network-35.png` |")
+	assert.Contains(t, files[panelshot.Index], "2026-12-16 23:05:00 ~ 2026-12-16 23:17:00")
 	assert.Contains(t, files[panelshot.Index], "사진 없음: grafana GET /render: 500")
 	assert.NotContains(t, files[panelshot.Index], "192.168.100.107", "사진 목록은 가림 필터를 거친다")
 }

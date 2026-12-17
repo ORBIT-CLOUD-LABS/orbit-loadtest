@@ -21,6 +21,10 @@ const (
 	renderTimeout = 90 * time.Second
 )
 
+// KST는 렌더 시간대(renderTZ)와 같은 시간대다. 사진에 붙이는 시각(파일 이름, 사진 목록 구간)은 이것으로 적어야
+// 사진 축과 맞는다. 한국은 서머타임이 없어 고정 시차로 둔다.
+var KST = time.FixedZone("KST", 9*60*60)
+
 var pngSignature = []byte("\x89PNG\r\n\x1a\n")
 
 // PanelPath는 대시보드 uid의 패널 하나를 from~to 구간으로 여는 주소(BaseURL 뒤)다.

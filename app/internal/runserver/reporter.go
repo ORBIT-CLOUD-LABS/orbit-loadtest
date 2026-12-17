@@ -42,6 +42,10 @@ const (
 	launchLookback = 24 * time.Hour
 )
 
+// shotsTimeout은 기록지 패널 사진을 모두 받는 데 쓰는 시간이다. 보고서 제한 시간(reportTimeout) 안에서
+// 판정 파일을 남길 시간을 남긴다. 넘으면 남은 사진은 받지 못한 이유와 함께 목록에만 남는다.
+const shotsTimeout = 4 * time.Minute
+
 // ReportGrafana는 구간 리포트·측정에 쓰는 Grafana 조회다. grafana.Client가 채운다.
 type ReportGrafana interface {
 	rangereport.Source
@@ -153,9 +157,12 @@ func (p *Reporter) write(ctx context.Context, job runqueue.Job, st scenario.Stat
 		rep.Conditions.ImagesErr = "Grafana 토큰 없음"
 	}
 	if p.Shots != nil {
-		// 사진(PNG)은 가림 필터를 거치지 않고 바로 남긴다. 받지 못한 사진은 사진 목록에 이유가 남는다.
-		shots := panelshot.Take(ctx, p.Shots, panelshot.Plan(job.ID, rep.Range.From, rep.Range.To, rep.Faults, now.Location()), write)
-		files[panelshot.Index] = panelshot.Markdown(job.ID, shots, p.GrafanaURL, now.Location())
+		// 사진(PNG)은 가림 필터를 거치지 않고 바로 남긴다(패널 범례는 VM·클러스터·파드 이름이다). 받지 못한
+		// 사진은 사진 목록에 이유가 남는다. 사진이 늦어도 판정 파일·알림이 밀리지 않게 시간을 따로 정한다.
+		sctx, cancel := context.WithTimeout(ctx, shotsTimeout)
+		shots := panelshot.Take(sctx, p.Shots, panelshot.Plan(job.ID, rep.Range.From, rep.Range.To, rep.Faults), write)
+		cancel()
+		files[panelshot.Index] = panelshot.Markdown(job.ID, shots, p.GrafanaURL)
 	}
 	m[runreport.MetricLost] = lost
 	rep.Verdict = runreport.Judge(p.Criteria, m)

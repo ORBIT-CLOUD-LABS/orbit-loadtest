@@ -8,6 +8,7 @@ package panelshot
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,41 +73,49 @@ type Shot struct {
 	Err      string
 }
 
+// errorPanels는 오류와 지연(사진 1·4), causePanels는 원인 후보 패널이다.
+var (
+	errorPanels = []Panel{server5xx, checkinP99}
+	causePanels = []Panel{dbPending, dbConnections, edgeStatus, podRestarts}
+)
+
 // Plan은 회차 구간 from~to와 그 안에 넣은 장애로 받을 사진 목록을 정한다. 기준 구간은 회차 시작부터 첫
-// 장애 주입까지이고, 장애가 없으면 회차 전체다. 파일 이름의 시각은 loc 기준이다.
-func Plan(runID int64, from, to time.Time, faults []runreport.FaultRecord, loc *time.Location) []Shot {
+// 장애 주입까지이고, 장애가 없으면 회차 전체다. 파일 이름의 시각은 KST다.
+func Plan(runID int64, from, to time.Time, faults []runreport.FaultRecord) []Shot {
 	var shots []Shot
-	add := func(role Role, p Panel, a, b time.Time) {
-		shots = append(shots, Shot{Role: role, Panel: p, From: a, To: b, File: fileName(runID, p, a, loc)})
+	used := map[string]bool{}
+	add := func(role Role, a, b time.Time, panels ...Panel) {
+		for _, p := range panels {
+			// 같은 패널을 같은 시각(초)부터 다른 구간으로 받으면(첫 주입이 회차 시작 5분 뒤) 이름이 겹친다.
+			// Take는 같은 파일을 한 번만 받으므로 이름을 따로 둔다.
+			file := fileName(runID, p, a)
+			base := strings.TrimSuffix(file, ".png")
+			for n := 2; used[file]; n++ {
+				file = fmt.Sprintf("%s-%d.png", base, n)
+			}
+			used[file] = true
+			shots = append(shots, Shot{Role: role, Panel: p, From: a, To: b, File: file})
+		}
 	}
 	if len(faults) == 0 {
-		add(RoleBase, server5xx, from, to)
-		add(RoleBase, checkinP99, from, to)
-		for _, p := range []Panel{dbPending, dbConnections, edgeStatus, podRestarts} {
-			add(RoleCause, p, from, to)
-		}
+		add(RoleBase, from, to, errorPanels...)
+		add(RoleCause, from, to, causePanels...)
 		return shots
 	}
 	first := faults[0]
 	fa, fb := faultWindow(faults, to)
 	if first.Injected.After(from) {
-		add(RoleBase, server5xx, from, first.Injected)
-		add(RoleBase, checkinP99, from, first.Injected)
+		add(RoleBase, from, first.Injected, errorPanels...)
 	}
 	pair := targetPair(first.Target)
+	signal := vipOwner
 	if pair == "ota" || pair == "cdn" {
-		add(RoleFault, runningPods, fa, fb)
-	} else {
-		add(RoleFault, vipOwner, fa, fb)
+		signal = runningPods
 	}
-	for _, p := range failoverPanels(pair) {
-		add(RoleFailover, p, fa, fb)
-	}
-	add(RoleFaultErr, server5xx, fa, fb)
-	add(RoleFaultErr, checkinP99, fa, fb)
-	for _, p := range []Panel{dbPending, dbConnections, edgeStatus, podRestarts} {
-		add(RoleCause, p, fa, fb)
-	}
+	add(RoleFault, fa, fb, signal)
+	add(RoleFailover, fa, fb, failoverPanels(pair)...)
+	add(RoleFaultErr, fa, fb, errorPanels...)
+	add(RoleCause, fa, fb, causePanels...)
 	return shots
 }
 
@@ -147,8 +156,8 @@ func failoverPanels(pair string) []Panel {
 }
 
 // fileName은 양식의 사진 파일 이름 YYYYMMDD-HHMMSS-r<RUN_ID>-<대시보드>-<패널 id>.png다.
-func fileName(runID int64, p Panel, at time.Time, loc *time.Location) string {
-	return fmt.Sprintf("%s/%s-r%d-%s-%d.png", Dir, at.In(loc).Format("20060102-150405"), runID, p.Slug, p.ID)
+func fileName(runID int64, p Panel, at time.Time) string {
+	return fmt.Sprintf("%s/%s-r%d-%s-%d.png", Dir, at.In(grafana.KST).Format("20060102-150405"), runID, p.Slug, p.ID)
 }
 
 // Renderer는 패널 사진을 받는다. grafana.Client가 채운다.
@@ -159,8 +168,7 @@ type Renderer interface {
 // Take는 사진을 차례로 받아 write로 남기고, 받은 결과(받지 못한 이유 포함)를 돌려준다. 같은 파일은 한 번만
 // 받는다. 연달아 maxFailures번 받지 못하면 남은 사진은 받지 않고 같은 이유를 적는다.
 func Take(ctx context.Context, r Renderer, shots []Shot, write func(name string, data []byte) error) []Shot {
-	out := make([]Shot, len(shots))
-	copy(out, shots)
+	out := slices.Clone(shots)
 	done := map[string]string{} // 받은 파일 → 받지 못한 이유(받았으면 "")
 	failures, last := 0, ""
 	for i := range out {
@@ -189,12 +197,12 @@ func Take(ctx context.Context, r Renderer, shots []Shot, write func(name string,
 }
 
 // Markdown은 사진 목록(Index)이다. 분석 계정의 Claude가 기록지에서 사진을 가리킬 때 읽는다.
-func Markdown(runID int64, shots []Shot, grafanaURL string, loc *time.Location) string {
+func Markdown(runID int64, shots []Shot, grafanaURL string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# 회차 %d 패널 사진\n\n", runID)
 	b.WriteString("기록지에서는 보고서 폴더 기준 경로(`./" + Dir + "/...`)로 가리킨다. 받지 못한 사진은 상태에 이유가 있다.\n\n")
 	b.WriteString("| 자리 | 파일 | 대시보드 · 패널 | 구간 (KST) | Grafana | 상태 |\n| --- | --- | --- | --- | --- | --- |\n")
-	tf := func(t time.Time) string { return t.In(loc).Format("2006-01-02 15:04:05") }
+	tf := func(t time.Time) string { return t.In(grafana.KST).Format("2006-01-02 15:04:05") }
 	for _, s := range shots {
 		link := "-"
 		if grafanaURL != "" {

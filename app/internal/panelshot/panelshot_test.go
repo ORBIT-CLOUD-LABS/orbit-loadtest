@@ -9,10 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
 
-var kst = time.FixedZone("KST", 9*60*60)
+var kst = grafana.KST
 
 func at(hms string) time.Time {
 	t, err := time.ParseInLocation("2006-01-02 15:04:05", "2026-12-18 "+hms, kst)
@@ -39,7 +40,7 @@ func summarize(shots []Shot) []planned {
 
 func TestPlanVIPFault(t *testing.T) {
 	faults := []runreport.FaultRecord{{Target: "rp-cdn-1:nginx", Injected: at("10:20:00"), Recovered: at("10:23:10")}}
-	got := summarize(Plan(42, at("10:00:00"), at("10:40:00"), faults, kst))
+	got := summarize(Plan(42, at("10:00:00"), at("10:40:00"), faults))
 	assert.Equal(t, []planned{
 		{RoleBase, 23, "10:00:00", "10:20:00", "첨부/20261218-100000-r42-ota-server-23.png"},
 		{RoleBase, 34, "10:00:00", "10:20:00", "첨부/20261218-100000-r42-network-34.png"},
@@ -56,7 +57,7 @@ func TestPlanVIPFault(t *testing.T) {
 
 func TestPlanClusterFaultWithoutRecovery(t *testing.T) {
 	faults := []runreport.FaultRecord{{Target: "ota-main/orbit-server", Injected: at("10:20:00")}}
-	got := summarize(Plan(7, at("10:00:00"), at("10:40:00"), faults, kst))
+	got := summarize(Plan(7, at("10:00:00"), at("10:40:00"), faults))
 	require.Len(t, got, 10)
 	assert.Equal(t, planned{RoleFault, 26, "10:15:00", "10:45:00", "첨부/20261218-101500-r7-cluster-pods-26.png"}, got[2])
 	assert.Equal(t, 27, got[3].Panel)
@@ -65,15 +66,23 @@ func TestPlanClusterFaultWithoutRecovery(t *testing.T) {
 
 func TestPlanUnknownPairShowsBothClusters(t *testing.T) {
 	faults := []runreport.FaultRecord{{Target: "fw-1", Injected: at("10:00:00"), Recovered: at("10:01:00")}}
-	shots := Plan(1, at("10:00:00"), at("10:30:00"), faults, kst)
+	shots := Plan(1, at("10:00:00"), at("10:30:00"), faults)
 	// 회차 시작에 넣었으면 기준 구간이 없다.
 	assert.Equal(t, RoleFault, shots[0].Role)
 	assert.Equal(t, 35, shots[0].Panel.ID)
 	assert.Equal(t, []int{27, 28}, []int{shots[1].Panel.ID, shots[2].Panel.ID})
 }
 
+func TestPlanKeepsDifferentRangesApart(t *testing.T) {
+	// 회차 시작 5분 뒤에 넣으면 기준 구간과 장애 구간이 같은 시각에서 시작한다.
+	faults := []runreport.FaultRecord{{Target: "rp-cdn-1", Injected: at("10:05:00"), Recovered: at("10:06:00")}}
+	got := summarize(Plan(5, at("10:00:00"), at("10:30:00"), faults))
+	assert.Equal(t, planned{RoleBase, 23, "10:00:00", "10:05:00", "첨부/20261218-100000-r5-ota-server-23.png"}, got[0])
+	assert.Equal(t, planned{RoleFaultErr, 23, "10:00:00", "10:11:00", "첨부/20261218-100000-r5-ota-server-23-2.png"}, got[4])
+}
+
 func TestPlanNoFault(t *testing.T) {
-	got := summarize(Plan(3, at("10:00:00"), at("10:30:00"), nil, kst))
+	got := summarize(Plan(3, at("10:00:00"), at("10:30:00"), nil))
 	require.Len(t, got, 6)
 	assert.Equal(t, planned{RoleBase, 23, "10:00:00", "10:30:00", "첨부/20261218-100000-r3-ota-server-23.png"}, got[0])
 	assert.Equal(t, RoleCause, got[5].Role)
@@ -127,10 +136,10 @@ func TestMarkdown(t *testing.T) {
 		{Role: RoleBase, Panel: server5xx, From: at("10:00:00"), To: at("10:20:00"), File: "첨부/a.png"},
 		{Role: RoleCause, Panel: dbPending, From: at("10:15:00"), To: at("10:28:10"), File: "첨부/b.png", Err: "500 | x\ny"},
 	}
-	md := Markdown(42, shots, "http://grafana:3000/", kst)
+	md := Markdown(42, shots, "http://grafana:3000/")
 	assert.Contains(t, md, "# 회차 42 패널 사진")
 	assert.Contains(t, md, "| 사진 1 기준 구간 | `첨부/a.png` | OTA 서버 현황 · 5xx 응답 (API·상태 코드별) (패널 23) | 2026-12-18 10:00:00 ~ 2026-12-18 10:20:00 | [열기](http://grafana:3000/d/orbit-server?from="+
 		"1797555600000&to=1797556800000&viewPanel=23) | 받음 |")
 	assert.Contains(t, md, "| 사진 없음: 500 / x y |")
-	assert.Contains(t, Markdown(1, shots, "", kst), "| - | 받음 |")
+	assert.Contains(t, Markdown(1, shots, ""), "| - | 받음 |")
 }
