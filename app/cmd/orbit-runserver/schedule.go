@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/analysis"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
@@ -56,7 +57,11 @@ func newScheduler(path, dataDir string, d scheduleDeps) (*schedule.Scheduler, er
 		if err := wireSchedule(s, c, d); err != nil {
 			return nil, err
 		}
-		wireAnalysis(s, d.analysisSocket, dataDir)
+		var writeJob analysis.WriteJobFile
+		if d.queue != nil {
+			writeJob = d.queue.WriteFile
+		}
+		wireAnalysis(s, d.analysisSocket, dataDir, writeJob)
 	}
 	if err := s.Open(filepath.Join(dataDir, "schedule")); err != nil {
 		return nil, err

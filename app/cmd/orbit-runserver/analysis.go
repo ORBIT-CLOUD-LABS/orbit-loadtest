@@ -55,15 +55,16 @@ func autoRecovery(s recovery.Status) string {
 }
 
 // wireAnalysis는 일정에 Claude 분석·복구 고르기와 복구 흐름 보고서 줄을 연결한다. socket이 비면 Claude를 부르지
-// 않는다(계획 폴더에 들어온 계획만 돌리고, 잔잔해지지 않으면 복구를 고르지 못해 사람을 부름).
-func wireAnalysis(s *schedule.Scheduler, socket, dataDir string) {
+// 않는다(계획 폴더에 들어온 계획만 돌리고, 잔잔해지지 않으면 복구를 고르지 못해 사람을 부름). writeJob은 검사한
+// 기록지를 회차 보고서 폴더에 쓴다(작업 큐).
+func wireAnalysis(s *schedule.Scheduler, socket, dataDir string, writeJob analysis.WriteJobFile) {
 	dirs := analysis.Dirs{Data: dataDir}
 	s.Report = func(_ context.Context, runID, line string) error { return appendRecoveryLine(dirs, runID, line) }
 	if socket == "" {
 		return
 	}
 	c := analysis.Client{Socket: socket, Dirs: dirs}
-	s.Analyst = analyst{a: analysis.Analyst{Client: c}}
+	s.Analyst = analyst{a: analysis.Analyst{Client: c, WriteJobFile: writeJob}}
 	s.Advisor = analysis.Advisor{Client: c}
 }
 
