@@ -69,7 +69,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | Vault AppRole | io에서 role id·secret id로 로그인된다(받은 토큰은 찍지 않고 15분 TTL로 끝남) | orbit-infrastructure |
 | `orbit_vip_owner` | `pair` label에 `fw`·`rp-core`·`rp-ota`·`rp-cdn`이 있다 | orbit-infrastructure (#228/#233) |
 | `kube_deployment_status_replicas_available` | `cluster` label에 `ota-main`·`ota-sub`·`cdn-main`·`cdn-sub`가 있다 | orbit-gitops |
-| `kube_pod_container_info` | namespace `ota`·`cdn`에 `image` label이 있다 | orbit-gitops |
+| `kube_pod_container_info` | namespace `ota`·`cdn`에 `image_spec` label이 있다(보고서의 server·Edge 이미지) | orbit-gitops |
 
 Grafana 조회는 io의 Grafana 토큰으로 데이터 소스 프록시(`uid prometheus`)를 읽는다.
 
