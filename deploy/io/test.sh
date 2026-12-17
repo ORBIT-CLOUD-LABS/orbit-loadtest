@@ -73,8 +73,11 @@ done
 SUDO_USER=alice exec "$@"
 EOF
 
+# 장애용 RBAC는 deployments/scale 하위 리소스만 patch를 준다. Deployment 자체 patch(이름이 scale인 것 포함)는 거부
 stub kubectl <<'EOF'
 case "$*" in
+  *"can-i patch deployments --subresource=scale "*) echo yes ;;
+  *"can-i patch "*) echo no ;;
   *"can-i get secrets"* | *"can-i delete deployments"* | *"can-i create pods"*) echo no ;;
   *) echo yes ;;
 esac
@@ -442,7 +445,8 @@ run "" status --astra astra
 expect_rc 0
 expect_out "[ok] ota-main: delete pods -n ota → yes"
 expect_out "[ok] cdn-sub: get secrets -n cdn → no"
-expect_out "[ok] cdn-main: patch deployments/scale -n kube-system → yes"
+expect_out "[ok] cdn-main: patch deployments --subresource=scale -n kube-system → yes"
+expect_out "[ok] ota-sub: patch deployments --subresource=scale -n ota → yes"
 
 CASE="6 분석: 계정·래퍼·sudoers·쓰기 폴더, 자격증명은 숨긴 입력"
 reset
