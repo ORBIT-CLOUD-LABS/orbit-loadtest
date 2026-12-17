@@ -19,7 +19,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | `--es-url <주소>`, `--es-user <계정>` | 조회 래퍼 Elasticsearch 주소·읽기 전용 계정. 비어 있으면 비밀번호를 묻는다 |
 | `--query-host <주소>` | io에서 닿는 astra 주소(조회 강제 명령). 없으면 `--fault-host` |
 
-필요한 것: Mac에 Go(`app/go.mod`), io에 SSH 접속과 sudo 권한. io는 Ubuntu다. `~/.orbit/vault-ca.crt`가 있으면 io에 없을 때만 올린다.
+필요한 것: Mac에 Go(`app/go.mod`), io에 SSH 접속과 sudo 권한. io는 Ubuntu다. `~/.orbit/vault-ca.crt`가 있으면 io에 없을 때만 올린다. `~/.orbit/efk-ca.crt`(Elasticsearch 내부 CA)가 있으면 6 분석이 `/etc/orbit-query/es-ca.crt`로 두고 조회 래퍼 `elasticsearch.caCert`가 비었을 때 채운다.
 
 ## 단계
 
