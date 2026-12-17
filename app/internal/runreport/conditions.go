@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/rangereport"
 )
@@ -37,17 +38,19 @@ type BatchCondition struct {
 
 // Images는 구간에 돌던 OTA 서버·CDN Edge 컨테이너 이미지를 kube-state-metrics의
 // kube_pod_container_info로 읽는다. 구간 안에서 이미지가 바뀌었으면 둘 다 나온다.
+// 이미지를 digest로 고정하면 image label에는 이미지 ID(sha256:…)만 남아, 매니페스트에
+// 적은 이미지 문자열인 image_spec label을 읽고 버전이 보이게 @sha256: 뒤를 뗀다.
 func Images(ctx context.Context, src rangereport.Source, r rangereport.Range) (server, edge []string, err error) {
-	q := fmt.Sprintf(`count by (namespace, container, image) (last_over_time(kube_pod_container_info{namespace=~"ota|cdn"}[%s]))`,
+	q := fmt.Sprintf(`count by (namespace, container, image_spec) (last_over_time(kube_pod_container_info{namespace=~"ota|cdn"}[%s]))`,
 		rangereport.PromDuration(r.To.Sub(r.From)))
 	res, err := src.PromInstant(ctx, q, r.To)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, s := range res {
-		image := s.Metric["image"]
+		image, _, _ := strings.Cut(s.Metric["image_spec"], "@")
 		if image == "" {
-			image = "(image label 없음)"
+			image = "(image_spec label 없음)"
 		}
 		img := s.Metric["container"] + " " + image
 		switch s.Metric["namespace"] {

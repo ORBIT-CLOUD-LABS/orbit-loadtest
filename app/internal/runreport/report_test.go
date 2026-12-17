@@ -16,17 +16,21 @@ import (
 func TestImages(t *testing.T) {
 	r := testRange()
 	src := &promSource{rules: []promRule{{match: "kube_pod_container_info", res: []grafana.PromSample{
-		sample(1, "namespace", "ota", "container", "orbit-server", "image", "ghcr.io/orbit/server:1.4.0"),
-		sample(1, "namespace", "ota", "container", "orbit-server", "image", "ghcr.io/orbit/server:1.3.9"),
-		sample(1, "namespace", "cdn", "container", "nginx", "image", "nginx:1.27"),
-		sample(1, "namespace", "cdn", "container", "nginx", "image", "nginx:1.27"),
-		sample(1, "namespace", "cdn", "container", "exporter"),
+		sample(1, "namespace", "ota", "container", "orbit-server",
+			"image", "sha256:d423ed2f", "image_spec", "ghcr.io/orbit/server:1.4.0@sha256:d12cda3a"),
+		sample(1, "namespace", "ota", "container", "orbit-server",
+			"image", "sha256:84c1aa01", "image_spec", "ghcr.io/orbit/server:1.3.9@sha256:5b7e9f20"),
+		sample(1, "namespace", "cdn", "container", "nginx", "image", "sha256:0f3e", "image_spec", "nginx:1.27@sha256:aa11"),
+		sample(1, "namespace", "cdn", "container", "nginx", "image", "sha256:0f3e", "image_spec", "nginx:1.27@sha256:bb22"),
+		sample(1, "namespace", "cdn", "container", "busybox", "image", "busybox:1.36", "image_spec", "busybox:1.36"),
+		sample(1, "namespace", "cdn", "container", "exporter", "image", "sha256:77aa"),
 	}}}}
 
 	server, edge, err := Images(context.Background(), src, r)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"orbit-server ghcr.io/orbit/server:1.3.9", "orbit-server ghcr.io/orbit/server:1.4.0"}, server)
-	assert.Equal(t, []string{"exporter (image label 없음)", "nginx nginx:1.27"}, edge)
+	assert.Equal(t, []string{"busybox busybox:1.36", "exporter (image_spec label 없음)", "nginx nginx:1.27"}, edge)
+	assert.Contains(t, src.queries[0], "image_spec")
 	assert.Contains(t, src.queries[0], "[1800s]")
 
 	_, _, err = Images(context.Background(), &promSource{rules: []promRule{{err: errors.New("403")}}}, r)
