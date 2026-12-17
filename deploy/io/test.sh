@@ -481,7 +481,9 @@ has_mode "$ROOT/etc/orbit-query" 700 || fail "설정 폴더가 0700이 아님"
 for d in analysis plans/claude requests/catalog requests/recovery; do
   has_mode "$ROOT/var/lib/orbit-runserver/$d" 2770 || fail "$d 폴더가 2770이 아님"
 done
-expect_out 'command="/usr/local/sbin/orbit-query-astra.sh io" ssh-ed25519 AAAAfake'
+expect_out "orbit-infrastructure query_access_callers에 name: io로 등록할 공개키"
+expect_out "    ssh-ed25519 AAAAfake"
+expect_no_out "authorized_keys에 넣을 줄"
 expect_out "6 분석(orbit-query): 설치됨, 조회 일부 못 함 — Elasticsearch CA 없음(Mac ~/.orbit/efk-ca.crt), astra 조회 강제 명령 안 됨"
 [ -z "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["elasticsearch"].get("caCert",""))' "$ROOT/etc/orbit-query/config.json")" ] || fail "CA가 없는데 caCert를 채움"
 expect_out "[ok] docker 그룹 → 아님"
