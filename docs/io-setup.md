@@ -385,7 +385,7 @@ io에서 시험 결과를 분석하는 계정(Claude Code, #108)은 지표·로�
 
 [스크립트로 설치](#스크립트로-설치)에 `--analysis`를 주면 6 분석 단계가 계정·래퍼·sudoers·쓰기 폴더를 만들고, Grafana Viewer 토큰(과 `--es-user`를 주면 ES 비밀번호)을 숨긴 입력으로 받아 설정에 넣는다. 래퍼 astra 키가 비었으면 만들고 astra에 넣을 `authorized_keys` 줄을 보인다. 등록한 뒤 다시 실행하면 `kubectl get namespaces`로 붙는지 본다.
 
-Elasticsearch 인증서는 orbit-infrastructure efk role의 내부 CA로 발급돼 있어 시스템 CA로는 확인되지 않는다. 그 CA(공개 인증서, astra `/etc/fluent-bit/efk-ca.crt`)를 Mac `~/.orbit/efk-ca.crt`에 두고 실행하면 io `/etc/orbit-query/es-ca.crt`(`orbit-query` 0600)로 올리고, 설정의 `elasticsearch.caCert`가 비었을 때만 이 경로를 채운다. 파일이 바뀌면 다음 실행에 바꾼다. 손으로 정한 `caCert`는 그대로 둔다. `https` 주소인데 `caCert`가 없으면 요약에 `Elasticsearch CA 없음`을 보인다.
+Elasticsearch 인증서는 orbit-infrastructure efk role의 내부 CA로 발급돼 있어 시스템 CA로는 확인되지 않는다. 그 CA(공개 인증서, astra `/etc/fluent-bit/efk-ca.crt`)를 Mac `~/.orbit/efk-ca.crt`에 두고 실행하면 io `/etc/orbit-query/es-ca.crt`(`orbit-query` 0600)로 올리고, 설정의 `elasticsearch.caCert`가 비었을 때만 이 경로를 채운다. 파일이 바뀌면 다음 실행에 바꾼다. 손으로 정한 `caCert`는 그대로 둔다. `https` 주소인데 `caCert`가 없으면 요약에 `Elasticsearch CA 없음`을, `caCert`에 적은 파일이 없으면 `Elasticsearch CA 파일 없음(<경로>)`을 보인다.
 
 ```bash
 scp <astra>:/etc/fluent-bit/efk-ca.crt ~/.orbit/efk-ca.crt   # 한 번만

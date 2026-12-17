@@ -523,7 +523,12 @@ install_analysis() {
   if [ -e "$src/efk-ca.crt" ] && ! cmp -s "$src/efk-ca.crt" "$QUERY_ES_CA"; then
     act "Elasticsearch CA 설치 ($QUERY_ES_CA, $QUERY_USER 0600)" put 0600 "$QUERY_USER:$QUERY_USER" "$src/efk-ca.crt" "$QUERY_ES_CA"
   fi
-  [ ! -e "$QUERY_ES_CA" ] || query_default elasticsearch.caCert /etc/orbit-query/es-ca.crt
+  if [ -e "$QUERY_ES_CA" ]; then
+    # 지난 실행이 put의 chown에서 멈췄으면 내용은 같아도 root 소유로 남으므로 소유자·권한은 매번 맞춘다
+    chown "$QUERY_USER:$QUERY_USER" "$QUERY_ES_CA"
+    chmod 0600 "$QUERY_ES_CA"
+    query_default elasticsearch.caCert /etc/orbit-query/es-ca.crt
+  fi
 
   # astra 강제 명령 키: 비었으면 만들고 공개키를 보인다
   if ! filled "$QUERY_KEY"; then
@@ -617,9 +622,15 @@ analysis_reasons() {
   if [ -z "$(query_get elasticsearch.url)" ] || [ -z "$(query_get elasticsearch.password)" ]; then
     add_why "Elasticsearch 읽기 계정 없음(--es-url·--es-user)"
   fi
-  case $(query_get elasticsearch.url) in
-    https://*) [ -n "$(query_get elasticsearch.caCert)" ] || add_why "Elasticsearch CA 없음(Mac ~/.orbit/efk-ca.crt)" ;;
-  esac
+  local ca
+  ca=$(query_get elasticsearch.caCert)
+  if [ -n "$ca" ]; then
+    [ -r "$R$ca" ] || add_why "Elasticsearch CA 파일 없음($ca)"
+  else
+    case $(query_get elasticsearch.url) in
+      https://*) add_why "Elasticsearch CA 없음(Mac ~/.orbit/efk-ca.crt)" ;;
+    esac
+  fi
   local host
   host=$(query_get astra.host)
   if [ -z "$host" ]; then

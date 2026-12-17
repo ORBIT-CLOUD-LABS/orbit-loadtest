@@ -533,7 +533,9 @@ run ""
 expect_rc 0
 expect_file /etc/orbit-query/es-ca.crt "CA2"
 [ "$(cfg elasticsearch.caCert)" = /etc/orbit-query/custom.crt ] || fail "손으로 정한 caCert를 바꿈: $(cfg elasticsearch.caCert)"
+expect_out "Elasticsearch CA 파일 없음(/etc/orbit-query/custom.crt)"
 rm -rf "$WORK/home/.orbit"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["elasticsearch"]["caCert"]="/etc/orbit-query/es-ca.crt"; json.dump(c,open(p,"w"))' "$ROOT/etc/orbit-query/config.json"
 
 CASE="6 분석: astra 강제 명령이 붙으면 설치됨, 다시 실행하면 묻지 않음"
 touch "$ST/query-ok"
