@@ -1,7 +1,14 @@
 # 인프라 장애 스크립트
 
 io가 astra에 SSH로 부르는 장애 스크립트(`orbit-fault.sh`)다. fw·rp·클러스터에 장애를 넣으려면 방화벽 안쪽 권한이 필요한데, io는 방화벽 바깥에 있어서 astra가 대신 실행한다.
-io의 전용 키는 이 스크립트만 실행할 수 있고(`authorized_keys`의 `command=`) 셸은 받지 않는다. 설치는 [docs/io-setup.md](../docs/io-setup.md#인프라-장애-키-astra).
+io의 전용 키는 이 스크립트만 실행할 수 있고(`authorized_keys`의 `command=`) 셸은 받지 않는다.
+astra 설치(계정·스크립트·`authorized_keys`·권한)는 orbit-infrastructure `fault_injection` role이 한다([docs/fault-injection.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/fault-injection.md)). io 쪽 키와 등록은 [docs/io-setup.md](../docs/io-setup.md#인프라-장애-키-astra).
+
+## astra에 올리기
+
+role은 스크립트를 이 저장소의 고정 커밋에서 받아 sha256으로 검증한다. 그래서 `orbit-fault.sh`를 바꿔 머지해도 astra에는 저절로 반영되지 않는다.
+머지한 뒤 orbit-infrastructure `ansible/roles/fault_injection/defaults/main.yml`의 `fault_injection_script_commit`·`fault_injection_script_sha256`을 함께 올리고 astra만 다시 적용한다([스크립트 올리기](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/fault-injection.md#스크립트-올리기)).
+VM별 서비스(`vm_services`)나 클러스터 VM의 호스트(`vm_host`)를 바꿨으면 role 변수도 같이 맞춘다.
 
 ## 명령
 
