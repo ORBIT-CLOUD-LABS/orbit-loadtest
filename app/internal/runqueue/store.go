@@ -67,13 +67,15 @@ func (s store) saveJob(j Job) error {
 	return s.writeFile(j.ID, jobFile, b)
 }
 
-// writeFile은 임시 파일에 쓴 뒤 이름을 바꿔, 쓰는 도중 서버가 죽어도 앞 내용이 남게 한다.
+// writeFile은 임시 파일에 쓴 뒤 이름을 바꿔, 쓰는 도중 서버가 죽어도 앞 내용이 남게 한다. name이 하위 폴더
+// 안(첨부/사진.png)이면 그 폴더를 만든다.
 func (s store) writeFile(id int64, name string, data []byte) error {
-	dir := s.jobDir(id)
+	path := filepath.Join(s.jobDir(id), name)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+name+".*")
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(name)+".*")
 	if err != nil {
 		return err
 	}
@@ -94,7 +96,7 @@ func (s store) writeFile(id int64, name string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, name))
+	return os.Rename(tmp.Name(), path)
 }
 
 func (s store) readFile(id int64, name string) ([]byte, error) {
