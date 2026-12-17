@@ -11,7 +11,7 @@
 
 ### orbit-infrastructure
 
-- [ ] metric VM ufw에 io 출발지 → 9093/tcp 허용. 9093은 지금 Tailscale 출발지만 허용하고 deny가 있으므로 `ufw insert`로 넣는다 ([알림 경로 감시](io-setup.md#알림-경로-감시), [alertmanager 접근 범위](../alertmanager/README.md#접근-범위-ufw)) (#125)
+- [x] metric VM(`10.10.30.2`) 9093/tcp에 io 출발지 허용. lgtm role의 iptables 체인 `ORBIT-METRICS`와 fw 쌍 nftables가 관리한다(orbit-infrastructure#257, PR orbit-infrastructure#267). 2026-12-17 io에서 Watchdog 조회 확인 ([알림 경로 감시](io-setup.md#알림-경로-감시)) (#125, #156)
 - [ ] io → `discord.com:443` 나가기가 막혀 있으면 연다. 알림 감시와 실행 서버 판정 알림이 쓴다 (#125, #136)
 - [ ] Vault 서명 전용 AppRole `loadtest-runserver` (`ansible/roles/vault`의 `hvault_cfg`, 스냅샷 AppRole과 같은 방식) (#135)
   - 정책은 기존 `firmware-sign`(서명 update + 키 read)을 그대로 쓴다.

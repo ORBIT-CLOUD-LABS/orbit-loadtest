@@ -22,7 +22,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-DEFAULT_ALERTMANAGER_URL = "http://192.168.100.107:9093"
+DEFAULT_ALERTMANAGER_URL = "http://10.10.30.2:9093"
 DEFAULT_DOWN_AFTER_SECONDS = 180
 DEFAULT_STATE_DIR = "/var/lib/orbit-alert-watchdog"
 WATCHDOG = "Watchdog"

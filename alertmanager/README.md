@@ -178,6 +178,11 @@ Alertmanager 는 `slack_configs` 의 `title_link` 를 기본 템플릿으로 채
 
 ## 접근 범위 (ufw)
 
+> 지금 쓰는 metric VM(`10.10.30.2`)의 9093 은 ufw 가 아니라 orbit-infrastructure lgtm role 의 iptables
+> 체인 `ORBIT-METRICS` 와 fw 쌍 nftables 가 관리한다. 허용 출발지는 astra 와 io(`10.10.10.207`)다
+> (orbit-infrastructure `docs/lgtm.md` 방화벽 절, orbit-infrastructure#257). 아래 ufw 절차는 옛 모니터링 VM
+> (`192.168.100.107`) 기록이다.
+
 Prometheus→Alertmanager 는 같은 VM 의 루프백이라 그 경로에는 방화벽 규칙이 필요 없다.
 UI·API 를 VM 밖에서 보기 위해 **Tailscale 출발지만** 허용한다 (orbit-observability#29 결정).
 silence 조작이 가능한 엔드포인트라 Grafana(3000, 현재 Anywhere)보다 Prometheus(9090,

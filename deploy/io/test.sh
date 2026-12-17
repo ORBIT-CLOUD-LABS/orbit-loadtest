@@ -181,7 +181,7 @@ case $url in
     [ "$sock" = /run/orbit-runserver/api.sock ] || exit 7
     [ -e "$ST/active-orbit-runserver" ] || exit 7
     echo '{"version":"v1","api":2}' ;;
-  http://192.168.100.107:9093/*)
+  http://10.10.30.2:9093/*)
     [ -e "$ST/am-ok" ] || exit 28
     echo '[{"labels":{"alertname":"Watchdog"}}]' ;;
   https://discord.com/*) [ -e "$ST/discord-ok" ] && ok 200 || ok 000 ;;
@@ -416,6 +416,18 @@ run ""
 expect_rc 0
 expect_out "바뀐 것 없음, 다시 시작하지 않음"
 expect_not_called "systemctl enable --now orbit-alert-watchdog.timer"
+expect_no_out "alert-watchdog.env 갱신"
+
+CASE="알림 감시 환경 파일의 옛 Alertmanager 주소를 바꿈"
+printf 'ALERTMANAGER_URL=http://192.168.100.107:9093\nDOWN_AFTER_SECONDS=180\nDISCORD_WEBHOOK_URL=%s\n' "$HOOK" >"$ROOT$E/alert-watchdog.env"
+run ""
+expect_rc 0
+expect_out "alert-watchdog.env 갱신: ALERTMANAGER_URL=http://10.10.30.2:9093"
+expect_file $E/alert-watchdog.env "DOWN_AFTER_SECONDS=180
+DISCORD_WEBHOOK_URL=$HOOK
+ALERTMANAGER_URL=http://10.10.30.2:9093"
+has_mode "$ROOT$E/alert-watchdog.env" 600 || fail "alert-watchdog.env가 0600이 아님"
+expect_no_secret
 
 CASE="astra kubeconfig 점검"
 run "" status --astra astra

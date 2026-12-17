@@ -58,7 +58,7 @@ CREDS_CHANGED=$ETC/.credentials-changed
 OTA_URL=https://ota.orbit-labs.space
 GRAFANA_URL=https://grafana.orbit-labs.space
 VAULT_ADDR=https://vault.orbit-labs.space:8200
-ALERTMANAGER_URL=http://192.168.100.107:9093
+ALERTMANAGER_URL=http://10.10.30.2:9093
 DISCORD_PROBE=https://discord.com/api/v10/gateway
 # 실행 서버 API 소켓(unit RuntimeDirectory, orbit-runserver -socket 기본값). root는 그룹과 상관없이 붙는다.
 API_SOCKET=/run/orbit-runserver/api.sock
@@ -357,12 +357,12 @@ setup_fault_key() {
   printf '%s\n' "$out" | grep -q '^target ' || return 1
 }
 
-# set_run_args <인자>: runserver.env의 ORBIT_RUNSERVER_ARGS를 한 줄로 바꾼다. 다른 줄은 그대로 둔다.
-set_run_args() {
+# set_env_line <파일> <모드> <소유자:그룹> <키> <값>: 환경 파일의 <키> 줄을 하나로 바꾼다. 다른 줄은 그대로 둔다.
+set_env_line() {
   {
-    [ -r "$RUN_ENV" ] && grep -v '^ORBIT_RUNSERVER_ARGS=' "$RUN_ENV"
-    printf 'ORBIT_RUNSERVER_ARGS=%s\n' "$1"
-  } | write_new 0644 root:root "$RUN_ENV"
+    [ -r "$1" ] && grep -v "^$4=" "$1"
+    printf '%s=%s\n' "$4" "$5"
+  } | write_new "$2" "$3" "$1"
 }
 
 # watchdog_reasons: 알림 감시를 설치하지 못하는 이유를 부른 쪽의 why에 덧붙인다
@@ -380,6 +380,10 @@ install_watchdog() {
   if [ -n "$why" ]; then
     say "  건너뜀: $why"
     return 0
+  fi
+  # 주소는 웹훅을 쓸 때 한 번 적히므로, 이 스크립트의 주소가 바뀌면 여기서 맞춘다
+  if [ "$(env_value "$WD_ENV" ALERTMANAGER_URL)" != "$ALERTMANAGER_URL" ]; then
+    act "alert-watchdog.env 갱신: ALERTMANAGER_URL=$ALERTMANAGER_URL" set_env_line "$WD_ENV" 0600 root:root ALERTMANAGER_URL "$ALERTMANAGER_URL"
   fi
   [ -d "$WD_DIR" ] || act "$WD_DIR 만들기" mkd 0755 root:root "$WD_DIR"
   if ! cmp -s "$src/alert_watchdog.py" "$WD_DIR/alert_watchdog.py"; then
@@ -726,7 +730,7 @@ cmd_install() {
   new=${new# }
   local restart=0
   if [ "$new" != "$args" ]; then
-    act "runserver.env 갱신: ORBIT_RUNSERVER_ARGS=$new" set_run_args "$new"
+    act "runserver.env 갱신: ORBIT_RUNSERVER_ARGS=$new" set_env_line "$RUN_ENV" 0644 root:root ORBIT_RUNSERVER_ARGS "$new"
     restart=1
   fi
 
@@ -813,7 +817,7 @@ cmd_contracts() {
   if am_ok; then
     contract ok "io → metric VM 9093" "Watchdog 알림 조회" "Watchdog 보임" orbit-infrastructure
   else
-    contract 다름 "io → metric VM 9093" "Watchdog 알림 조회" "접속 안 됨 또는 Watchdog 없음(ufw io 출발지 허용 필요)" orbit-infrastructure
+    contract 다름 "io → metric VM 9093" "Watchdog 알림 조회" "접속 안 됨 또는 Watchdog 없음(metric ORBIT-METRICS·fw nftables에 io 출발지 허용 필요)" orbit-infrastructure
   fi
   if discord_ok; then
     contract ok "io → discord.com:443" "나가기 허용" "접속됨" orbit-infrastructure
