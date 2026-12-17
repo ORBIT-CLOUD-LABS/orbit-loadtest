@@ -39,7 +39,7 @@ type BatchCondition struct {
 // Images는 구간에 돌던 OTA 서버·CDN Edge 컨테이너 이미지를 kube-state-metrics의
 // kube_pod_container_info로 읽는다. 구간 안에서 이미지가 바뀌었으면 둘 다 나온다.
 // 이미지를 digest로 고정하면 image label에는 이미지 ID(sha256:…)만 남아, 매니페스트에
-// 적은 이미지 문자열인 image_spec label을 읽고 버전이 보이게 @sha256: 뒤를 뗀다.
+// 적은 이미지 문자열인 image_spec label을 읽고 버전이 보이게 정리한다(imageVersion).
 func Images(ctx context.Context, src rangereport.Source, r rangereport.Range) (server, edge []string, err error) {
 	q := fmt.Sprintf(`count by (namespace, container, image_spec) (last_over_time(kube_pod_container_info{namespace=~"ota|cdn"}[%s]))`,
 		rangereport.PromDuration(r.To.Sub(r.From)))
@@ -48,7 +48,7 @@ func Images(ctx context.Context, src rangereport.Source, r rangereport.Range) (s
 		return nil, nil, err
 	}
 	for _, s := range res {
-		image, _, _ := strings.Cut(s.Metric["image_spec"], "@")
+		image := imageVersion(s.Metric["image_spec"])
 		if image == "" {
 			image = "(image_spec label 없음)"
 		}
@@ -63,4 +63,15 @@ func Images(ctx context.Context, src rangereport.Source, r rangereport.Range) (s
 	slices.Sort(server)
 	slices.Sort(edge)
 	return slices.Compact(server), slices.Compact(edge), nil
+}
+
+// imageVersion은 image_spec에서 태그가 있으면 digest를 떼고, 태그 없이 digest로만
+// 고정한 이미지는 어느 이미지인지 구분되게 digest 앞 12자리를 남긴다.
+func imageVersion(spec string) string {
+	name, digest, ok := strings.Cut(spec, "@")
+	if !ok || strings.Contains(name[strings.LastIndex(name, "/")+1:], ":") {
+		return name
+	}
+	algo, hex, _ := strings.Cut(digest, ":")
+	return name + "@" + algo + ":" + hex[:min(len(hex), 12)]
 }
