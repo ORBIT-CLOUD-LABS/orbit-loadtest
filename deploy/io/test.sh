@@ -482,7 +482,8 @@ for d in analysis plans/claude requests/catalog requests/recovery; do
   has_mode "$ROOT/var/lib/orbit-runserver/$d" 2770 || fail "$d 폴더가 2770이 아님"
 done
 expect_out 'command="/usr/local/sbin/orbit-query-astra.sh io" ssh-ed25519 AAAAfake'
-expect_out "6 분석(orbit-query): 설치됨, 조회 일부 못 함 — astra 조회 강제 명령 안 됨"
+expect_out "6 분석(orbit-query): 설치됨, 조회 일부 못 함 — Elasticsearch CA 없음(Mac ~/.orbit/efk-ca.crt), astra 조회 강제 명령 안 됨"
+[ -z "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["elasticsearch"].get("caCert",""))' "$ROOT/etc/orbit-query/config.json")" ] || fail "CA가 없는데 caCert를 채움"
 expect_out "[ok] docker 그룹 → 아님"
 expect_out "[ok] /etc/orbit-loadtest/orbit-fault-key 읽기 → 거부"
 expect_out "[ok] /etc/orbit-query/config.json 읽기 → 거부"
@@ -510,6 +511,29 @@ expect_out "[ok] /home/orbit-analysis/.claude/settings.json 설치본과 같음 
 cmp -s "$ROOT/usr/local/share/orbit-analysis/settings.json" "$HERE/../../analysis/settings.json" || fail "설치본이 다름"
 ! grep -qs analysis-socket "$ROOT$E/runserver.env" || fail "Claude가 없는데 -analysis-socket을 붙임"
 expect_no_secret
+
+CASE="6 분석: Mac에 Elasticsearch CA가 있으면 올려 두고 caCert를 채움"
+mkdir -p "$WORK/home/.orbit"
+printf 'CA1\n' >"$WORK/home/.orbit/efk-ca.crt"
+run ""
+expect_rc 0
+expect_out "Elasticsearch CA 설치 ($ROOT/etc/orbit-query/es-ca.crt, orbit-query 0600)"
+expect_file /etc/orbit-query/es-ca.crt "CA1"
+has_mode "$ROOT/etc/orbit-query/es-ca.crt" 600 || fail "CA 파일이 0600이 아님"
+[ "$(cfg elasticsearch.caCert)" = /etc/orbit-query/es-ca.crt ] || fail "caCert: $(cfg elasticsearch.caCert)"
+expect_no_out "Elasticsearch CA 없음"
+run ""
+expect_rc 0
+expect_no_out "Elasticsearch CA 설치"
+
+CASE="6 분석: CA가 바뀌면 바꾸고, 손으로 정한 caCert는 그대로 둠"
+printf 'CA2\n' >"$WORK/home/.orbit/efk-ca.crt"
+python3 -c 'import json,sys; p=sys.argv[1]; c=json.load(open(p)); c["elasticsearch"]["caCert"]="/etc/orbit-query/custom.crt"; json.dump(c,open(p,"w"))' "$ROOT/etc/orbit-query/config.json"
+run ""
+expect_rc 0
+expect_file /etc/orbit-query/es-ca.crt "CA2"
+[ "$(cfg elasticsearch.caCert)" = /etc/orbit-query/custom.crt ] || fail "손으로 정한 caCert를 바꿈: $(cfg elasticsearch.caCert)"
+rm -rf "$WORK/home/.orbit"
 
 CASE="6 분석: astra 강제 명령이 붙으면 설치됨, 다시 실행하면 묻지 않음"
 touch "$ST/query-ok"

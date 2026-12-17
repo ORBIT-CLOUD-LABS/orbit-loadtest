@@ -257,6 +257,8 @@ upload "$REPO/app/init/orbit-analysis@.service" orbit-analysis@.service
 upload "$REPO/analysis/CLAUDE.md" claude-CLAUDE.md
 upload "$REPO/analysis/settings.json" claude-settings.json
 [ ! -f "$HOME/.orbit/vault-ca.crt" ] || upload "$HOME/.orbit/vault-ca.crt" vault-ca.crt
+# 조회 래퍼 search가 Elasticsearch 인증서(efk role 내부 CA)를 확인할 때 쓴다. io는 6 분석을 켰을 때만 둔다
+[ ! -f "$HOME/.orbit/efk-ca.crt" ] || upload "$HOME/.orbit/efk-ca.crt" efk-ca.crt
 credentials
 install_args="--bundle $remote_dir"
 [ -z "$fault_host" ] || install_args="$install_args --fault-host $fault_host"
