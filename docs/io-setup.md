@@ -156,7 +156,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 오류율 | 차량 API(`/api/v1/vehicles/{vehicleId}/...`) 5xx ÷ 전체 요청, 구간 전체 |
 | 응답 시간 p95·p99 | 차량 API `http_server_requests_seconds_bucket`의 구간 전체 분위수. 가장 큰 bucket을 넘으면 측정 범위 넘음으로 넘은 것으로 본다 |
 | 유실 건수 | 차량·캠페인마다 마지막 결과를 센 차량 보고와 캠페인 통계 API 총계 대조(`ha/update_loss.py --api-url`과 같은 기준, 추정값) |
-| server·Edge 이미지 | `kube_pod_container_info`(namespace `ota`·`cdn`)의 `image` label |
+| server·Edge 이미지 | `kube_pod_container_info`(namespace `ota`·`cdn`)의 `image_spec` label에서 `@sha256:` 뒤를 뗀 값. 이미지를 digest로 고정하면 `image` label에는 이미지 ID만 남는다 |
 
 합격 기준 파일은 항목별 상한이다. 값은 기준 시험(#105)을 돌려 본 뒤 정하므로 저장소에 두지 않는다. 빠진 항목은 기준 미정이고, 모르는 키는 거부한다.
 

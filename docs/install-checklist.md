@@ -38,7 +38,7 @@
 
 - [ ] 장애 스크립트용 kubeconfig에 맞는 RBAC(파드 삭제, Deployment scale, namespace `ota`·`cdn`·`kube-system`) (#127)
 - [ ] cdn-sub overlay. 배포되면 워크로드 `cdn-sub/edge` 대상이 맞는지 확인한다 (#127)
-- [ ] kube-state-metrics가 `kube_pod_container_info`(`image` label)와 `kube_deployment_status_replicas_available`(`cluster` label이 `ota-main` 같은 이름)를 Prometheus까지 보내는지. 판정 보고서의 server·Edge 이미지와 자동 복구 감지가 쓴다 (#136, #137)
+- [ ] kube-state-metrics가 `kube_pod_container_info`(`image_spec` label)와 `kube_deployment_status_replicas_available`(`cluster` label이 `ota-main` 같은 이름)를 Prometheus까지 보내는지. 판정 보고서의 server·Edge 이미지와 자동 복구 감지가 쓴다 (#136, #137)
 
 ### 이 저장소의 열린 이슈
 
@@ -206,7 +206,7 @@
 
 - [ ] 회차가 끝나고 5분 안에 작업 폴더에 보고서 파일이, Discord에 판정 요약이 온다 (#136)
 - [ ] Grafana 서비스 계정 토큰에 데이터 소스 조회 권한이 있다 (#136)
-- [ ] `kube_pod_container_info`의 `image` label이 Prometheus까지 와 보고서에 server·Edge 이미지가 적힌다 (#136)
+- [ ] `kube_pod_container_info`의 `image_spec` label이 Prometheus까지 와 보고서에 server·Edge 이미지가 `orbit-server:2.8.0`처럼 버전까지 적힌다 (#136, #153)
 
 ### 인프라 장애 자동 복구 (#98)
 
