@@ -825,7 +825,7 @@ cmd_contracts() {
   if am_ok; then
     contract ok "io → metric VM 9093" "Watchdog 알림 조회" "Watchdog 보임" orbit-infrastructure
   else
-    contract 다름 "io → metric VM 9093" "Watchdog 알림 조회" "접속 안 됨 또는 Watchdog 없음(ufw io 출발지 허용 필요)" orbit-infrastructure
+    contract 다름 "io → metric VM 9093" "Watchdog 알림 조회" "접속 안 됨 또는 Watchdog 없음(metric ORBIT-METRICS·fw nftables에 io 출발지 허용 필요)" orbit-infrastructure
   fi
   if discord_ok; then
     contract ok "io → discord.com:443" "나가기 허용" "접속됨" orbit-infrastructure
