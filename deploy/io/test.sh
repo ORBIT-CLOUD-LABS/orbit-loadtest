@@ -429,6 +429,14 @@ ALERTMANAGER_URL=http://10.10.30.2:9093"
 has_mode "$ROOT$E/alert-watchdog.env" 600 || fail "alert-watchdog.env가 0600이 아님"
 expect_no_secret
 
+CASE="runserver.env에 인자 줄 하나뿐이어도 인자를 덧붙임"
+expect_file $E/runserver.env "ORBIT_RUNSERVER_ARGS=-fault-host astra.test"
+: >"$ROOT$E/schedule.json"
+run ""
+expect_rc 0
+expect_file $E/runserver.env "ORBIT_RUNSERVER_ARGS=-fault-host astra.test -schedule-file $ROOT$E/schedule.json"
+expect_out "[요약]"
+
 CASE="astra kubeconfig 점검"
 run "" status --astra astra
 expect_rc 0
