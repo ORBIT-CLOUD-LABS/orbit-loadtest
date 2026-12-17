@@ -1,11 +1,11 @@
 # io 알림 경로 감시 (Watchdog)
 
-알림은 metric VM(`astra-monitoring`, 192.168.100.107)의 Prometheus·Alertmanager 에서 나간다.
+알림은 metric VM(10.10.30.2)의 Prometheus·Alertmanager 에서 나간다.
 그래서 metric VM 이 죽으면 "죽었다" 는 알림도 같이 죽는다. 이 감시는 **metric VM 밖(io)에서**
 알림 경로가 살아 있는지 보고, 끊기면 io 가 직접 Discord 로 알린다 (#111).
 
 ```text
-Prometheus ──Watchdog(항상 발화)──▶ Alertmanager (192.168.100.107:9093)
+Prometheus ──Watchdog(항상 발화)──▶ Alertmanager (10.10.30.2:9093)
                                          ▲
 io: orbit-alert-watchdog.timer (1분) ──GET /api/v2/alerts?filter=alertname="Watchdog"
      └─ 3분 동안 안 보이면 ──▶ Discord 장애 채널 (웹후크 직접)
@@ -61,7 +61,7 @@ sudo editor /etc/orbit-loadtest/alert-watchdog.env
 
 ```
 DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/<id>/<token>
-ALERTMANAGER_URL=http://192.168.100.107:9093
+ALERTMANAGER_URL=http://10.10.30.2:9093
 DOWN_AFTER_SECONDS=180
 ```
 
@@ -81,7 +81,7 @@ sudo systemctl enable --now orbit-alert-watchdog.timer
 
 ```bash
 # io 에서 Alertmanager API 가 보이는지 (Watchdog 한 줄이 나와야 한다)
-curl -sS 'http://192.168.100.107:9093/api/v2/alerts' -G --data-urlencode 'filter=alertname="Watchdog"' | python3 -m json.tool | grep alertname
+curl -sS 'http://10.10.30.2:9093/api/v2/alerts' -G --data-urlencode 'filter=alertname="Watchdog"' | python3 -m json.tool | grep alertname
 
 # Discord 로 시험 메시지 보내기 (장애 채널에 "시험 메시지" 가 온다)
 sudo sh -c 'set -a; . /etc/orbit-loadtest/alert-watchdog.env; python3 /opt/orbit-alert-watchdog/alert_watchdog.py --test-notify'
@@ -92,9 +92,9 @@ journalctl -u orbit-alert-watchdog -n 20 --no-pager
 sudo cat /var/lib/orbit-alert-watchdog/state.json
 ```
 
-첫 번째 `curl` 이 시간 초과면 방화벽이다. metric VM 의 9093 은 Tailscale 출발지(`192.168.100.1`)만
-허용한다 (`alertmanager/README.md` "접근 범위"). io 주소를 출발지로 추가하는 일은 orbit-infrastructure
-에서 한다.
+첫 번째 `curl` 이 시간 초과면 방화벽이다. metric VM 의 9093 은 orbit-infrastructure lgtm role 의
+iptables 체인 `ORBIT-METRICS` 와 fw 쌍 nftables 가 막고, 출발지 astra 와 io(`10.10.10.207`)만 허용한다
+(orbit-infrastructure `docs/lgtm.md` 방화벽 절, orbit-infrastructure#257). 규칙을 고치는 일은 orbit-infrastructure 에서 한다.
 
 ### 끝에서 끝까지 확인 (완료 기준)
 

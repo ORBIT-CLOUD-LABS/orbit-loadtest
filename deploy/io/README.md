@@ -62,7 +62,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 
 | 항목 | 약속 | 몫 |
 | --- | --- | --- |
-| io → metric VM `192.168.100.107:9093` | Alertmanager에서 Watchdog 알림이 보인다 | orbit-infrastructure (ufw) |
+| io → metric VM `10.10.30.2:9093` | Alertmanager에서 Watchdog 알림이 보인다 | orbit-infrastructure (lgtm `ORBIT-METRICS`, fw nftables) |
 | io → `discord.com:443` | 나가기가 열려 있다 | orbit-infrastructure |
 | astra `orbit-fault` 강제 명령 키 | 실행 서버 키로 `orbit-fault list`에 부품·대상 목록이 나온다 | orbit-infrastructure, 이 저장소 astra 등록 |
 | `orbit-fault` kubeconfig | 파드 삭제·Deployment scale만 되고 secret 조회·Deployment 삭제는 안 된다(`--astra`일 때만, io 키로는 볼 수 없음) | orbit-infrastructure, orbit-gitops RBAC |
