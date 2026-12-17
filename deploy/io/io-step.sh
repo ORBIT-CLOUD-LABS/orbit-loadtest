@@ -58,7 +58,7 @@ CREDS_CHANGED=$ETC/.credentials-changed
 OTA_URL=https://ota.orbit-labs.space
 GRAFANA_URL=https://grafana.orbit-labs.space
 VAULT_ADDR=https://vault.orbit-labs.space:8200
-ALERTMANAGER_URL=http://192.168.100.107:9093
+ALERTMANAGER_URL=http://10.10.30.2:9093
 DISCORD_PROBE=https://discord.com/api/v10/gateway
 # 실행 서버 API 소켓(unit RuntimeDirectory, orbit-runserver -socket 기본값). root는 그룹과 상관없이 붙는다.
 API_SOCKET=/run/orbit-runserver/api.sock

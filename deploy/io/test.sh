@@ -181,7 +181,7 @@ case $url in
     [ "$sock" = /run/orbit-runserver/api.sock ] || exit 7
     [ -e "$ST/active-orbit-runserver" ] || exit 7
     echo '{"version":"v1","api":2}' ;;
-  http://192.168.100.107:9093/*)
+  http://10.10.30.2:9093/*)
     [ -e "$ST/am-ok" ] || exit 28
     echo '[{"labels":{"alertname":"Watchdog"}}]' ;;
   https://discord.com/*) [ -e "$ST/discord-ok" ] && ok 200 || ok 000 ;;
