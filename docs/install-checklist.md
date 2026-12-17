@@ -12,20 +12,22 @@
 ### orbit-infrastructure
 
 - [x] metric VM(`10.10.30.2`) 9093/tcp에 io 출발지 허용. lgtm role의 iptables 체인 `ORBIT-METRICS`와 fw 쌍 nftables가 관리한다(orbit-infrastructure#257, PR orbit-infrastructure#267). 2026-12-17 io에서 Watchdog 조회 확인 ([알림 경로 감시](io-setup.md#알림-경로-감시)) (#125, #156)
-- [ ] io → `discord.com:443` 나가기가 막혀 있으면 연다. 알림 감시와 실행 서버 판정 알림이 쓴다 (#125, #136)
-- [ ] Vault 서명 전용 AppRole `loadtest-runserver` (`ansible/roles/vault`의 `hvault_cfg`, 스냅샷 AppRole과 같은 방식) (#135)
-  - 정책은 기존 `firmware-sign`(서명 update + 키 read)을 그대로 쓴다.
-  - `token_ttl: 15m`, `token_max_ttl: 1h`, `secret_id_bound_cidrs`·`token_bound_cidrs`는 io가 Vault에 닿는 출발 주소(인벤토리에 io가 없어 확인 필요), `secret_id_ttl`은 교체 주기에 맞춘다.
+- [x] io → `discord.com:443` 나가기. 알림 감시와 실행 서버 판정 알림이 쓴다(orbit-infrastructure#257). 2026-12-17 `install.sh <io> status` `[ok]` (#125, #136)
+- [x] io → Grafana(`vip-rp-int` `10.10.20.101:443`) fw 통과 허용. 실행 서버 보고서와 설치 스크립트의 지표 label 점검이 쓴다(orbit-infrastructure#266, PR orbit-infrastructure#270). 2026-12-17 io에서 `/api/health` 200 (#153)
+- [x] Vault 서명 전용 AppRole `loadtest-runserver` (orbit-infrastructure#259, PR orbit-infrastructure#271) (#135)
+  - 정책 `firmware-sign` 하나, 토큰 15분(최대 1시간), 로그인·토큰 사용 출발지는 io `10.10.10.207`만, secret id 12일. 발급·재발급·반납은 orbit-infrastructure `docs/vault.md`.
+  - fw가 io → Vault `10.10.0.1:8200`을 허용하고, io netplan에 `10.10.0.1/32 via 10.10.10.254`가 있다.
+  - 2026-12-17 io에서 role id·secret id로 로그인 확인.
 - [ ] astra `orbit-query` 계정(`systemd-journal` 그룹), 강제 명령 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query/kubeconfig`, `/var/log/orbit-query`. role이 생기기 전에는 [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령)의 손 절차 (#107)
 - [ ] 조회 래퍼용 Grafana 보기 전용(Viewer) 서비스 계정 토큰, Elasticsearch 읽기 전용 계정(`orbit-*` `read`) 발급. 값은 `install.sh --analysis`가 숨긴 입력으로 받는다 (#107)
-- [ ] 인프라 장애 스크립트가 VM·클러스터에 닿기 위한 준비 ([astra: 계정·스크립트·키 등록](io-setup.md#astra-계정스크립트키-등록)의 표) (#127)
-  - [ ] astra `orbit-fault` 시스템 계정, `libvirt` 그룹, 스크립트 `/usr/local/sbin/orbit-fault.sh`·디렉터리 배포 (role이 생기기 전에는 io-setup의 손 절차)
-  - [ ] astra `orbit-fault`의 VM·호스트 접속 키 `/etc/orbit-fault/id_ed25519`
-  - [ ] sol·mercury·vesper·terra에 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 (`qemu+ssh`)
-  - [ ] fw·rp·클러스터 VM에 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop|start nginx|keepalived|k3s`만 허용하는 sudoers
-  - [ ] VM·물리 호스트의 호스트 키를 `/var/lib/orbit-fault/.ssh/known_hosts`에. 모르는 호스트는 `BatchMode=yes`로 거부되어 장애·복구가 모두 실패한다
-  - [ ] 클러스터마다 파드 삭제와 Deployment scale만 되는 kubeconfig `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (namespace `ota`·`cdn`·`kube-system`)
-- [ ] `orbit_vip_owner` 수집 (orbit-infrastructure#228/#233). 자동 복구의 감지 신호다 (#137)
+- [x] 인프라 장애 스크립트가 VM·클러스터에 닿기 위한 준비. orbit-infrastructure role `fault_injection`(orbit-infrastructure#258, PR orbit-infrastructure#269), 절차는 orbit-infrastructure `docs/fault-injection.md`. 2026-12-17 `install.sh <io> status`의 astra `orbit-fault` 강제 명령 키 `[ok]` (#127)
+  - [x] astra `orbit-fault` 시스템 계정, `libvirt` 그룹, 스크립트 `/usr/local/sbin/orbit-fault.sh`·디렉터리 배포
+  - [x] astra `orbit-fault`의 VM·호스트 접속 키 `/etc/orbit-fault/id_ed25519`
+  - [x] sol·mercury·vesper·terra에 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 (`qemu+ssh`)
+  - [x] fw·rp·클러스터 VM에 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop|start nginx|keepalived|k3s`만 허용하는 sudoers
+  - [x] VM·물리 호스트의 호스트 키. 별도 known_hosts 대신 base role이 채운 astra `/etc/ssh/ssh_known_hosts`를 쓴다
+  - [x] 클러스터마다 파드 삭제와 Deployment scale만 되는 kubeconfig `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (namespace `ota`·`cdn`·`kube-system`, 30일). 발급은 orbit-gitops `docs/fault-injection.md`
+- [x] `orbit_vip_owner` 수집 (orbit-infrastructure#228/#233). 자동 복구의 감지 신호다. 2026-12-17 `install.sh <io> status` `pair` label `[ok]` (#137)
 - [ ] fw 규칙에서 io 지름길을 막을지 정한다. 막으면 경로가 바뀌므로 아래 [기준선](#기준선-순서)을 다시 잡는다 (#117)
 
 ### orbit-server
