@@ -65,7 +65,7 @@
 | 실행 서버 인프라 장애 키 | `/etc/orbit-loadtest/orbit-fault-key` (root 0600) | 비면 인프라 장애를 받지 않음. `-fault-host`도 필요 | [실행 서버 키](io-setup.md#실행-서버-키) |
 | Vault CA | `/etc/orbit-loadtest/vault-ca.crt` (0644) | 공개 인증서 | [자동 회차 자격증명](io-setup.md#자동-회차-자격증명) |
 | 앱 직접 실행용 인프라 장애 키 | 앱이 SSH로 들어가는 io 계정의 `~/.ssh/orbit-fault`, `~/.ssh/config`의 `Host orbit-fault` | 계정마다 따로 만들어 astra에 각각 등록 | [io: 전용 키](io-setup.md#io-전용-키) |
-| astra `orbit-fault` 계정과 `authorized_keys` | astra `/var/lib/orbit-fault/.ssh/authorized_keys` | `restrict,from=,command=` (끝은 `io`·`runserver`) | [astra 등록](io-setup.md#astra-계정스크립트키-등록) |
+| astra `orbit-fault` 계정과 `authorized_keys` | astra `/var/lib/orbit-fault/.ssh/authorized_keys` | `restrict,from=,command=` (끝은 `io`·`runserver`). role이 `fault_injection_callers`로 파일 전체를 쓰므로 손으로 고치지 않음 | [astra 등록](io-setup.md#astra-계정스크립트키-등록) |
 | 알림 감시 env | `/etc/orbit-loadtest/alert-watchdog.env` (root 0600) | 장애 채널 웹훅(끝에 `/slack` 없음) | [watchdog 환경 파일](../watchdog/README.md#환경-파일-비밀값) |
 | 분석 계정 `orbit-analysis` | io, 홈 `/home/orbit-analysis`, `orbit-runserver` 그룹 | `docker` 그룹 아님. 쓰기는 분석 결과·계획·목록 추가 요청·복구 요청 폴더(`/var/lib/orbit-runserver/{analysis,plans/claude,requests/catalog,requests/recovery}`, 2770)만 | [분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query) |
 | `orbit-query` 시스템 계정·설정 | `/etc/orbit-query/config.json` (orbit-query 0600, 같은 폴더에 astra 키·호스트 키·ES CA) | Grafana Viewer 토큰, ES 읽기 계정 | [자격증명 위치와 다시 발급](io-setup.md#자격증명-위치와-다시-발급) |
@@ -84,10 +84,10 @@
 - [ ] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
 
 1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
-2. [ ] 인프라 장애 키와 astra 스크립트: astra 계정·스크립트·`authorized_keys`, 앱 계정 키 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다
+2. [ ] 인프라 장애 키와 astra 스크립트: 앱 계정 키를 만들어 orbit-infrastructure `fault_injection_callers`(`name: io`)에 등록. astra 계정·스크립트·`authorized_keys`는 `fault_injection` role이 만든다 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다
 3. [ ] 실행 서버: 2절의 파일 6개 먼저 → 실행 파일·unit 설치 → `enable --now` ([설치](io-setup.md#설치))
 4. [ ] 실행 서버 자동 회차 자격증명: Vault CA, secret id, Edge 토큰, `-vault-role-id` ([자동 회차 자격증명](io-setup.md#자동-회차-자격증명)). 로그에 `auto_round=true`
-5. [ ] 실행 서버 인프라 장애 키: 키 만들기 → astra에 `command=".../orbit-fault.sh runserver"`로 등록 → `-fault-host` ([실행 서버 키](io-setup.md#실행-서버-키)). 로그에 `infra_faults=true`
+5. [ ] 실행 서버 인프라 장애 키: 키 만들기 → orbit-infrastructure `fault_injection_callers`에 `name: runserver`로 등록하고 astra 적용 → `-fault-host` ([실행 서버 키](io-setup.md#실행-서버-키)). 로그에 `infra_faults=true`
 6. [ ] 합격 기준 파일 `criteria.json`과 `-criteria-file` ([실행 서버](io-setup.md#실행-서버-orbit-runserver)). 값은 [기준 시험](#기준선-순서) 뒤에 정하므로 처음에는 두지 않아도 된다(모든 항목 판정 보류)
 7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드"). API 판 2(소켓) 실행 서버에는 #107 뒤 앱만 붙는다. 앱이 SSH로 들어가는 계정은 `docker` 그룹이어야 한다
 8. [ ] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io))

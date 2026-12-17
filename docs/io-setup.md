@@ -16,7 +16,7 @@ io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 �
 
 → 기대: 요약에 `2 실행 서버: 설치됨`과 `/v1/health` 응답이 나온다. 건너뛴 단계는 이유와 어느 저장소를 기다리는지가 나온다.
 
-스크립트가 하지 않는 것: 이미지 미리 받기(4절), astra 쪽 계정·`authorized_keys`([astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), astra 쪽 조회 강제 명령 등록([astra 조회 강제 명령](#astra-조회-강제-명령)), 조회 래퍼 자격증명 발급([자격증명 위치와 다시 발급](#자격증명-위치와-다시-발급)), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
+스크립트가 하지 않는 것: 이미지 미리 받기(4절), astra 쪽 장애 계정·`authorized_keys`(orbit-infrastructure `fault_injection` role, [astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), astra 쪽 조회 강제 명령 등록([astra 조회 강제 명령](#astra-조회-강제-명령)), 조회 래퍼 자격증명 발급([자격증명 위치와 다시 발급](#자격증명-위치와-다시-발급)), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
 
 | 항목 | 값 |
 | --- | --- |
@@ -583,7 +583,7 @@ touch /var/lib/orbit-runserver/1/x                                    # Permissi
 io가 astra의 장애 스크립트([infra-fault/](../infra-fault/README.md)) 하나만 부를 수 있는 전용 키다. 셸·포트 전달은 주지 않는다.
 개인키는 io에만 두고, astra에는 공개키만 넣는다. 그래서 astra에서 이 키로 io에 접속할 수 없다.
 
-astra 쪽 계정·설치 위치는 orbit-infrastructure 관례(스크립트 `/usr/local/sbin/orbit-*.sh`, 설정 `/etc/orbit-*`, 기록 `/var/log/orbit-*`, 시스템 계정)를 따른다. 아래는 손으로 하는 순서이고, orbit-infrastructure에 role이 생기면 그것으로 바꾼다.
+astra 쪽(계정·스크립트·`authorized_keys`, VM·물리 호스트 계정과 sudoers, kubeconfig 자리)은 orbit-infrastructure `fault_injection` role이 만든다. 적용·io 키 등록·kubeconfig 배치·반납은 orbit-infrastructure [docs/fault-injection.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/fault-injection.md)를 따른다. 이 문서에서 하는 것은 io 쪽(키 만들기·`~/.ssh/config`·실행 서버 `-fault-host`)뿐이다.
 
 ### io: 전용 키
 
@@ -591,7 +591,7 @@ astra 쪽 계정·설치 위치는 orbit-infrastructure 관례(스크립트 `/us
 
 ```bash
 ssh-keygen -t ed25519 -N '' -C orbit-fault@io -f ~/.ssh/orbit-fault
-cat ~/.ssh/orbit-fault.pub     # astra에 넣을 공개키
+cat ~/.ssh/orbit-fault.pub     # astra에 등록할 공개키 (fault_injection_callers의 name: io)
 cat >>~/.ssh/config <<'EOF'
 Host orbit-fault
   HostName <io에서 닿는 astra 주소>
@@ -604,14 +604,17 @@ EOF
 
 #### 실행 서버 키
 
-`deploy/io/install.sh <io> --fault-host <astra 주소>`가 키가 비어 있으면 만들고 공개키를 보인다. astra에 등록한 뒤 같은 명령을 다시 실행하면 `orbit-fault list`가 되는 것을 보고 `-fault-host`를 붙인다. 손으로 할 때는 아래를 따른다.
+`deploy/io/install.sh <io> --fault-host <astra 주소>`가 키가 비어 있으면 만들고 공개키를 보인다. astra에 등록([astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록))한 뒤 같은 명령을 다시 실행하면 `orbit-fault list`가 되는 것을 보고 `-fault-host`를 붙인다. 손으로 할 때는 아래를 따른다.
 
 실행 서버가 인프라 장애를 넣고 자동 복구하려면(#98) 전용 키를 systemd 자격증명으로 넘긴다. 키 파일이 비어 있거나 `-fault-host`가 없으면 실행 서버는 뜨지만 인프라 장애 요청에 503으로 답한다. astra 호스트 키는 처음 붙을 때 `/var/lib/orbit-runserver/orbit-fault-known_hosts`에 받아 둔다.
 
+설치·갱신이 자리로 만들어 둔 빈 키 파일(0바이트)이 있으면 `ssh-keygen`이 덮어쓸지 묻고 멈추므로, 비어 있을 때만 먼저 지운다. 내용이 있는 키는 지우지 않는다(astra에 등록한 키가 바뀐다).
+
 ```bash
+sudo test -s /etc/orbit-loadtest/orbit-fault-key || sudo rm -f /etc/orbit-loadtest/orbit-fault-key
 sudo ssh-keygen -t ed25519 -N '' -C orbit-fault@io-runserver -f /etc/orbit-loadtest/orbit-fault-key
 sudo chmod 0600 /etc/orbit-loadtest/orbit-fault-key
-sudo cat /etc/orbit-loadtest/orbit-fault-key.pub   # astra에 넣을 공개키 (command 끝을 runserver로)
+sudo cat /etc/orbit-loadtest/orbit-fault-key.pub   # astra에 등록할 공개키 (fault_injection_callers의 name: runserver)
 echo 'ORBIT_RUNSERVER_ARGS=-fault-host <io에서 닿는 astra 주소>' | sudo tee -a /etc/orbit-loadtest/runserver.env
 sudo systemctl restart orbit-runserver
 ```
@@ -622,16 +625,17 @@ sudo systemctl restart orbit-runserver
 
 ### astra: 계정·스크립트·키 등록
 
-```bash
-sudo useradd --system --create-home --home-dir /var/lib/orbit-fault --shell /bin/bash orbit-fault
-sudo usermod -aG libvirt orbit-fault                       # fw·rp VM을 virsh로
-sudo install -m 0755 -o root -g root infra-fault/orbit-fault.sh /usr/local/sbin/orbit-fault.sh
-sudo install -d -m 0750 -o root -g orbit-fault /etc/orbit-fault /etc/orbit-fault/kube
-sudo install -d -m 0750 -o orbit-fault -g orbit-fault /var/log/orbit-fault
-sudo install -d -m 0700 -o orbit-fault -g orbit-fault /var/lib/orbit-fault/.ssh
-sudo install -m 0600 -o orbit-fault -g orbit-fault /dev/null /var/lib/orbit-fault/.ssh/authorized_keys
-sudo editor /var/lib/orbit-fault/.ssh/authorized_keys
+astra의 계정 `orbit-fault`, 스크립트 `/usr/local/sbin/orbit-fault.sh`, `/etc/orbit-fault`, `/var/log/orbit-fault`, `authorized_keys`는 orbit-infrastructure `fault_injection` role이 만든다. 경로·권한 목록은 orbit-infrastructure [docs/fault-injection.md 구성](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/fault-injection.md#구성)에 있다.
+
+io에서 만든 공개키(위 [io: 전용 키](#io-전용-키), [실행 서버 키](#실행-서버-키))는 orbit-infrastructure `ansible/inventory/host_vars/astra.yml`의 `fault_injection_callers`에 넣고 astra만 다시 적용한다([io 키 등록](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/fault-injection.md#io-키-등록)). role이 `authorized_keys` 파일 전체를 쓰므로 astra에서 손으로 고치면 다음 적용 때 덮어써진다.
+
+```yaml
+fault_injection_callers:
+  - { name: io, key: "ssh-ed25519 AAAA... orbit-fault@io" }                  # 관리 앱 (io 계정의 ~/.ssh/orbit-fault.pub)
+  - { name: runserver, key: "ssh-ed25519 AAAA... orbit-fault@io-runserver" } # 실행 서버 (/etc/orbit-loadtest/orbit-fault-key.pub)
 ```
+
+role이 astra `/var/lib/orbit-fault/.ssh/authorized_keys`에 쓰는 줄은 아래와 같다. `name`이 `command=` 끝의 인자가 된다.
 
 ```text
 restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh io" ssh-ed25519 AAAA... orbit-fault@io
@@ -642,17 +646,17 @@ restrict,from="<io 주소>",command="/usr/local/sbin/orbit-fault.sh runserver" s
 - `command=`가 있어 io가 무엇을 보내든 이 스크립트만 돈다. 보낸 명령은 스크립트가 `SSH_ORIGINAL_COMMAND`로 받아 목록과 대조한다. 끝의 `io`는 기록에 남는 부른 쪽 이름이다.
 - 셸이 `/bin/bash`인 것은 sshd가 강제 명령을 계정 셸로 실행하기 때문이다. `nologin`이면 스크립트도 돌지 않는다.
 - 개인 계정의 인증서 전용 설정(`Match User`)은 이 계정에 걸리지 않으므로 `authorized_keys`가 쓰인다.
-- 되돌린 장애의 다시 복구를 받는 시간(기본 60분)을 바꾸려면 `/etc/orbit-fault/orbit-fault.conf`(`root:orbit-fault`, `0640`)에 `rerun_minutes <분>`을 적는다. 없으면 기본값을 쓴다([infra-fault 다시 복구](../infra-fault/README.md#다시-복구)).
+- 되돌린 장애의 다시 복구를 받는 시간(기본 60분)은 role 변수 `fault_injection_rerun_minutes`로 정한다. role이 `/etc/orbit-fault/orbit-fault.conf`(`root:orbit-fault`, `0640`)에 `rerun_minutes <분>`으로 쓴다([infra-fault 다시 복구](../infra-fault/README.md#다시-복구)).
 
-스크립트가 VM·클러스터에 닿으려면 아래가 더 필요하다. orbit-infrastructure 쪽 작업이다.
+스크립트가 VM·클러스터에 닿는 데 필요한 것도 같은 role이 준비한다. kubeconfig만 토큰이 들어 있어 손으로 발급해 둔다.
 
 | 필요한 것 | 위치 |
 | --- | --- |
-| astra `orbit-fault`의 키 (VM·물리 호스트 접속용) | `/etc/orbit-fault/id_ed25519` (`orbit-fault`, `0600`) |
-| fw·rp·클러스터 VM과 물리 호스트(sol·mercury·vesper·terra)의 호스트 키. `BatchMode=yes`라 모르는 호스트는 접속이 거부되어 장애·복구가 모두 실패한다 | `/var/lib/orbit-fault/.ssh/known_hosts` (`orbit-fault`, `0600`) |
+| astra `orbit-fault`의 키 (VM·물리 호스트 접속용). role이 처음 적용할 때 만들고 astra 밖으로 내보내지 않는다 | `/etc/orbit-fault/id_ed25519` (`orbit-fault`, `0600`) |
+| fw·rp·클러스터 VM과 물리 호스트(sol·mercury·vesper·terra)의 호스트 키. `BatchMode=yes`라 모르는 호스트는 접속이 거부되어 장애·복구가 모두 실패한다. 따로 두지 않고 orbit-infrastructure base role이 채운 시스템 파일을 ssh와 `qemu+ssh`가 읽는다 | astra `/etc/ssh/ssh_known_hosts` |
 | 클러스터 VM이 있는 호스트(sol·mercury·vesper·terra)의 `orbit-fault` 계정, `libvirt` 그룹, 위 키의 공개키 | `qemu+ssh://orbit-fault@<호스트>/system` |
 | fw·rp·클러스터 VM의 `orbit-fault` 계정, 위 키의 공개키(`from=<astra 주소>`), `systemctl stop/start <nginx·keepalived·k3s>`만 허용하는 sudoers | `ssh orbit-fault@<VM> sudo -n systemctl ...` |
-| 클러스터마다 파드 삭제·Deployment 개수 변경만 되는 kubeconfig (namespace `ota`·`cdn`·`kube-system`) | `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (`root:orbit-fault`, `0640`) |
+| 클러스터마다 파드 삭제·Deployment 개수 변경만 되는 kubeconfig (namespace `ota`·`cdn`·`kube-system`). 발급은 orbit-gitops `docs/fault-injection.md`, 배치는 orbit-infrastructure [kubeconfig](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/fault-injection.md#kubeconfig) | `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (`root:orbit-fault`, `0640`) |
 
 ### 확인
 
