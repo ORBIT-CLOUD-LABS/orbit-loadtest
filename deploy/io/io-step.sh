@@ -337,7 +337,7 @@ setup_fault_key() {
       return 2
     fi
     gen_key "$FAULT_KEY" root:root orbit-fault@io-runserver
-    say "  실행 서버 인프라 장애 키 만듦. astra authorized_keys에 command=\"/usr/local/sbin/orbit-fault.sh runserver\"로 넣을 공개키:"
+    say "  실행 서버 인프라 장애 키 만듦. orbit-infrastructure fault_injection_callers에 name: runserver로 등록할 공개키(docs/io-setup.md \"astra: 계정·스크립트·키 등록\"):"
     say "    $(cat "$FAULT_KEY.pub")"
   fi
   if [ "$DRY" = 1 ]; then
