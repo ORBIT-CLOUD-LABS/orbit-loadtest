@@ -13,6 +13,8 @@ export const TARGET_VERSION = '2.0.0';
 
 const HW_VERSION = 'K6-HW1';
 const REGION = 'K6';
+// 서버가 차량 등록에 생산 공장을 필수로 받는다(공백 없이 50자 이하). 캠페인은 factories 를 생략해 전체 공장을 대상으로 둔다.
+const FACTORY = 'K6-FAC1';
 const CAMPAIGN_DAYS = 30;
 const API = `${config.serverUrl}/api/v1`;
 const FIXTURE_TAG = 'fixture';
@@ -93,7 +95,7 @@ function registerCampaign(model, artifactId, targetVersion) {
 
 // 재등록은 200 과 함께 새 토큰을 발급하므로 같은 차량 ID 를 계속 써도 행이 늘지 않는다.
 function registerVehicle(model, vehicleId) {
-  const body = { vehicleId, model, hwVersion: HW_VERSION, region: REGION, currentVersion: FROM_VERSION };
+  const body = { vehicleId, model, hwVersion: HW_VERSION, region: REGION, factory: FACTORY, currentVersion: FROM_VERSION };
   const res = http.post(`${API}/vehicles/register`, JSON.stringify(body),
     params('vehicle-register', config.enrollmentKey(), { 'Content-Type': 'application/json' }));
   const registered = expectJson(res, [200, 201], `차량 등록(${vehicleId})`);
