@@ -268,15 +268,15 @@ func (q *Queue) WriteFile(id int64, name string, data []byte) error {
 // checkName은 작업 폴더 밖이나 작업 정보(job.json)를 가리키지 않는 파일 이름인지 본다. 하위 폴더는 한
 // 단계(첨부/사진.png)까지 받는다. 이름은 /로 나눈다.
 func checkName(name string) error {
+	bad := fmt.Errorf("쓸 수 없는 파일 이름입니다: %q", name)
 	parts := strings.Split(name, "/")
-	bad := len(parts) > 2 || name == jobFile
+	if len(parts) > 2 || name == jobFile {
+		return bad
+	}
 	for _, p := range parts {
 		if p == "" || p != filepath.Base(p) || strings.HasPrefix(p, ".") {
-			bad = true
+			return bad
 		}
-	}
-	if bad {
-		return fmt.Errorf("쓸 수 없는 파일 이름입니다: %q", name)
 	}
 	return nil
 }

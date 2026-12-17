@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -290,9 +291,12 @@ func (s *Server) queueFile(name string) func(int64) ([]byte, error) {
 // attachment는 작업 폴더 첨부 폴더의 파일(패널 사진, 사진 목록)이다. 기록지의 ./첨부/<name>과 같은 파일이다.
 func (s *Server) attachment(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	contentType := "text/markdown; charset=utf-8"
-	if strings.HasSuffix(name, ".png") {
+	contentType := "application/octet-stream"
+	switch path.Ext(name) {
+	case ".png":
 		contentType = "image/png"
+	case ".md":
+		contentType = "text/markdown; charset=utf-8"
 	}
 	s.jobFile(s.queueFile(panelshot.Dir+"/"+name), contentType)(w, r)
 }
