@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/panelshot"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/rangereport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/redact"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
@@ -53,6 +54,8 @@ type Reporter struct {
 	// Grafana가 nil이면 구간 리포트를 남기지 않고 지표 항목은 재지 못함이다.
 	Grafana    ReportGrafana
 	GrafanaURL string
+	// Shots는 기록지 패널 사진을 받는다(grafana.Client). nil이면 사진과 사진 목록을 남기지 않는다.
+	Shots panelshot.Renderer
 	// Stats가 nil이면 유실 건수는 재지 못함이다.
 	Stats    runreport.StatsReader
 	Criteria runreport.Criteria
@@ -149,10 +152,15 @@ func (p *Reporter) write(ctx context.Context, job runqueue.Job, st scenario.Stat
 		}
 		rep.Conditions.ImagesErr = "Grafana 토큰 없음"
 	}
+	if p.Shots != nil {
+		// 사진(PNG)은 가림 필터를 거치지 않고 바로 남긴다. 받지 못한 사진은 사진 목록에 이유가 남는다.
+		shots := panelshot.Take(ctx, p.Shots, panelshot.Plan(job.ID, rep.Range.From, rep.Range.To, rep.Faults, now.Location()), write)
+		files[panelshot.Index] = panelshot.Markdown(job.ID, shots, p.GrafanaURL, now.Location())
+	}
 	m[runreport.MetricLost] = lost
 	rep.Verdict = runreport.Judge(p.Criteria, m)
 	rep.Files = []string{VerdictFile, VerdictJSONFile}
-	for _, name := range []string{RangeFile, FaultsFile, FaultsCSVFile} {
+	for _, name := range []string{RangeFile, FaultsFile, FaultsCSVFile, panelshot.Index} {
 		if _, ok := files[name]; ok {
 			rep.Files = append(rep.Files, name)
 		}

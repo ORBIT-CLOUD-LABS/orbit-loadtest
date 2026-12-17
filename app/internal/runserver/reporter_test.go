@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/grafana"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/panelshot"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
@@ -149,4 +151,39 @@ func TestReporterWritesFaultSheet(t *testing.T) {
 			assert.Equal(t, runreport.StatusPass, c.Status)
 		}
 	}
+}
+
+// shotRenderer는 패널 사진을 PNG 대신 패널 id 글자로 준다. 패널 13은 받지 못한다.
+type shotRenderer struct{}
+
+func (shotRenderer) RenderPanel(_ context.Context, _ string, id int, _, _ time.Time) ([]byte, error) {
+	if id == 13 {
+		return nil, errors.New("grafana GET /render: 500 http://192.168.100.107:3000")
+	}
+	return []byte(strconv.Itoa(id)), nil
+}
+
+func TestReporterWritesPanelShots(t *testing.T) {
+	start := time.Date(2026, 12, 16, 14, 0, 0, 0, time.UTC)
+	end := start.Add(30 * time.Minute)
+	p := &Reporter{
+		Fleet: &specFleet{}, Grafana: reportGrafana{}, Shots: shotRenderer{}, GrafanaURL: "http://grafana",
+		Faults: func(time.Time, time.Time) []runreport.FaultRecord {
+			return []runreport.FaultRecord{{Target: "rp-cdn-1", Injected: start.Add(10 * time.Minute), Recovered: start.Add(12 * time.Minute)}}
+		},
+		Now: func() time.Time { return end.In(time.UTC) },
+	}
+	files := map[string]string{}
+	rep, err := p.Write(context.Background(), runqueue.Job{ID: 7}, scenario.State{StartedAt: start}, end, func(name string, data []byte) error {
+		files[name] = string(data)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Contains(t, rep.Files, panelshot.Index)
+	assert.Equal(t, "35", files["첨부/20261216-140500-r7-network-35.png"], "사진은 받은 그대로 남긴다")
+	assert.Equal(t, "23", files["첨부/20261216-140000-r7-ota-server-23.png"])
+	assert.NotContains(t, files, "첨부/20261216-140500-r7-ota-server-13.png")
+	assert.Contains(t, files[panelshot.Index], "| 사진 2 주입부터 복구 끝까지 | `첨부/20261216-140500-r7-network-35.png` |")
+	assert.Contains(t, files[panelshot.Index], "사진 없음: grafana GET /render: 500")
+	assert.NotContains(t, files[panelshot.Index], "192.168.100.107", "사진 목록은 가림 필터를 거친다")
 }
