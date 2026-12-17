@@ -27,6 +27,14 @@ func TestPublishRecordRedactsIntoJobFolder(t *testing.T) {
 	}
 }
 
+// TestClaudeGuideHasRecordSections는 분석 지침(analysis/CLAUDE.md)의 기록지 양식에 실행 서버가 검사하는 절이
+// 모두 있는지 본다. 양식이나 RecordSections 하나만 바꾸면 걸린다.
+func TestClaudeGuideHasRecordSections(t *testing.T) {
+	b, err := os.ReadFile("../../../analysis/CLAUDE.md")
+	require.NoError(t, err)
+	assert.Empty(t, missingHeadings(b, RecordSections))
+}
+
 func TestPublishRecordWithoutRecord(t *testing.T) {
 	assert.ErrorContains(t, PublishRecord(Dirs{Data: t.TempDir()}, runID, 12), "기록지")
 }
