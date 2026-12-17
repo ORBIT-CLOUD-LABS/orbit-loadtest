@@ -197,7 +197,7 @@ credentials() {
 astra_kube() {
   [ -n "$astra" ] || return 0
   echo "[astra orbit-fault kubeconfig 점검] (읽기만 함, 몫: orbit-infrastructure·orbit-gitops RBAC)"
-  local c app checks='' verb res ns want got
+  local c app checks='' verb res ns want got asked
   for c in ota-main ota-sub cdn-main cdn-sub; do
     case $c in ota-*) app=ota ;; *) app=cdn ;; esac
     # 기대: orbit-fault.sh가 쓰는 파드 조회·삭제, Deployment 조회·scale만 되고 나머지는 거부.
@@ -214,19 +214,23 @@ $c delete deployments $app no
 $c create pods $app no
 "
   done
-  # 검사 목록을 한 번에 보내 astra에서 차례로 묻는다(auth can-i는 읽기만 한다)
+  # 검사 목록을 한 번에 보내 astra에서 차례로 묻는다(auth can-i는 읽기만 한다).
+  # 목록의 <리소스>/<하위 리소스>는 --subresource로 나눠 묻는다. auth can-i에서 TYPE/NAME은 이름이라
+  # deployments/scale을 그대로 넘기면 이름이 scale인 Deployment를 묻게 된다.
   # shellcheck disable=SC2016
   printf '%s' "$checks" | ssh "$astra" 'while read -r c verb res ns want; do
-    got=$(sudo -n -u orbit-fault kubectl --kubeconfig "/etc/orbit-fault/kube/orbit-$c.yaml" auth can-i "$verb" "$res" -n "$ns" </dev/null 2>/dev/null)
+    case $res in */*) set -- "${res%%/*}" "--subresource=${res#*/}" ;; *) set -- "$res" ;; esac
+    got=$(sudo -n -u orbit-fault kubectl --kubeconfig "/etc/orbit-fault/kube/orbit-$c.yaml" auth can-i "$verb" "$@" -n "$ns" </dev/null 2>/dev/null)
     echo "$c $verb $res $ns $want ${got:-x}"
   done' >"$work/can-i" 2>/dev/null || true
   printf '%s' "$checks" | while read -r c verb res ns want; do
     got=$(grep "^$c $verb $res $ns $want " "$work/can-i" | awk '{print $6}')
     case $got in yes | no) ;; *) got="못 봄(astra sudo -n 또는 kubeconfig 없음)" ;; esac
+    case $res in */*) asked="${res%%/*} --subresource=${res#*/}" ;; *) asked=$res ;; esac
     if [ "$got" = "$want" ]; then
-      echo "  [ok] $c: $verb $res -n $ns → $got"
+      echo "  [ok] $c: $verb $asked -n $ns → $got"
     else
-      echo "  [다름] $c: $verb $res -n $ns — 약속: $want / 실제: $got"
+      echo "  [다름] $c: $verb $asked -n $ns — 약속: $want / 실제: $got"
     fi
   done
 }
