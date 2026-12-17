@@ -29,6 +29,7 @@ QUERY_DIR=$R/etc/orbit-query
 QUERY_CONFIG=$QUERY_DIR/config.json
 QUERY_KEY=$QUERY_DIR/astra_ed25519
 QUERY_KNOWN_HOSTS=$QUERY_DIR/known_hosts
+QUERY_ES_CA=$QUERY_DIR/es-ca.crt
 SUDOERS_QUERY=$R/etc/sudoers.d/orbit-query
 QUERY_USER=orbit-query
 ANALYSIS_USER=orbit-analysis
@@ -518,6 +519,16 @@ install_analysis() {
   query_default astra.user "$QUERY_USER"
   query_default astra.identityFile /etc/orbit-query/astra_ed25519
   query_default astra.knownHostsFile /etc/orbit-query/known_hosts
+  # Elasticsearch CA(efk role 내부 CA): Mac ~/.orbit/efk-ca.crt를 올렸으면 두고(바뀌었으면 바꿈), 설정이 비었을 때만 경로를 채운다
+  if [ -e "$src/efk-ca.crt" ] && ! cmp -s "$src/efk-ca.crt" "$QUERY_ES_CA"; then
+    act "Elasticsearch CA 설치 ($QUERY_ES_CA, $QUERY_USER 0600)" put 0600 "$QUERY_USER:$QUERY_USER" "$src/efk-ca.crt" "$QUERY_ES_CA"
+  fi
+  if [ -e "$QUERY_ES_CA" ]; then
+    # 지난 실행이 put의 chown에서 멈췄으면 내용은 같아도 root 소유로 남으므로 소유자·권한은 매번 맞춘다
+    chown "$QUERY_USER:$QUERY_USER" "$QUERY_ES_CA"
+    chmod 0600 "$QUERY_ES_CA"
+    query_default elasticsearch.caCert /etc/orbit-query/es-ca.crt
+  fi
 
   # astra 강제 명령 키: 비었으면 만들고 공개키를 보인다
   if ! filled "$QUERY_KEY"; then
@@ -610,6 +621,15 @@ analysis_reasons() {
   [ -n "$(query_get grafana.token)" ] || add_why "Grafana Viewer 토큰 없음(--analysis로 입력)"
   if [ -z "$(query_get elasticsearch.url)" ] || [ -z "$(query_get elasticsearch.password)" ]; then
     add_why "Elasticsearch 읽기 계정 없음(--es-url·--es-user)"
+  fi
+  local ca
+  ca=$(query_get elasticsearch.caCert)
+  if [ -n "$ca" ]; then
+    [ -r "$R$ca" ] || add_why "Elasticsearch CA 파일 없음($ca)"
+  else
+    case $(query_get elasticsearch.url) in
+      https://*) add_why "Elasticsearch CA 없음(Mac ~/.orbit/efk-ca.crt)" ;;
+    esac
   fi
   local host
   host=$(query_get astra.host)
