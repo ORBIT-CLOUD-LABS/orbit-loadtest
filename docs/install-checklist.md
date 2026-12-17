@@ -18,7 +18,7 @@
   - 정책 `firmware-sign` 하나, 토큰 15분(최대 1시간), 로그인·토큰 사용 출발지는 io `10.10.10.207`만, secret id 12일. 발급·재발급·반납은 orbit-infrastructure `docs/vault.md`.
   - fw가 io → Vault `10.10.0.1:8200`을 허용하고, io netplan에 `10.10.0.1/32 via 10.10.10.254`가 있다.
   - 2026-12-17 io에서 role id·secret id로 로그인 확인.
-- [ ] astra `orbit-query` 계정(`systemd-journal` 그룹), 강제 명령 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query/kubeconfig`, `/var/log/orbit-query`. role이 생기기 전에는 [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령)의 손 절차 (#107)
+- [ ] astra `orbit-query` 계정(`systemd-journal` 그룹), 강제 명령 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query/kubeconfig`, `/var/log/orbit-query`. orbit-infrastructure role `query_access`(orbit-infrastructure#260, PR orbit-infrastructure#272), 절차는 orbit-infrastructure `docs/query-access.md`. io 래퍼 공개키는 `query_access_callers`에 등록 ([astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령)) (#107, #167)
 - [ ] 조회 래퍼용 Grafana 보기 전용(Viewer) 서비스 계정 토큰, Elasticsearch 읽기 전용 계정(`orbit-*` `read`) 발급. 값은 `install.sh --analysis`가 숨긴 입력으로 받는다 (#107)
 - [x] 인프라 장애 스크립트가 VM·클러스터에 닿기 위한 준비. orbit-infrastructure role `fault_injection`(orbit-infrastructure#258, PR orbit-infrastructure#269), 절차는 orbit-infrastructure `docs/fault-injection.md`. 2026-12-17 `install.sh <io> status`의 astra `orbit-fault` 강제 명령 키 `[ok]` (#127)
   - [x] astra `orbit-fault` 시스템 계정, `libvirt` 그룹, 스크립트 `/usr/local/sbin/orbit-fault.sh`·디렉터리 배포
@@ -72,7 +72,7 @@
 | 분석 계정 sudoers | `/etc/sudoers.d/orbit-query` (0440) | 래퍼 명령 하나만 | [분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query) |
 | Claude 무인 실행 토큰 | `/etc/orbit-analysis/claude-token` (root 0600, 분석 유닛 `LoadCredential`) | 팀 공용 claude.ai 구독 계정의 `claude setup-token`(1년). 비면 분석 계정 구독 로그인을 씀 | [Claude Code 설치와 인증](io-setup.md#claude-code-설치와-인증-사람이-함) |
 | 분석 호출 소켓·유닛 | `/etc/systemd/system/orbit-analysis.socket`·`orbit-analysis@.service`, `/usr/local/bin/orbit-analysis` | 소켓은 orbit-runserver 0600 | [실행 서버가 분석 계정을 부르는 길](io-setup.md#실행-서버가-분석-계정을-부르는-길-108) |
-| astra `orbit-query` 계정과 `authorized_keys` | astra `/var/lib/orbit-query/.ssh/authorized_keys` | `restrict,from=,command="/usr/local/sbin/orbit-query-astra.sh io"` | [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령) |
+| astra `orbit-query` 계정과 `authorized_keys` | astra `/var/lib/orbit-query/.ssh/authorized_keys` | `restrict,from=,command="/usr/local/sbin/orbit-query-astra.sh io"`. role이 `query_access_callers`로 파일 전체를 쓰므로 손으로 고치지 않음 | [astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령) |
 
 ## 3. 설치 순서
 
@@ -80,7 +80,7 @@
 
 - [ ] `./deploy/io/install.sh <io> --dry-run`
 - [ ] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력)
-- [ ] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 astra에 등록한 뒤 다시 실행)
+- [ ] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록한 뒤 다시 실행)
 - [ ] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
 
 1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
@@ -91,7 +91,7 @@
 6. [ ] 합격 기준 파일 `criteria.json`과 `-criteria-file` ([실행 서버](io-setup.md#실행-서버-orbit-runserver)). 값은 [기준 시험](#기준선-순서) 뒤에 정하므로 처음에는 두지 않아도 된다(모든 항목 판정 보류)
 7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드"). API 판 2(소켓) 실행 서버에는 #107 뒤 앱만 붙는다. 앱이 SSH로 들어가는 계정은 `docker` 그룹이어야 한다
 8. [ ] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io))
-9. [ ] 분석 계정·조회 래퍼: 1절 자격증명 발급 → `install.sh --analysis` → astra 강제 명령 등록 → 다시 실행 ([분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query))
+9. [ ] 분석 계정·조회 래퍼: 1절 자격증명 발급 → `install.sh --analysis` → 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록하고 `query-access.yml` 적용 → 다시 실행 ([분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query))
    - [ ] Claude 분석 호출: 구독 계정 모델 개선 허용 끄기 → 분석 계정에 Claude Code 설치 → `claude setup-token` 토큰을 `install.sh --analysis`에 입력 → 다시 실행해 `status`에 `Claude 분석 호출: 켜짐` ([Claude Code 설치와 인증](io-setup.md#claude-code-설치와-인증-사람이-함)) (#108)
 10. [ ] 일정: `schedule.json`·`fleet-layout.json`·기준 시험·계획 폴더 → `-schedule-file` ([일정](io-setup.md#일정)). 잔잔함 기준·안전 한도는 기준 시험 뒤 정하므로 마지막에 한다
 

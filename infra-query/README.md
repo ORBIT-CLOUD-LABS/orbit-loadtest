@@ -1,7 +1,13 @@
 # 조회 강제 명령 스크립트
 
 io의 조회 래퍼 `orbit-query`(`app/cmd/orbit-query`, #115)가 astra에 SSH로 부르는 읽기 전용 스크립트(`orbit-query-astra.sh`)다(#107). 클러스터·VM의 로그는 방화벽 안쪽에서만 읽히므로 astra가 대신 읽는다.
-래퍼의 전용 키는 이 스크립트만 실행할 수 있고(`authorized_keys`의 `command=`) 셸·포트 전달은 받지 않는다. 설치는 [docs/io-setup.md](../docs/io-setup.md#astra-조회-강제-명령).
+래퍼의 전용 키는 이 스크립트만 실행할 수 있고(`authorized_keys`의 `command=`) 셸·포트 전달은 받지 않는다.
+astra 설치(계정·스크립트·`authorized_keys`·kubeconfig 자리)는 orbit-infrastructure `query_access` role이 한다([docs/query-access.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/query-access.md)). io 쪽 키와 등록은 [docs/io-setup.md](../docs/io-setup.md#astra-조회-강제-명령).
+
+## astra에 올리기
+
+role은 스크립트를 이 저장소의 고정 커밋에서 받아 sha256으로 검증한다. 그래서 `orbit-query-astra.sh`를 바꿔 머지해도 astra에는 저절로 반영되지 않는다.
+머지한 뒤 orbit-infrastructure `ansible/roles/query_access/defaults/main.yml`의 `query_access_script_commit`·`query_access_script_sha256`을 함께 올리고 `query-access.yml`을 다시 적용한다([스크립트 올리기](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/query-access.md#스크립트-올리기)).
 
 ## 명령
 

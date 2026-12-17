@@ -383,7 +383,7 @@ io에서 시험 결과를 분석하는 계정(Claude Code, #108)은 지표·로�
 
 ### 설치
 
-[스크립트로 설치](#스크립트로-설치)에 `--analysis`를 주면 6 분석 단계가 계정·래퍼·sudoers·쓰기 폴더를 만들고, Grafana Viewer 토큰(과 `--es-user`를 주면 ES 비밀번호)을 숨긴 입력으로 받아 설정에 넣는다. 래퍼 astra 키가 비었으면 만들고 astra에 넣을 `authorized_keys` 줄을 보인다. 등록한 뒤 다시 실행하면 `kubectl get namespaces`로 붙는지 본다.
+[스크립트로 설치](#스크립트로-설치)에 `--analysis`를 주면 6 분석 단계가 계정·래퍼·sudoers·쓰기 폴더를 만들고, Grafana Viewer 토큰(과 `--es-user`를 주면 ES 비밀번호)을 숨긴 입력으로 받아 설정에 넣는다. 래퍼 astra 키가 비었으면 만들고 orbit-infrastructure `query_access_callers`에 등록할 공개키를 보인다([astra 조회 강제 명령](#astra-조회-강제-명령)). 등록한 뒤 다시 실행하면 `kubectl get namespaces`로 붙는지 본다.
 
 Elasticsearch 인증서는 orbit-infrastructure efk role의 내부 CA로 발급돼 있어 시스템 CA로는 확인되지 않는다. 그 CA(공개 인증서, astra `/etc/fluent-bit/efk-ca.crt`)를 Mac `~/.orbit/efk-ca.crt`에 두고 실행하면 io `/etc/orbit-query/es-ca.crt`(`orbit-query` 0600)로 올리고, 설정의 `elasticsearch.caCert`가 비었을 때만 이 경로를 채운다. 파일이 바뀌면 다음 실행에 바꾼다. 손으로 정한 `caCert`는 그대로 둔다. `https` 주소인데 `caCert`가 없으면 요약에 `Elasticsearch CA 없음`을, `caCert`에 적은 파일이 없으면 `Elasticsearch CA 파일 없음(<경로>)`을 보인다.
 
@@ -492,7 +492,7 @@ ls /var/lib/orbit-runserver/analysis/<RUN_ID>/ /var/lib/orbit-runserver/analysis
 | --- | --- | --- | --- |
 | Grafana 보기 전용 서비스 계정 토큰 | `/etc/orbit-query/config.json` `grafana.token` | Grafana Administration → Service accounts, 역할 Viewer(데이터 소스 조회) | 새 토큰을 만들고 설정 값을 바꾼 뒤 옛 토큰을 지운다. 래퍼는 부를 때마다 읽으므로 다시 시작할 것이 없다 |
 | Elasticsearch 읽기 전용 계정 | 같은 파일 `elasticsearch.username`·`password` | Elasticsearch 역할(`orbit-*` 인덱스 `read`·`view_index_metadata`만) | 비밀번호를 바꾸고(`_security/user/<계정>/_password`) 설정 값을 바꾼다 |
-| astra 조회 강제 명령 키 | `/etc/orbit-query/astra_ed25519`(+`.pub`), 호스트 키 `/etc/orbit-query/known_hosts` | io에서 만듦(`install.sh --analysis`). astra `orbit-query` 계정 `authorized_keys`에 공개키 | io의 키 파일을 지우고 `install.sh --analysis`로 다시 만든 뒤 astra의 옛 줄을 새 공개키로 바꾼다 |
+| astra 조회 강제 명령 키 | `/etc/orbit-query/astra_ed25519`(+`.pub`), 호스트 키 `/etc/orbit-query/known_hosts` | io에서 만듦(`install.sh --analysis`). 공개키는 orbit-infrastructure `query_access_callers`(`name: io`)로 astra `orbit-query` 계정 `authorized_keys`에 들어감 | io의 키 파일을 지우고 `install.sh --analysis`로 다시 만든 뒤 `query_access_callers`의 공개키를 바꾸고 `query-access.yml`을 다시 적용한다 |
 | 읽기 전용 kubeconfig | astra `/etc/orbit-query/kubeconfig`(`root:orbit-query` 0640) | orbit-gitops RBAC(클러스터마다 `get`·`list`·`watch`, `pods/log`. secret 없음) + 그 ServiceAccount 토큰, orbit-infrastructure가 astra에 둠 | ServiceAccount 토큰을 다시 만들고 파일을 바꾼다 |
 | Claude 무인 실행 토큰 | `/etc/orbit-analysis/claude-token`(root 0600, 분석 유닛 `LoadCredential`) | 팀 공용 claude.ai 구독 계정에서 `claude setup-token`(1년) | 새 토큰을 만들어 파일 값을 바꾸고(`install.sh`는 이미 찬 값을 덮어쓰지 않으므로 손으로) claude.ai에서 옛 토큰을 지운다. 유닛이 부를 때마다 읽으므로 다시 시작할 것이 없다 |
 
@@ -502,7 +502,7 @@ ls /var/lib/orbit-runserver/analysis/<RUN_ID>/ /var/lib/orbit-runserver/analysis
 
 1. Grafana: 조회 래퍼 서비스 계정을 지운다(토큰도 함께 지워짐).
 2. Elasticsearch: 읽기 전용 계정과 역할을 지운다.
-3. astra: `orbit-query` 계정의 `authorized_keys`를 비우고 계정·`/etc/orbit-query`·`/var/log/orbit-query`·`/usr/local/sbin/orbit-query-astra.sh`를 지운다(orbit-infrastructure).
+3. astra: `query_access_callers`를 비워 다시 적용하고(`authorized_keys`가 비워짐) 계정·`/etc/orbit-query`·`/var/log/orbit-query`·`/usr/local/sbin/orbit-query-astra.sh`를 지운다. 순서는 orbit-infrastructure [docs/query-access.md 다시 발급과 반납](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/query-access.md#다시-발급과-반납).
 4. 클러스터: 읽기 전용 ServiceAccount·RoleBinding·토큰을 지운다(orbit-gitops).
 5. claude.ai: 분석 계정 무인 실행 토큰을 폐기하고, 분석 계정이 구독 로그인을 했으면 로그아웃한다.
 6. io: 아래를 지운다.
@@ -520,19 +520,16 @@ sudo userdel orbit-query
 
 ### astra 조회 강제 명령
 
-래퍼는 astra에 `ssh -F none -i <키> ... orbit-query@<astra> -- <명령>`으로 붙고, 명령은 `kubectl get|logs <인자>` 또는 `journalctl -u <유닛> --no-pager -o short-iso -n <줄 수> --since @<유닉스 초> [--until @<유닉스 초>]`다. 인자에는 공백·따옴표·셸 특수 문자가 없다(래퍼가 막음). astra에서는 그 키를 강제 명령으로 등록하고, 강제 명령 스크립트([infra-query](../infra-query/README.md))가 래퍼와 같은 목록으로 한 번 더 본 뒤 읽기 전용 kubeconfig(`KUBECONFIG`)로 실행하고 기록한다. astra 쪽 계정·kubeconfig는 orbit-infrastructure 관례(스크립트 `/usr/local/sbin/orbit-*.sh`, 설정 `/etc/orbit-*`, 기록 `/var/log/orbit-*`)를 따른다. 아래는 손으로 하는 순서이고, orbit-infrastructure에 role이 생기면 그것으로 바꾼다.
+래퍼는 astra에 `ssh -F none -i <키> ... orbit-query@<astra> -- <명령>`으로 붙고, 명령은 `kubectl get|logs <인자>` 또는 `journalctl -u <유닛> --no-pager -o short-iso -n <줄 수> --since @<유닉스 초> [--until @<유닉스 초>]`다. 인자에는 공백·따옴표·셸 특수 문자가 없다(래퍼가 막음). astra에서는 그 키를 강제 명령으로 등록하고, 강제 명령 스크립트([infra-query](../infra-query/README.md))가 래퍼와 같은 목록으로 한 번 더 본 뒤 읽기 전용 kubeconfig(`KUBECONFIG`)로 실행하고 기록한다. astra 쪽(계정 `orbit-query`와 `systemd-journal` 그룹, 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query`, `/var/log/orbit-query`, `authorized_keys`)은 orbit-infrastructure `query_access` role이 만든다. 경로·권한·적용·kubeconfig 발급은 orbit-infrastructure [docs/query-access.md](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/query-access.md)를 따른다.
 
-```bash
-sudo useradd --system --create-home --home-dir /var/lib/orbit-query --shell /bin/bash orbit-query
-sudo usermod -aG systemd-journal orbit-query                 # 서비스 로그 읽기
-sudo install -m 0755 -o root -g root infra-query/orbit-query-astra.sh /usr/local/sbin/orbit-query-astra.sh
-sudo install -d -m 0750 -o root -g orbit-query /etc/orbit-query
-sudo install -m 0640 -o root -g orbit-query <읽기 전용 kubeconfig> /etc/orbit-query/kubeconfig
-sudo install -d -m 0750 -o orbit-query -g orbit-query /var/log/orbit-query
-sudo install -d -m 0700 -o orbit-query -g orbit-query /var/lib/orbit-query/.ssh
-sudo install -m 0600 -o orbit-query -g orbit-query /dev/null /var/lib/orbit-query/.ssh/authorized_keys
-sudo editor /var/lib/orbit-query/.ssh/authorized_keys
+`install.sh --analysis`가 보인 래퍼 공개키(io `/etc/orbit-query/astra_ed25519.pub`)는 orbit-infrastructure `ansible/inventory/host_vars/astra.yml`의 `query_access_callers`에 넣고 `query-access.yml`을 다시 적용한다([io 설치와 키 등록](https://github.com/ORBIT-CLOUD-LABS/orbit-infrastructure/blob/develop/docs/query-access.md#io-설치와-키-등록)). role이 `authorized_keys` 파일 전체를 쓰므로 astra에서 손으로 고치면 다음 적용 때 덮어써진다.
+
+```yaml
+query_access_callers:
+  - { name: io, key: "ssh-ed25519 AAAA... orbit-query@io" }   # io /etc/orbit-query/astra_ed25519.pub
 ```
+
+role이 astra `/var/lib/orbit-query/.ssh/authorized_keys`에 쓰는 줄은 아래와 같다. `name`이 `command=` 끝의 인자가 된다.
 
 ```text
 restrict,from="<io 주소>",command="/usr/local/sbin/orbit-query-astra.sh io" ssh-ed25519 AAAA... orbit-query@io

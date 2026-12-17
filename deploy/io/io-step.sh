@@ -533,8 +533,8 @@ install_analysis() {
   # astra 강제 명령 키: 비었으면 만들고 공개키를 보인다
   if ! filled "$QUERY_KEY"; then
     gen_key "$QUERY_KEY" "$QUERY_USER:$QUERY_USER" orbit-query@io
-    say "  조회 래퍼 astra 키 만듦. astra orbit-query authorized_keys에 넣을 줄(docs/io-setup.md \"astra 조회 강제 명령\"):"
-    say "    restrict,from=\"<io 주소>\",command=\"/usr/local/sbin/orbit-query-astra.sh io\" $(cat "$QUERY_KEY.pub")"
+    say "  조회 래퍼 astra 키 만듦. orbit-infrastructure query_access_callers에 name: io로 등록할 공개키(docs/io-setup.md \"astra 조회 강제 명령\"):"
+    say "    $(cat "$QUERY_KEY.pub")"
   fi
   analysis_reasons
   # 처음 붙을 때 root로 받아 둔 호스트 키를 래퍼 계정 것으로
