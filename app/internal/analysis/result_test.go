@@ -35,11 +35,22 @@ const goodSummary = `{
   "nextLook": "VIP 넘어가는 동안 Edge 5xx"
 }`
 
+// goodRecord는 양식의 절을 모두 둔 기록지다.
+var goodRecord = "# 2026-12-16 카나리 · 서비스 멈춤 rp-cdn-1 (회차 12)\n\n" + strings.Join(RecordSections, "\n\n본문\n\n") + "\n"
+
 func writeResult(t *testing.T, doc, summary string) string {
+	t.Helper()
+	return writeResultWith(t, doc, goodRecord, summary)
+}
+
+func writeResultWith(t *testing.T, doc, record, summary string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if doc != "" {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, AnalysisFile), []byte(doc), 0o644))
+	}
+	if record != "" {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, RecordFile), []byte(record), 0o644))
 	}
 	if summary != "" {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, SummaryFile), []byte(summary), 0o644))
@@ -62,6 +73,12 @@ func TestLoadResultRefusesIncompleteResults(t *testing.T) {
 	assert.ErrorContains(t, err, "## 근거")
 	_, err = LoadResult(writeResult(t, goodDoc, ""))
 	assert.ErrorContains(t, err, "요약")
+	_, err = LoadResult(writeResultWith(t, goodDoc, "", goodSummary))
+	assert.ErrorContains(t, err, "기록지")
+	_, err = LoadResult(writeResultWith(t, goodDoc, strings.Replace(goodRecord, "## 7. 차량 쪽 결과", "## 7. 차량", 1), goodSummary))
+	assert.ErrorContains(t, err, "## 7. 차량 쪽 결과")
+	_, err = LoadResult(writeResultWith(t, goodDoc, goodRecord+"\n  > 안내: 아래에 세 줄 이내로 쓴다.\n", goodSummary))
+	assert.ErrorContains(t, err, "작성 안내 줄")
 
 	for name, s := range map[string]string{
 		"판정 말":    strings.Replace(goodSummary, `"판정 보류"`, `"좋음"`, 1),

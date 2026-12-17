@@ -15,11 +15,11 @@ func prompt(d analysis.Dirs, req analysis.Request) (string, error) {
 		return fmt.Sprintf(`회차 %[1]s(작업 #%[2]d)가 끝났습니다. ~/.claude/CLAUDE.md의 "회차 분석" 절차를 처음부터 끝까지 한 번에 하십시오.
 
 - 보고서 폴더(읽기): %[3]s/
-- 분석 결과 폴더(쓰기, 지금 작업 폴더): %[4]s/ — %[5]s, %[6]s
+- 분석 결과 폴더(쓰기, 지금 작업 폴더): %[4]s/ — %[5]s, %[9]s, %[6]s
 - 다음 회차 계획 폴더(쓰기): %[7]s/
 - 목록 추가 요청 폴더(쓰기, 필요할 때만): %[8]s/`,
 			req.RunID, req.JobID, d.Job(req.JobID), d.Result(req.RunID), analysis.AnalysisFile, analysis.SummaryFile,
-			d.Plans(), d.CatalogRequests()), nil
+			d.Plans(), d.CatalogRequests(), analysis.RecordFile), nil
 	case analysis.ModeRecover:
 		s, err := json.MarshalIndent(req.Situation, "", "  ")
 		if err != nil {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,6 +65,7 @@ func TestAnalystMessage(t *testing.T) {
 		res := dirs.Result(req.RunID)
 		_ = os.MkdirAll(res, 0o750)
 		_ = os.WriteFile(filepath.Join(res, analysis.AnalysisFile), []byte("## 수치 요약\n## 원인\n## 근거\n## 판정\n## 개선안\n"), 0o640)
+		_ = os.WriteFile(filepath.Join(res, analysis.RecordFile), []byte(strings.Join(analysis.RecordSections, "\n")+"\n"), 0o640)
 		_ = os.WriteFile(filepath.Join(res, analysis.SummaryFile), []byte(`{"verdict": "불합격", "summary": "10.10.20.31 nginx 멈춤 동안 오류율 2%",
 			"figures": [{"name": "오류율", "value": "2%", "evidence": "verdict.md"}], "nextLook": "Edge 재시도"}`), 0o640)
 		_, _ = io.WriteString(conn, `{"type":"result","subtype":"success","is_error":false}`+"\n"+`{"type":"orbit-analysis","ok":true}`+"\n")
