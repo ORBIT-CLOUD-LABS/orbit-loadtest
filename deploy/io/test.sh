@@ -268,7 +268,8 @@ expect_out "4 인프라 장애: 건너뜀 — astra 주소 없음(--fault-host)"
 expect_out "관리 앱 실행 서버 모드로 시나리오 작업(기준 시험) 넣기"
 expect_out "[ok] orbit_vip_owner pair label"
 expect_out "[다름] kube_deployment_status_replicas_available cluster label — 약속: ota-main ota-sub cdn-main cdn-sub / 실제: 빠짐: cdn-sub"
-expect_out "[ok] kube_pod_container_info image label"
+expect_out "[ok] kube_pod_container_info image_spec label"
+expect_called 'kube_pod_container_info{namespace=~"ota|cdn",image_spec!=""}'
 expect_out "[다름] io → metric VM 9093"
 expect_no_secret
 grep -qF "Authorization: Bearer $GRAF" "$ST/curl-stdin" || fail "Grafana 토큰을 표준 입력으로 넘기지 않음"

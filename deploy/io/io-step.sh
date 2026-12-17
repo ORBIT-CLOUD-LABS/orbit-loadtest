@@ -868,8 +868,8 @@ cmd_contracts() {
     "$(grafana_get "$p/label/pair/values" --data-urlencode 'match[]=orbit_vip_owner' | json_strings 'j["data"]' || true)"
   label_contract "kube_deployment_status_replicas_available cluster label" "$CLUSTERS" orbit-gitops \
     "$(grafana_get "$p/label/cluster/values" --data-urlencode 'match[]=kube_deployment_status_replicas_available' | json_strings 'j["data"]' || true)"
-  label_contract "kube_pod_container_info image label(namespace)" "ota cdn" orbit-gitops \
-    "$(grafana_get "$p/query" --data-urlencode 'query=count by (namespace) (kube_pod_container_info{namespace=~"ota|cdn",image!=""})' |
+  label_contract "kube_pod_container_info image_spec label(namespace)" "ota cdn" orbit-gitops \
+    "$(grafana_get "$p/query" --data-urlencode 'query=count by (namespace) (kube_pod_container_info{namespace=~"ota|cdn",image_spec!=""})' |
       json_strings '[r["metric"].get("namespace","") for r in j["data"]["result"]]' || true)"
 }
 

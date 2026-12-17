@@ -25,7 +25,7 @@ type reportGrafana struct {
 func (g reportGrafana) PromInstant(_ context.Context, q string, _ time.Time) ([]grafana.PromSample, error) {
 	switch {
 	case strings.Contains(q, "kube_pod_container_info"):
-		return []grafana.PromSample{{Metric: map[string]string{"namespace": "ota", "container": "orbit-server", "image": "ghcr.io/orbit/server:1.4.0"}, Value: 1}}, nil
+		return []grafana.PromSample{{Metric: map[string]string{"namespace": "ota", "container": "orbit-server", "image": "sha256:d423ed2f", "image_spec": "ghcr.io/orbit/server:1.4.0@sha256:d12cda3a"}, Value: 1}}, nil
 	case strings.Contains(q, `status=~"5.."`):
 		return []grafana.PromSample{{Value: 50}}, nil
 	case strings.Contains(q, "sum(increase(http_server_requests_seconds_count"):
