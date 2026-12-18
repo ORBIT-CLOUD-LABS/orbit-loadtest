@@ -1,5 +1,5 @@
 // Package runclient는 io 실행 서버 API(internal/runapi)를 부르는 클라이언트다. 관리 앱이 SSH 터널로
-// 실행 서버 소켓(RemoteSocket)을 전달한 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입을 요청한다.
+// 실행 서버 소켓(RemoteSocket)을 전달한 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입·차량 띄우기를 요청한다.
 // 요청·응답은 runapi·runqueue 타입을 그대로 쓴다.
 package runclient
 
@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faultrun"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
@@ -113,6 +114,14 @@ func (c *Client) StartNext(ctx context.Context, id int64, force bool) error {
 		p += "?force=true"
 	}
 	return c.do(ctx, http.MethodPost, p, nil, nil)
+}
+
+// LaunchFleet은 io에 차량 묶음 띄우기를 시작하고 첫 차량을 띄운 진행(묶음 이름 포함)을 돌려준다.
+// 나머지 차량은 실행 서버가 뒤에서 띄우므로 이어지는 진행은 io 차량 현황(GET /v1/fleet)으로 본다.
+func (c *Client) LaunchFleet(ctx context.Context, spec fleet.Spec) (fleet.Progress, error) {
+	var p fleet.Progress
+	err := c.do(ctx, http.MethodPost, "/v1/fleet", spec, &p)
+	return p, err
 }
 
 // Fault는 io 차량에 장애를 걸거나 푼다.

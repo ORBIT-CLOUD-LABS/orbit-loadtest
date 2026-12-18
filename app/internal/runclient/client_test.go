@@ -180,6 +180,37 @@ func TestFault(t *testing.T) {
 	assert.Equal(t, runapi.FaultResult{OK: 1}, r)
 }
 
+// echoLauncher는 받은 Spec으로 묶음 이름을 지어 첫 진행처럼 돌려준다.
+type echoLauncher struct{}
+
+func (echoLauncher) Start(_ context.Context, spec fleet.Spec) (fleet.Progress, error) {
+	return fleet.Progress{Batch: "1218-1-" + spec.Title, Total: spec.Count, Started: 1}, nil
+}
+
+func TestLaunchFleet(t *testing.T) {
+	q, err := runqueue.Open(t.TempDir(), &holdExec{started: make(chan int64, 1)})
+	require.NoError(t, err)
+	srv := httptest.NewServer((&runapi.Server{Queue: q, Launcher: echoLauncher{}}).Handler())
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL}
+	spec := fleet.Spec{
+		Title: "LoadTest", Count: 3, AgentVersion: "1.4.0", InitialVersion: "1.0.0", CheckInInterval: 30,
+		RatePerSecond: 1, MemoryMB: 32, CPUs: 0.1,
+		Mix: []fleet.MixEntry{{Model: "K6-A", HWVersion: "h1", Region: "KR", Factory: "f1", Percent: 100}},
+	}
+
+	p, err := c.LaunchFleet(context.Background(), spec)
+	require.NoError(t, err)
+	assert.Equal(t, fleet.Progress{Batch: "1218-1-LoadTest", Total: 3, Started: 1}, p)
+
+	spec.Count = 0
+	_, err = c.LaunchFleet(context.Background(), spec)
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.Status)
+	assert.Contains(t, apiErr.Error(), "대수", "Spec을 받지 않은 이유를 그대로 보인다")
+}
+
 func TestUnreachableServer(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	url := srv.URL
