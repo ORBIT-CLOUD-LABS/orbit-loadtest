@@ -216,10 +216,11 @@ func run() error {
 	executor := &runserver.ScenarioExecutor{
 		Deps: runserver.NewScenarioDeps(cfg, m.Status), Reports: reports, Rounds: rounds,
 	}
-	q, err := runqueue.Open(o.dataDir, lockedExecutor{Executor: executor, lock: fleetLock})
+	q, err := runqueue.Open(o.dataDir, executor)
 	if err != nil {
 		return fmt.Errorf("작업 폴더 열기: %w", err)
 	}
+	q.Gate = fleetGate(fleetLock)
 	injector := faults.Injector{Runner: runner, Netshoot: o.images.Netshoot, Infra: infra}
 	api := &runapi.Server{Queue: q, Control: executor, Reports: reports, Fleet: m, Faults: injector, Version: version}
 

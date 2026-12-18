@@ -32,8 +32,9 @@ func (e holdExecutor) Execute(ctx context.Context, run *runqueue.Run) error {
 func runLockedQueue(t *testing.T, lock *fleet.ChangeLock) (*runqueue.Queue, holdExecutor) {
 	t.Helper()
 	exec := holdExecutor{started: make(chan int64, 1), finish: make(chan struct{})}
-	q, err := runqueue.Open(t.TempDir(), lockedExecutor{Executor: exec, lock: lock})
+	q, err := runqueue.Open(t.TempDir(), exec)
 	require.NoError(t, err)
+	q.Gate = fleetGate(lock)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { q.Run(ctx); close(done) }()
@@ -59,6 +60,12 @@ func TestJobWaitsForFleetLock(t *testing.T) {
 		t.Fatal("묶음을 바꾸는 도중에 작업을 시작했다")
 	case <-time.After(20 * time.Millisecond):
 	}
+	j, err := q.Job(1)
+	require.NoError(t, err)
+	assert.Equal(t, runqueue.StatusQueued, j.Status, "기다리는 동안은 돌고 있는 작업이 아니다")
+	assert.True(t, j.StartedAt.IsZero(), "기다린 시간은 시작 시각·제한 시간에 들지 않는다")
+	_, running := q.Running()
+	assert.False(t, running)
 
 	release()
 	assert.Equal(t, int64(1), <-exec.started)
@@ -96,7 +103,10 @@ func TestJobCanceledWhileWaitingForFleetLock(t *testing.T) {
 
 	_, err = q.Submit("LoadTest", "kim", []byte(`{}`))
 	require.NoError(t, err)
-	require.Eventually(t, func() bool { _, ok := q.Running(); return ok }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		log, err := q.Log(1)
+		return err == nil && strings.Contains(string(log), "끝나기를 기다림")
+	}, 5*time.Second, 10*time.Millisecond)
 	_, err = q.Cancel(1)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
@@ -104,4 +114,10 @@ func TestJobCanceledWhileWaitingForFleetLock(t *testing.T) {
 		return err == nil && j.Status == runqueue.StatusCanceled
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.Empty(t, exec.started)
+
+	release()
+	_, err = q.Submit("Next", "kim", []byte(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), <-exec.started, "취소한 작업은 건너뛰고 다음 작업을 시작한다")
+	close(exec.finish)
 }
