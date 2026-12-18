@@ -226,7 +226,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	// API로 받은 띄우기는 요청이 끝나도 실행 서버가 끝날 때까지 이어 간다.
-	api.Launcher = &fleetLauncher{ctx: ctx, fleet: m}
+	api.Launcher = &fleetLauncher{ctx: ctx, fleet: m, lock: fleetLock}
 	deps := scheduleDeps{cfg: cfg, fleet: m, fleetLock: fleetLock, runner: runner, queue: q, notify: reports.Notify, infra: infra,
 		analysisSocket: o.analysisSocket}
 	if infraOK {

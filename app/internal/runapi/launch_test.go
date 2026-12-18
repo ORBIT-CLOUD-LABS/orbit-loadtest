@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -17,10 +18,7 @@ import (
 type fakeLauncher struct {
 	specs []fleet.Spec
 	err   error
-	busy  bool
 }
-
-func (f *fakeLauncher) Busy() bool { return f.busy }
 
 func (f *fakeLauncher) Start(_ context.Context, spec fleet.Spec) (fleet.Progress, error) {
 	f.specs = append(f.specs, spec)
@@ -67,39 +65,19 @@ func TestLaunchFleetErrors(t *testing.T) {
 	res, _ := f.do(t, "POST", "/v1/fleet", launchSpec())
 	assert.Equal(t, http.StatusServiceUnavailable, res.StatusCode, "띄우기가 없는 서버")
 
-	f.server.Launcher = &fakeLauncher{err: ErrLaunchBusy}
-	res, _ = f.do(t, "POST", "/v1/fleet", launchSpec())
-	assert.Equal(t, http.StatusConflict, res.StatusCode, "앞 띄우기가 진행 중")
+	f.server.Launcher = &fakeLauncher{err: fmt.Errorf("%w: 작업 1(LoadTest)", fleet.ErrBusy)}
+	res, b := f.do(t, "POST", "/v1/fleet", launchSpec())
+	assert.Equal(t, http.StatusConflict, res.StatusCode, "다른 쪽이 묶음 잠금을 잡고 있음")
+	assert.Contains(t, string(b), "작업 1(LoadTest)")
 
 	f.server.Launcher = &fakeLauncher{err: errors.New("이미지·네트워크 준비: pull 실패")}
-	res, b := f.do(t, "POST", "/v1/fleet", launchSpec())
+	res, b = f.do(t, "POST", "/v1/fleet", launchSpec())
 	assert.Equal(t, http.StatusBadGateway, res.StatusCode)
 	assert.Contains(t, string(b), "pull 실패")
 }
 
-// 띄우는 동안에는 작업을 넣거나 일정을 켜지 않는다.
-func TestBusyLaunchBlocksJobsAndSchedule(t *testing.T) {
-	f := newFixture(t)
-	l := &fakeLauncher{busy: true}
-	f.server.Launcher = l
-	sch := &fakeSchedule{}
-	f.server.Schedule = sch
-
-	res, b := f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
-	assert.Equal(t, http.StatusConflict, res.StatusCode)
-	assert.Contains(t, string(b), "차량 띄우기")
-	res, _ = f.do(t, "POST", "/v1/schedule/on", ScheduleOnRequest{Standing: true})
-	assert.Equal(t, http.StatusConflict, res.StatusCode)
-	assert.False(t, sch.st.Standing)
-
-	l.busy = false
-	res, _ = f.do(t, "POST", "/v1/schedule/on", ScheduleOnRequest{Standing: true})
-	assert.Equal(t, http.StatusOK, res.StatusCode)
-	res, _ = f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
-	assert.Equal(t, http.StatusCreated, res.StatusCode)
-}
-
-func TestLaunchFleetRefusedDuringRun(t *testing.T) {
+// 일정이 켜져 있으면 일정이 회차마다 묶음을 바꾸므로 띄우지 않는다.
+func TestLaunchFleetRefusedWhileScheduleOn(t *testing.T) {
 	f := newFixture(t)
 	l := &fakeLauncher{}
 	f.server.Launcher = l
@@ -109,12 +87,5 @@ func TestLaunchFleetRefusedDuringRun(t *testing.T) {
 	res, b := f.do(t, "POST", "/v1/fleet", launchSpec())
 	assert.Equal(t, http.StatusConflict, res.StatusCode)
 	assert.Contains(t, string(b), "일정")
-
-	f.server.Schedule = nil
-	f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
-	f.waitStarted(t)
-	res, b = f.do(t, "POST", "/v1/fleet", launchSpec())
-	assert.Equal(t, http.StatusConflict, res.StatusCode)
-	assert.Contains(t, string(b), "작업 1")
-	assert.Empty(t, l.specs, "시험 도중에는 띄우지 않는다")
+	assert.Empty(t, l.specs)
 }
