@@ -321,8 +321,12 @@ token_auth() {
           auth='못 봄' auth_why="Grafana($GRAFANA_URL)가 답하지 않아 인증을 확인하지 못했습니다"
           return 0
           ;;
-        *)
+        401 | 403)
           auth=다름 auth_why="데이터 소스(uid prometheus) 조회가 HTTP ${code}입니다(401이면 토큰, 403이면 서비스 계정 역할 확인)"
+          return 0
+          ;;
+        *)
+          auth='못 봄' auth_why="데이터 소스(uid prometheus) 조회가 HTTP ${code}로 답해 인증을 확인하지 못했습니다(Grafana·데이터 소스 상태 확인)"
           return 0
           ;;
       esac
@@ -984,6 +988,20 @@ cmd_contracts() {
       json_strings '[r["metric"].get("namespace","") for r in j["data"]["result"]]' || true)"
 }
 
+# stored_token_auth: io에 저장된 OTA·Grafana 토큰도 쓸 때와 같은 읽기 요청으로 다시 본다(만료·권한 변경)
+stored_token_auth() {
+  say "[저장된 토큰 인증 확인] (읽기만 함)"
+  local f
+  for f in ota-admin-token grafana-token; do
+    if filled "$ETC/$f"; then
+      token_auth "$f" "$(<"$ETC/$f")"
+      say "  [$auth] $f — $auth_why"
+    else
+      say "  [못 봄] $f — 비어 있음(install.sh로 입력)"
+    fi
+  done
+}
+
 cmd_status() {
   say "[요약]"
   local why='' user
@@ -1066,6 +1084,7 @@ cmd_status() {
   else
     say "  - 없음: 1 앱·2 실행 서버가 먼저 필요"
   fi
+  stored_token_auth
   cmd_contracts
   ! user_exists "$ANALYSIS_USER" || analysis_isolation
 }

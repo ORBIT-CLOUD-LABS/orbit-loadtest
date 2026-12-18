@@ -190,7 +190,8 @@ case $url in
   https://ota.orbit-labs.space/) ok 200 ;;
   https://ota.orbit-labs.space/api/v1/admin/campaigns)
     if token_has BAD; then ok 401; elif token_has DOWN; then ok 502; else ok 200; fi ;;
-  */api/datasources/proxy/uid/prometheus/api/v1/query\?query=1) token_has BAD && ok 401 || ok 200 ;;
+  */api/datasources/proxy/uid/prometheus/api/v1/query\?query=1)
+    if token_has BAD; then ok 401; elif token_has DOWN; then ok 502; else ok 200; fi ;;
   */api/access-control/user/permissions)
     if token_has NOWRITE; then
       echo '{"datasources:query":["datasources:*"]}'
@@ -335,7 +336,35 @@ expect_out "6 분석(orbit-query): 건너뜀"
 expect_not_called "systemctl restart"
 expect_not_called "systemctl enable"
 expect_no_out "[점검]"
+expect_out "[ok] ota-admin-token — OTA 관리자 API HTTP 200"
+expect_out "[ok] grafana-token — 데이터 소스 조회·annotation 쓰기 권한"
 [ "$(snapshot)" = "$before" ] || fail "status가 파일을 바꿈"
+
+CASE="status는 저장된 토큰 인증도 다시 확인"
+# 저장된 뒤 만료(401)·권한이 빠진 토큰은 다름, 서버가 오류로 답하거나 비어 있으면 못 봄. 파일은 바꾸지 않는다
+printf '%s' ota-BAD-SECRET >"$ROOT$E/ota-admin-token"
+printf '%s' glsa_NOWRITE-SECRET >"$ROOT$E/grafana-token"
+before=$(snapshot)
+run "" status
+expect_rc 0
+expect_out "[다름] ota-admin-token — OTA 관리자 API가 HTTP 401로 거부합니다(토큰·관리자 권한 확인)"
+expect_out "[다름] grafana-token — annotation 쓰기 권한(annotations:create·write)이 없습니다"
+[ "$(snapshot)" = "$before" ] || fail "status가 파일을 바꿈"
+printf '%s' glsa_BAD-SECRET >"$ROOT$E/grafana-token"
+run "" status
+expect_out "[다름] grafana-token — 데이터 소스(uid prometheus) 조회가 HTTP 401입니다"
+printf '%s' ota-DOWN-SECRET >"$ROOT$E/ota-admin-token"
+printf '%s' glsa_DOWN-SECRET >"$ROOT$E/grafana-token"
+run "" status
+expect_out "[못 봄] ota-admin-token — OTA 관리자 API가 HTTP 502로 답해 인증을 확인하지 못했습니다"
+expect_out "[못 봄] grafana-token — 데이터 소스(uid prometheus) 조회가 HTTP 502로 답해 인증을 확인하지 못했습니다"
+: >"$ROOT$E/ota-admin-token"
+run "" status
+expect_out "[못 봄] ota-admin-token — 비어 있음"
+expect_no_out "-SECRET"
+! grep -qF -- "-SECRET" "$CALLS" || fail "명령 인자에 토큰"
+printf '%s' "$OTA" >"$ROOT$E/ota-admin-token"
+printf '%s' "$GRAF" >"$ROOT$E/grafana-token"
 
 CASE="약속과 다른 VIP 쌍 이름"
 echo '["fw","rp-core"]' >"$ST/pairs"
