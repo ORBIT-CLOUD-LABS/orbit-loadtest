@@ -19,10 +19,22 @@ const (
 	AnalysisFile = "analysis.md"
 	// SummaryFile은 실행 서버가 읽는 요약(Summary)이다. 조합 표와 Discord 요약에 쓴다.
 	SummaryFile = "summary.json"
+	// RecordFile은 팀 공통 장애 검증 부하테스트 기록지(analysis/record-template.md)다. RecordSections를 모두 둔다.
+	RecordFile = "record.md"
 )
 
 // Sections는 분석 문서에 꼭 있어야 하는 절이다(분석 지침 "쓸 것").
 var Sections = []string{"## 수치 요약", "## 원인", "## 근거", "## 판정", "## 개선안"}
+
+// RecordSections는 기록지에 꼭 있어야 하는 절이다(기록지 양식의 1~11절).
+var RecordSections = []string{
+	"## 1. 한눈에 보는 결론", "## 2. 시험 배경과 검증 목표", "## 3. 실행 직전 환경", "## 4. 실제 실행 절차와 조건",
+	"## 5. 당시 상황 타임라인", "## 6. 장애 주입과 복구", "## 7. 차량 쪽 결과", "## 8. 결과와 원인 파악",
+	"## 9. 전체 시나리오 재현", "## 10. 후속 조치", "## 11. 원자료",
+}
+
+// guidePrefix는 양식의 작성 안내 줄이다. 다 쓴 기록지에는 남기지 않는다(양식 작성 규칙 9).
+const guidePrefix = "> 안내:"
 
 // Summary는 summary.json이다.
 type Summary struct {
@@ -80,20 +92,17 @@ func ParseSummary(r io.Reader) (Summary, error) {
 	return s, nil
 }
 
-// LoadResult는 회차 분석 결과 폴더의 분석 문서와 요약을 검사하고 요약을 돌려준다.
+// LoadResult는 회차 분석 결과 폴더의 분석 문서, 기록지, 요약을 검사하고 요약을 돌려준다.
 func LoadResult(dir string) (Summary, error) {
 	doc, err := os.ReadFile(filepath.Join(dir, AnalysisFile))
 	if err != nil {
 		return Summary{}, fmt.Errorf("분석 문서: %w", err)
 	}
-	var missing []string
-	for _, s := range Sections {
-		if !hasHeading(doc, s) {
-			missing = append(missing, s)
-		}
-	}
-	if len(missing) > 0 {
+	if missing := missingHeadings(doc, Sections); len(missing) > 0 {
 		return Summary{}, fmt.Errorf("분석 문서 %s에 절이 없습니다: %s", AnalysisFile, strings.Join(missing, ", "))
+	}
+	if err := checkRecord(filepath.Join(dir, RecordFile)); err != nil {
+		return Summary{}, err
 	}
 	b, err := os.ReadFile(filepath.Join(dir, SummaryFile))
 	if err != nil {
@@ -102,12 +111,34 @@ func LoadResult(dir string) (Summary, error) {
 	return ParseSummary(bytes.NewReader(b))
 }
 
-// hasHeading은 doc에 줄 하나가 통째로 heading인 줄이 있는지다.
-func hasHeading(doc []byte, heading string) bool {
+// checkRecord는 기록지에 양식의 절이 모두 있고 작성 안내 줄이 남지 않았는지 본다.
+func checkRecord(path string) error {
+	doc, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("기록지: %w", err)
+	}
+	if missing := missingHeadings(doc, RecordSections); len(missing) > 0 {
+		return fmt.Errorf("기록지 %s에 절이 없습니다: %s", RecordFile, strings.Join(missing, ", "))
+	}
 	for line := range strings.Lines(string(doc)) {
-		if strings.TrimSpace(line) == heading {
-			return true
+		if strings.HasPrefix(strings.TrimSpace(line), guidePrefix) {
+			return fmt.Errorf("기록지 %s에 작성 안내 줄(%s)이 남아 있습니다", RecordFile, guidePrefix)
 		}
 	}
-	return false
+	return nil
+}
+
+// missingHeadings는 headings 가운데 doc에 줄 하나로 통째로 없는 것이다.
+func missingHeadings(doc []byte, headings []string) []string {
+	have := map[string]bool{}
+	for line := range strings.Lines(string(doc)) {
+		have[strings.TrimSpace(line)] = true
+	}
+	var missing []string
+	for _, h := range headings {
+		if !have[h] {
+			missing = append(missing, h)
+		}
+	}
+	return missing
 }

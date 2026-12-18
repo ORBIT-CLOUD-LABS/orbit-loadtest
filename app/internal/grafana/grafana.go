@@ -89,6 +89,7 @@ func (c Client) do(ctx context.Context, method, path string, body, out any) erro
 }
 
 // send는 본문 형식과 응답 크기 한도를 정해 보낸다. 지표·로그 조회는 응답이 커서 한도를 늘린다.
+// out이 *[]byte면 응답을 JSON으로 풀지 않고 그대로 담는다(패널 사진).
 func (c Client) send(ctx context.Context, method, path, contentType string, payload io.Reader, limit int64, timeout time.Duration, out any) error {
 	if c.BaseURL == "" || c.Token == "" {
 		return fmt.Errorf("Grafana 주소나 토큰이 없다")
@@ -98,7 +99,9 @@ func (c Client) send(ctx context.Context, method, path, contentType string, payl
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("Content-Type", contentType)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	hc := c.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: timeout}
@@ -111,6 +114,10 @@ func (c Client) send(ctx context.Context, method, path, contentType string, payl
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("grafana %s %s: %s: %s", method, path, resp.Status, strings.TrimSpace(string(data)))
+	}
+	if raw, ok := out.(*[]byte); ok {
+		*raw = data
+		return nil
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)

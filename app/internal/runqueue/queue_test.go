@@ -247,7 +247,7 @@ func TestQueueFiles(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 	_, err = q.State(a.ID)
 	assert.ErrorIs(t, err, ErrNotFound)
-	for _, bad := range []string{"../job.json", "job.json", ".hidden", ""} {
+	for _, bad := range []string{"../job.json", "job.json", ".hidden", "", "/report.md", "첨부/", "첨부/.png", "a/b/c.png", "./report.md"} {
 		_, err = q.File(a.ID, bad)
 		assert.Error(t, err, bad)
 	}
@@ -259,6 +259,10 @@ func TestQueueFiles(t *testing.T) {
 	b, err = q.File(a.ID, "report.md")
 	require.NoError(t, err)
 	assert.Equal(t, "# 다시 만든 결과", string(b))
+	require.NoError(t, q.WriteFile(a.ID, "첨부/사진.png", []byte("png")), "하위 폴더 한 단계는 만든다")
+	b, err = q.File(a.ID, "첨부/사진.png")
+	require.NoError(t, err)
+	assert.Equal(t, "png", string(b))
 	assert.Error(t, q.WriteFile(a.ID, "job.json", nil))
 	assert.ErrorIs(t, q.WriteFile(99, "report.md", nil), ErrNotFound)
 }
@@ -271,6 +275,7 @@ func TestQueueFilesAreGroupReadable(t *testing.T) {
 	f := newFakeExec()
 	f.onStart = func(r *Run) {
 		require.NoError(t, r.WriteFile("verdict.md", []byte("# 판정")))
+		require.NoError(t, r.WriteFile("첨부/a.png", []byte("png")))
 		r.Logf("시작")
 	}
 	q, err := Open(dir, f)
@@ -281,7 +286,7 @@ func TestQueueFilesAreGroupReadable(t *testing.T) {
 	waitRun(t, f)
 
 	// 분석 계정은 실행 서버 그룹으로 보고서를 읽기만 한다
-	for _, name := range []string{"verdict.md", jobFile, logFile} {
+	for _, name := range []string{"verdict.md", jobFile, logFile, "첨부", "첨부/a.png"} {
 		st, err := os.Stat(filepath.Join(dir, strconv.FormatInt(a.ID, 10), name))
 		require.NoError(t, err, name)
 		assert.NotZero(t, st.Mode().Perm()&0o040, "%s: 그룹 읽기", name)

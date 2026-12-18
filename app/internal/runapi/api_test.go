@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/analysis"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/panelshot"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
@@ -32,6 +34,11 @@ func (h *holdExec) Execute(ctx context.Context, run *runqueue.Run) error {
 	h.started <- run.Job.ID
 	select {
 	case <-h.release:
+		for name, data := range map[string]string{analysis.RecordFile: "# 기록지", "첨부/a.png": "png", panelshot.Index: "# 사진"} {
+			if err := run.WriteFile(name, []byte(data)); err != nil {
+				return err
+			}
+		}
 		return run.WriteFile(runserver.ReportFile, []byte("# 결과"))
 	case <-ctx.Done():
 		return nil
@@ -210,6 +217,19 @@ func TestJobLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, res.StatusCode)
 	assert.Equal(t, "# 결과", string(b))
 	assert.True(t, strings.HasPrefix(res.Header.Get("Content-Type"), "text/markdown"))
+
+	res, b = f.do(t, "GET", "/v1/jobs/1/record", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "# 기록지", string(b))
+	res, b = f.do(t, "GET", "/v1/jobs/1/attachments/a.png", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "png", string(b))
+	assert.Equal(t, "image/png", res.Header.Get("Content-Type"))
+	res, b = f.do(t, "GET", "/v1/jobs/1/attachments/shots.md", nil)
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, "# 사진", string(b))
+	res, _ = f.do(t, "GET", "/v1/jobs/1/attachments/..%2Fjob.json", nil)
+	assert.NotEqual(t, http.StatusOK, res.StatusCode, "첨부 폴더 밖은 읽지 않는다")
 
 	res, b = f.do(t, "GET", "/v1/jobs/1/log", nil)
 	require.Equal(t, http.StatusOK, res.StatusCode)

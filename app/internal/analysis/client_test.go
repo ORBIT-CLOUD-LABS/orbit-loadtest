@@ -78,6 +78,7 @@ func TestAnalyzeWritesRowAndKeepsTranscript(t *testing.T) {
 	writeFile(t, filepath.Join(c.Dirs.Job(12), "verdict.json"), verdictOK)
 	u.answer = func(_ int, req Request) string {
 		writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), AnalysisFile), goodDoc)
+		writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), RecordFile), goodRecord)
 		writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), SummaryFile), goodSummary)
 		return toolUse("1", "Bash", `{"command":"sudo -u orbit-query /usr/local/bin/orbit-query prom query up"}`) + "\n" + okEnd
 	}
@@ -105,6 +106,7 @@ func TestAnalyzeCallsAgainOnceWhenResultIsMissing(t *testing.T) {
 		writeFile(t, filepath.Join(c.Dirs.Plans(), fmt.Sprintf("next-%d.json", n)), "{}")
 		if n == 2 {
 			writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), AnalysisFile), goodDoc)
+			writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), RecordFile), goodRecord)
 			writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), SummaryFile), goodSummary)
 		}
 		return okEnd
@@ -138,6 +140,7 @@ func TestAnalyzeDoesNotRetryViolation(t *testing.T) {
 	c := startUnit(t, u)
 	u.answer = func(_ int, req Request) string {
 		writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), AnalysisFile), goodDoc)
+		writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), RecordFile), goodRecord)
 		writeFile(t, filepath.Join(c.Dirs.Result(req.RunID), SummaryFile), goodSummary)
 		return toolUse("1", "Bash", `{"command":"kubectl delete pod x"}`) + "\n" + okEnd
 	}

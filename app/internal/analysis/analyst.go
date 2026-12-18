@@ -25,6 +25,8 @@ type Round struct {
 // Analyst는 끝난 상시 시험 회차를 분석 계정의 Claude로 분석하고, 결과를 검사해 조합 표에 한 줄 더한다.
 type Analyst struct {
 	Client Client
+	// WriteJobFile은 검사한 기록지를 회차 보고서 폴더에 쓴다. nil이면 기록지를 옮기지 않는다.
+	WriteJobFile WriteJobFile
 }
 
 // Analyze는 회차 하나를 분석한다. 분석 문서·요약을 검사하지 못하면 한 번 더 부르고, 그래도 안 되면 오류다.
@@ -59,6 +61,12 @@ func (a Analyst) Analyze(ctx context.Context, r Round) (Summary, error) {
 	}
 	if err := AppendRow(dirs.Table(), row); err != nil {
 		return sum, fmt.Errorf("조합 표 %s: %w", dirs.Table(), err)
+	}
+	// 기록지 옮기기는 조합 표 뒤에 한다. 옮기지 못해도 검사를 통과한 분석의 조합 표 줄은 남긴다.
+	if a.WriteJobFile != nil {
+		if err := PublishRecord(dirs, r.RunID, r.JobID, a.WriteJobFile); err != nil {
+			return sum, err
+		}
 	}
 	return sum, nil
 }

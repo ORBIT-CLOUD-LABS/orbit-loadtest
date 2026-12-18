@@ -4,7 +4,7 @@ io 분석 계정(`orbit-analysis`)이 회차 결과를 분석할 때 쓰는 Clau
 
 | 파일 | io 위치 | 내용 |
 | --- | --- | --- |
-| `CLAUDE.md` | `/home/orbit-analysis/.claude/CLAUDE.md` | 분석 지침: 읽을 것(보고서, Grafana 쿼리 목록, 로그 검색 예, `orbit-query` 사용법), 쓸 것(분석 문서·요약·계획·요청 형식), 하지 않을 것. 절차 "회차 분석"과 "복구 고르기" |
+| `CLAUDE.md` | `/home/orbit-analysis/.claude/CLAUDE.md` | 분석 지침: 읽을 것(보고서, 패널 사진 목록, Grafana 쿼리 목록, 로그 검색 예, `orbit-query` 사용법), 쓸 것(분석 문서·장애 검증 기록지·요약·계획·요청 형식), 하지 않을 것. 절차 "회차 분석"과 "복구 고르기" |
 | `settings.json` | `/home/orbit-analysis/.claude/settings.json` | 권한: 조회 래퍼 명령과 분석 쓰기 폴더 쓰기만 허용, 나머지는 묻지 않고 거부(`dontAsk`). 웹 요청·자격증명 읽기 거부. 텔레메트리·자동 업데이트 끔 |
 
 ## 부르는 길
@@ -38,4 +38,6 @@ claude
 
 - 쓰기 폴더를 바꾸면 `settings.json`의 `Edit` 허용, `app/internal/analysis` `Dirs`(검사), `deploy/io/io-step.sh` `ANALYSIS_DIRS`를 함께 바꾼다. `go test ./internal/analysis`가 `settings.json`과 `Dirs`가 맞는지 본다.
 - 분석 문서 절·요약 필드를 바꾸면 `CLAUDE.md`와 `app/internal/analysis/result.go`를 함께 바꾼다.
+- 기록지 양식은 팀 공통 "장애 검증 부하테스트 기록지 양식"을 `CLAUDE.md` "`record.md`" 절에 옮긴 것이다(분석 계정은 `~/.claude` 밖 파일을 읽지 못해 지침 안에 둔다). 양식이 바뀌면 그 절을 고치고, 절 제목이 바뀌면 `result.go` `RecordSections`도 바꾼다.
+- 기록지 사진의 패널·구간을 바꾸려면 `app/internal/panelshot`을 고친다. 대시보드 패널 id는 orbit-infrastructure lgtm 대시보드 JSON과 같아야 한다.
 - 다시 설치: `./deploy/io/install.sh <io>`(한 번 `--analysis`로 설치했으면 다음부터는 없어도 갱신).

@@ -10,12 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/analysis"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/panelshot"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
@@ -94,6 +97,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/jobs/{id}/range", s.jobFile(s.queueFile(runserver.RangeFile), "text/markdown; charset=utf-8"))
 	mux.HandleFunc("GET /v1/jobs/{id}/faults.csv", s.jobFile(s.queueFile(runserver.FaultsCSVFile), "text/csv; charset=utf-8"))
 	mux.HandleFunc("GET /v1/jobs/{id}/faults.md", s.jobFile(s.queueFile(runserver.FaultsFile), "text/markdown; charset=utf-8"))
+	mux.HandleFunc("GET /v1/jobs/{id}/record", s.jobFile(s.queueFile(analysis.RecordFile), "text/markdown; charset=utf-8"))
+	mux.HandleFunc("GET /v1/jobs/{id}/attachments/{name}", s.attachment)
 	mux.HandleFunc("POST /v1/jobs/{id}/report", s.rebuildReport)
 	mux.HandleFunc("POST /v1/jobs/{id}/pause", s.control(func(ctx context.Context, _ *http.Request) error { return s.Control.Pause(ctx) }))
 	mux.HandleFunc("POST /v1/jobs/{id}/resume", s.control(func(ctx context.Context, _ *http.Request) error { return s.Control.Resume(ctx) }))
@@ -284,6 +289,19 @@ func (s *Server) rebuildReport(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) queueFile(name string) func(int64) ([]byte, error) {
 	return func(id int64) ([]byte, error) { return s.Queue.File(id, name) }
+}
+
+// attachment는 작업 폴더 첨부 폴더의 파일(패널 사진, 사진 목록)이다. 기록지의 ./첨부/<name>과 같은 파일이다.
+func (s *Server) attachment(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	contentType := "application/octet-stream"
+	switch path.Ext(name) {
+	case ".png":
+		contentType = "image/png"
+	case ".md":
+		contentType = "text/markdown; charset=utf-8"
+	}
+	s.jobFile(s.queueFile(panelshot.Dir+"/"+name), contentType)(w, r)
 }
 
 // jobFile은 read로 읽은 작업 파일(로그, 보고서)을 그대로 돌려준다.

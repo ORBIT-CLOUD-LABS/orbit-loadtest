@@ -145,6 +145,8 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | `verdict.md`, `verdict.json` | 합격 기준 판정(복구 시간, 오류율, 응답 시간 p95·p99, 유실 건수), 시험 조건(시나리오 파일, 차량 수, 묶음별 agent 이미지, server·Edge 이미지, 접속 경로, 띄우기 기록), 장애 기록지, 캠페인별 유실 대조 |
 | `range.md` | 실행 시작~끝 구간 리포트(관리 앱 구간 리포트와 같음). Grafana 토큰이 없으면 남기지 않는다 |
 | `faults.md`, `faults.csv` | 장애 기록지 표: 실행 시작~끝에 실행 서버가 넣은 인프라 장애(RUN_ID, 유형, 대상, 주입·감지·복구 시작·복구 끝 시각, 감지까지·복구까지 초, 비고). 넣은 장애가 없으면 남기지 않는다 |
+| `첨부/*.png`, `첨부/shots.md` | 장애 검증 기록지의 패널 사진과 사진 목록(`internal/panelshot`). 기준 구간(시작~첫 주입)과 장애 구간(주입 5분 전~복구 끝 5분 뒤)의 5xx·응답 시간, VIP 주인 또는 파드 수, 클러스터별 받은 요청, 원인 후보(DB 커넥션, Edge 상태, 재시작). metric의 Grafana 이미지 렌더러로 받는다. 받지 못한 사진은 목록에 이유가 남고, 연달아 2장 실패하면 나머지는 받지 않는다. Grafana 토큰이 없으면 남기지 않는다 |
+| `record.md` | 상시 시험 회차의 장애 검증 기록지. 분석 계정 Claude가 쓴 것을 실행 서버가 검사한 뒤 가림 필터를 거쳐 옮긴다(`./첨부/` 사진을 가리킴). 기준 시험 회차에는 없다 |
 | `report.md`, `report.csv` | io 차량 기준 결과 요약과 차량별 기록 |
 | `recovery.md` | 상시 시험 회차가 휴지 동안 잔잔해지지 않아 복구 흐름이 고른 복구와 결과(`app/README.md` "상시 시험 복구"). 복구 흐름이 돌지 않았으면 남기지 않는다 |
 
@@ -181,7 +183,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
 scp orbit-runserver init/orbit-runserver.service <계정>@io.orbit-labs.space:/tmp/
 ```
 
-io에서 설치한다. 토큰은 저장소·문서에 적지 않고 io에서 직접 넣는다. OTA 관리자 토큰, annotation 쓰기·데이터 소스 조회 권한이 있는 Grafana 서비스 계정 토큰, 판정 요약을 받을 Discord 채널의 웹훅 URL이다.
+io에서 설치한다. 토큰은 저장소·문서에 적지 않고 io에서 직접 넣는다. OTA 관리자 토큰, annotation 쓰기·데이터 소스 조회·대시보드 보기(패널 사진 렌더) 권한이 있는 Grafana 서비스 계정 토큰, 판정 요약을 받을 Discord 채널의 웹훅 URL이다.
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin orbit-runserver
@@ -272,6 +274,7 @@ API 판 2(#107)부터 소켓으로 바뀌었다. 판 1 실행 서버(`127.0.0.1:
 | `POST /v1/infra-faults/retry`, `/dismiss` | 복구 실패한 장애의 복구 짝 다시 부르기, 손으로 되돌린 뒤 막힘 풀기 |
 | `GET /v1/infra-faults/sheet`, `/sheet.csv`, `/sheet.md` | 장애 기록지 전체(회차 밖에서 넣은 장애 포함). JSON, CSV, Markdown 표 |
 | `GET /v1/jobs/{id}/faults.csv`, `/faults.md` | 그 회차의 장애 기록지 |
+| `GET /v1/jobs/{id}/record`, `/attachments/{name}` | 장애 검증 기록지(Markdown), 첨부 폴더의 패널 사진(PNG)·사진 목록(`shots.md`) |
 | `GET /v1/schedule` | 일정 상태: 켜진 갈래(`baseline`·`standing`), 다음 실행 시각(`nextRun`), 일정이 넣은 작업(`current`), 멈춘·막힌 이유(`held`·`blocked`), 중지 파일 여부 |
 | `POST /v1/schedule/on`, `/off` | 일정 켜기(본문 `{"baseline": true, "standing": true}`, 고른 갈래만 켬. 상시 시험을 켜면 멈춰 기다리던 것도 풂)·끄기(돌던 작업은 끝까지 돎) |
 
@@ -350,7 +353,7 @@ io에서 시험 결과를 분석하는 계정(Claude Code, #108)은 지표·로�
 
 | 폴더 | 분석 계정 | 읽는 쪽 |
 | --- | --- | --- |
-| `/var/lib/orbit-runserver/<작업 ID>/` (`verdict.md`·`verdict.json`·`range.md`·`faults.*`·`report.*`·`log.txt`) | 읽기 | 회차 보고서(가림 필터를 거침) |
+| `/var/lib/orbit-runserver/<작업 ID>/` (`verdict.md`·`verdict.json`·`range.md`·`faults.*`·`report.*`·`log.txt`·`첨부/`) | 읽기 | 회차 보고서(가림 필터를 거침, 사진 PNG는 그대로) |
 | `/var/lib/orbit-runserver/analysis/<RUN_ID>/` | 쓰기 | 분석 결과(#108) |
 | `/var/lib/orbit-runserver/plans/claude/` | 쓰기 | 상시 시험 계획(#109). `schedule.json`의 `standing.claudeDir`를 이 경로로 둔다. 실행 서버가 `done/`·`rejected/`로 옮긴다 |
 | `/var/lib/orbit-runserver/requests/catalog/` | 쓰기 | 목록 추가 요청(#114, `catalog.LoadRequest`) |

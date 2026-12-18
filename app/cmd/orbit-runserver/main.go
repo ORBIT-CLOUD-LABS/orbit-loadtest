@@ -198,7 +198,7 @@ func run() error {
 		AgentImage: o.images.Agent, Access: accessText(o.pinnedAddress), Dir: o.dataDir,
 	}
 	if g, ok := cfg.Grafana(); ok {
-		reports.Grafana = g
+		reports.Grafana, reports.Shots = g, g
 	}
 	if c, err := cfg.OTA(); err == nil {
 		reports.Stats = c
