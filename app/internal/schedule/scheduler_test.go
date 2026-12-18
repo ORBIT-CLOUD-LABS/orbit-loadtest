@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/plan"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
@@ -246,6 +247,27 @@ func TestFleetSwitchFailureBlocksAndWaits(t *testing.T) {
 	assert.Empty(t, r.q.Jobs())
 	assert.Contains(t, r.last(), "차량 묶음 fleet-porter 전환 실패로 시작하지 않습니다")
 	assert.False(t, r.s.Status().NextRun.Before(time.Now().Add(9*time.Minute)), "휴지만큼 뒤에 다시 본다")
+}
+
+// 다른 쪽(API 띄우기)이 묶음 잠금을 잡고 있으면 알리지 않고 조금 뒤 다시 본다.
+func TestFleetLockBusyWaitsWithoutNotify(t *testing.T) {
+	r := newRig(t)
+	r.fleets.err = fmt.Errorf("%w: API 차량 띄우기", fleet.ErrBusy)
+	require.NoError(t, r.s.Enable(true, false))
+	sent := len(r.sent)
+
+	r.step()
+	assert.Empty(t, r.q.Jobs())
+	assert.Len(t, r.sent, sent, "띄우기가 끝나면 풀리므로 알리지 않는다")
+	assert.Contains(t, r.s.Status().Blocked, "API 차량 띄우기")
+	next := r.s.Status().NextRun
+	assert.True(t, next.After(time.Now().Add(waitRetry-time.Minute)) && next.Before(time.Now().Add(waitRetry+time.Minute)),
+		"휴지가 아니라 waitRetry 뒤에 다시 본다: %s", next)
+
+	r.fleets.err = nil
+	r.s.update(func(st *State) { st.NextAt = time.Time{} })
+	r.step()
+	assert.Len(t, r.q.Jobs(), 1)
 }
 
 func TestFailedRoundTurnsScheduleOff(t *testing.T) {

@@ -59,6 +59,11 @@ type Executor interface {
 	Execute(ctx context.Context, run *Run) error
 }
 
+// Gate는 작업을 시작(running)하기 전에 잡는 것이다(실행 서버의 io 차량 묶음 잠금). 잡을 때까지 작업은
+// queued로 남아 시작 시각·제한 시간이 기다린 시간을 세지 않는다. 다른 쪽이 잡고 있어 기다리면 logf로 작업
+// 로그에 남긴다. ctx가 끝났을 때만 오류다. 돌려준 release는 작업이 끝나면 부른다.
+type Gate func(ctx context.Context, j Job, logf func(format string, a ...any)) (release func(), err error)
+
 var (
 	// ErrCanceled는 사람이 작업을 취소했을 때 Execute의 ctx에 실리는 이유(context.Cause)다.
 	ErrCanceled = errors.New("작업을 취소했습니다")
@@ -118,6 +123,9 @@ func (r *Run) WriteFile(name string, data []byte) error {
 
 // Queue는 작업을 하나씩 돌리는 큐다. Run을 한 곳에서만 부른다.
 type Queue struct {
+	// Gate는 Run 전에 채운다. nil이면 작업을 바로 시작한다.
+	Gate Gate
+
 	store store
 	exec  Executor
 	now   func() time.Time
@@ -285,7 +293,7 @@ func checkName(name string) error {
 // ctx가 끝나면 돌던 작업은 running으로 남기고 돌아온다.
 func (q *Queue) Run(ctx context.Context) {
 	for ctx.Err() == nil {
-		jctx, j, resumed, ok := q.next(ctx)
+		j, ok := q.peek()
 		if !ok {
 			select {
 			case <-ctx.Done():
@@ -293,8 +301,46 @@ func (q *Queue) Run(ctx context.Context) {
 			}
 			continue
 		}
-		q.execute(ctx, jctx, j, resumed)
+		release, err := q.hold(ctx, j)
+		if err != nil {
+			continue // ctx가 끝났다
+		}
+		// 기다리는 동안 그 작업이 취소됐으면 놓고 다시 고른다(잡은 쪽 설명이 그 작업이므로).
+		if cur, ok := q.peek(); !ok || cur.ID != j.ID {
+			release()
+			continue
+		}
+		if jctx, picked, resumed, ok := q.next(ctx); ok {
+			q.execute(ctx, jctx, picked, resumed)
+		}
+		release()
 	}
+}
+
+// hold는 j를 시작하기 전에 Gate를 잡는다.
+func (q *Queue) hold(ctx context.Context, j Job) (func(), error) {
+	if q.Gate == nil {
+		return func() {}, nil
+	}
+	return q.Gate(ctx, j, func(format string, a ...any) { q.log(j.ID, format, a...) })
+}
+
+// pick은 이어 갈 작업(running)을, 없으면 가장 먼저 넣은 대기 작업의 자리다. 없으면 -1이다. q.mu를 잡은 채 부른다.
+func (q *Queue) pick() int {
+	if i := slices.IndexFunc(q.jobs, func(j Job) bool { return j.Status == StatusRunning }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(q.jobs, func(j Job) bool { return j.Status == StatusQueued })
+}
+
+// peek은 다음에 돌릴 작업이다. 상태는 바꾸지 않는다.
+func (q *Queue) peek() (Job, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if i := q.pick(); i >= 0 {
+		return q.jobs[i], true
+	}
+	return Job{}, false
 }
 
 // next는 이어 갈 작업(running)을, 없으면 가장 먼저 넣은 대기 작업을 running으로 바꾸고
@@ -304,10 +350,7 @@ func (q *Queue) next(ctx context.Context) (context.Context, Job, bool, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	for {
-		pick := slices.IndexFunc(q.jobs, func(j Job) bool { return j.Status == StatusRunning })
-		if pick < 0 {
-			pick = slices.IndexFunc(q.jobs, func(j Job) bool { return j.Status == StatusQueued })
-		}
+		pick := q.pick()
 		if pick < 0 {
 			return nil, Job{}, false, false
 		}

@@ -28,11 +28,13 @@ const fleetPoll = 10 * time.Second
 
 // scheduleDeps는 일정이 쓰는 바깥 수단이다.
 type scheduleDeps struct {
-	cfg    runserver.Config
-	fleet  *fleet.Manager
-	runner remote.Runner
-	queue  *runqueue.Queue
-	notify func(ctx context.Context, msg string) error
+	cfg   runserver.Config
+	fleet *fleet.Manager
+	// fleetLock은 io 차량 묶음 잠금이다. 묶음 전환이 API 띄우기·시나리오 작업과 함께 잡는다.
+	fleetLock *fleet.ChangeLock
+	runner    remote.Runner
+	queue     *runqueue.Queue
+	notify    func(ctx context.Context, msg string) error
 	// infra는 인프라 복구 짝을 부르는 astra 장애 스크립트 접속이다.
 	infra faults.InfraSSH
 	// faults는 인프라 장애 자동 복구다. nil이면(장애 스크립트 키 없음) 장애가 있는 계획은 rejected로 옮긴다.
@@ -95,6 +97,7 @@ func wireSchedule(s *schedule.Scheduler, c schedule.Config, d scheduleDeps) erro
 	s.Config, s.Catalog, s.CatalogPath, s.Layout, s.Cluster = c, cat, c.CatalogFile, layout, cluster
 	s.Fleets = fleetswitch.Switcher{
 		Fleet: d.fleet, Layout: layout, Catalog: cat, Wait: time.Duration(c.FleetSwitchMinutes) * time.Minute, Poll: fleetPoll,
+		Lock: d.fleetLock,
 	}
 	s.Recovery = recovery.Actions{
 		Infra: func(ctx context.Context, command string) error {
