@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 )
 
 func load(t *testing.T) (*Layout, *catalog.Catalog) {
@@ -63,6 +64,40 @@ func TestSpecsMakeOneBatchPerInitialVersion(t *testing.T) {
 		assert.Len(t, s.Mix, 20)             // 차종 5 × HW 2 × 공장 2
 		assert.Equal(t, 5, s.Mix[0].Percent) // 50대 / 1,000대
 		assert.Empty(t, s.Latitude, "위치는 도시마다 퍼뜨린다")
+		assert.Equal(t, fleet.LocationFixed, s.LocationMode, "위치 모드를 비우면 fixed")
+		assert.Empty(t, s.RoamSpeedKMH)
+	}
+}
+
+func TestSpecsLaunchRoamBatches(t *testing.T) {
+	l, c := load(t)
+	f, _ := l.Find("fleet-porter")
+
+	specs, err := f.Specs(fleetItem(t, c, "fleet-porter"))
+	require.NoError(t, err)
+	require.Len(t, specs, 2)
+	for _, s := range specs {
+		assert.Equal(t, fleet.LocationRoam, s.LocationMode)
+		assert.Equal(t, "60", s.RoamSpeedKMH)
+	}
+}
+
+func TestSpecsRejectInvalidLocation(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode, speed string
+		want        string
+	}{
+		"모르는 위치 모드": {"wander", "", `위치 모드는 fixed, roam 중 하나입니다: "wander"`},
+		"숫자가 아닌 속도": {fleet.LocationRoam, "fast", "roam 속도가 숫자가 아니다"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, c := load(t)
+			f, _ := l.Find("fleet-porter")
+			f.Launch.LocationMode, f.Launch.RoamSpeedKMH = tc.mode, tc.speed
+
+			_, err := f.Specs(fleetItem(t, c, "fleet-porter"))
+			assert.ErrorContains(t, err, tc.want)
+		})
 	}
 }
 
