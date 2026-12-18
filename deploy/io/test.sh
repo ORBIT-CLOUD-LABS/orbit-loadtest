@@ -15,10 +15,10 @@ CALLS=$WORK/calls
 # 시험 입력에 쓰는 비밀값. 출력·가짜 명령 인자에 나오면 안 된다.
 ENROLL=enroll-SECRET-1111
 OTA=ota-SECRET-2222
-GRAF=grafana-SECRET-3333
+GRAF=glsa_grafana-SECRET-3333
 HOOK=https://discord.com/api/webhooks/1/hook-SECRET-4444
 PW=sudo-SECRET-5555
-QGRAF=viewer-SECRET-6666
+QGRAF=glsa_viewer-SECRET-6666
 ESPW=es-SECRET-7777
 CTOK=claude-SECRET-8888
 
@@ -75,6 +75,13 @@ EOF
 
 # 장애용 RBAC는 deployments/scale 하위 리소스만 patch를 준다. Deployment 자체 patch(이름이 scale인 것 포함)는 거부
 stub kubectl <<'EOF'
+# kube-diff: ota-main secret 조회가 되고(약속과 다름), cdn-main 파드 삭제는 답하지 않는다(못 봄)
+if [ -e "$ST/kube-diff" ]; then
+  case "$*" in
+    *orbit-ota-main.yaml*"can-i get secrets"*) echo yes; exit 0 ;;
+    *orbit-cdn-main.yaml*"can-i delete pods"*) exit 1 ;;
+  esac
+fi
 case "$*" in
   *"can-i patch deployments --subresource=scale "*) echo yes ;;
   *"can-i patch "*) echo no ;;
@@ -177,8 +184,19 @@ for a in "$@"; do
 done
 [ "$stdin" = 1 ] && cat >"$ST/curl-stdin"
 ok() { if [ "$w" = 1 ]; then printf '%s' "${1:-200}"; else printf '%s' "${2:-}"; fi; }
+# 인증 확인: 토큰에 BAD가 있으면 401, NOWRITE가 있으면 annotation 쓰기 권한이 없다
+token_has() { grep -q "$1" "$ST/curl-stdin" 2>/dev/null; }
 case $url in
   https://ota.orbit-labs.space/) ok 200 ;;
+  https://ota.orbit-labs.space/api/v1/admin/campaigns)
+    if token_has BAD; then ok 401; elif token_has DOWN; then ok 502; else ok 200; fi ;;
+  */api/datasources/proxy/uid/prometheus/api/v1/query\?query=1) token_has BAD && ok 401 || ok 200 ;;
+  */api/access-control/user/permissions)
+    if token_has NOWRITE; then
+      echo '{"datasources:query":["datasources:*"]}'
+    else
+      echo '{"annotations:create":["annotations:type:*"],"annotations:write":["annotations:type:*"],"datasources:query":["datasources:*"]}'
+    fi ;;
   https://grafana.orbit-labs.space/api/health) ok 200 ;;
   http://localhost/v1/health)
     [ "$sock" = /run/orbit-runserver/api.sock ] || exit 7
@@ -348,6 +366,57 @@ expect_rc 1
 expect_out "필수 값이 비었습니다: ota-admin-token"
 [ ! -e "$ROOT/etc/systemd/system/orbit-runserver.service" ] || fail "unit을 적용함"
 
+CASE="형식이 틀린 토큰은 쓰지 않고 다시 물음"
+reset
+run "$ENROLL
+$OTA $OTA
+$OTA
+grafana-wrong
+$GRAF
+"
+expect_rc 0
+expect_out "다시 입력: ota-admin-token: 공백·따옴표·역슬래시가 있습니다"
+expect_out "다시 입력: grafana-token: Grafana 서비스 계정 토큰은 glsa_로 시작합니다"
+expect_file $E/ota-admin-token "$OTA"
+expect_file $E/grafana-token "$GRAF"
+expect_out "2 실행 서버: 설치됨"
+expect_no_secret
+
+CASE="형식이 틀린 채 입력이 끝나면 쓰지 않고 멈춤"
+reset
+run "$ENROLL
+$OTA
+grafana-wrong
+"
+expect_rc 1
+expect_out "필수 값이 비었습니다: grafana-token"
+[ ! -e "$ROOT$E/grafana-token" ] || fail "틀린 Grafana 토큰을 씀"
+
+CASE="인증되지 않는 토큰은 쓰지 않고 다시 물음"
+reset
+run "$ENROLL
+ota-BAD-SECRET
+ota-DOWN-SECRET
+$OTA
+glsa_BAD-SECRET
+glsa_NOWRITE-SECRET
+$GRAF
+"
+expect_rc 0
+expect_out "다시 입력: ota-admin-token: OTA 관리자 API가 HTTP 401로 거부합니다"
+expect_out "다시 입력: ota-admin-token: OTA 관리자 API가 HTTP 502로 답해 인증을 확인하지 못했습니다"
+expect_out "ota-admin-token 인증 확인 (OTA 관리자 API HTTP 200)"
+expect_out "다시 입력: grafana-token: 데이터 소스(uid prometheus) 조회가 HTTP 401입니다"
+expect_out "다시 입력: grafana-token: annotation 쓰기 권한(annotations:create·write)이 없습니다"
+expect_out "grafana-token 인증 확인 (데이터 소스 조회·annotation 쓰기 권한)"
+expect_file $E/ota-admin-token "$OTA"
+expect_file $E/grafana-token "$GRAF"
+expect_no_out "BAD-SECRET"
+expect_no_out "NOWRITE-SECRET"
+expect_no_out "DOWN-SECRET"
+! grep -qF -- "-SECRET" "$CALLS" || fail "명령 인자에 토큰"
+expect_no_secret
+
 CASE="자격증명 파일을 만들지 못하면 unit을 적용하지 않음"
 reset
 FAKE_CHOWN_FAIL=orbit-fault-key
@@ -398,15 +467,10 @@ run "
 
 
 $HOOK/slack
-" --fault-host astra.test --ask-optional
-expect_rc 1
-expect_out "끝에 /slack을 붙이지 않습니다"
-run "
-
-
 $HOOK
 " --fault-host astra.test --ask-optional
 expect_rc 0
+expect_out "다시 입력: 알림 감시 웹훅 끝에 /slack을 붙이지 않습니다"
 expect_file $E/runserver.env "ORBIT_RUNSERVER_ARGS=-fault-host astra.test"
 expect_called "systemctl restart orbit-runserver"
 expect_called "systemctl enable --now orbit-alert-watchdog.timer"
@@ -452,8 +516,19 @@ expect_out "[ok] ota-sub: patch deployments --subresource=scale -n ota → yes"
 CASE="astra에 닿지 않으면 항목마다 못 봄"
 run "" status --astra unreachable
 expect_rc 0
-expect_out "[다름] ota-main: delete pods -n ota — 약속: yes / 실제: 못 봄(astra sudo -n 또는 kubeconfig 없음)"
-expect_out "[다름] cdn-sub: get secrets -n cdn — 약속: no / 실제: 못 봄(astra sudo -n 또는 kubeconfig 없음)"
+expect_out "[못 봄] ota-main: delete pods -n ota — 약속: yes / 실제: 못 봄(astra 접속·sudo -n 또는 kubeconfig 없음)"
+expect_out "[못 봄] cdn-sub: get secrets -n cdn — 약속: no / 실제: 못 봄(astra 접속·sudo -n 또는 kubeconfig 없음)"
+expect_no_out "[다름] ota-main"
+
+CASE="astra kubeconfig 권한이 약속과 다르면 다름, 못 본 항목만 못 봄"
+# kubectl이 답하지 않는 항목(빈 출력)은 못 봄, 약속과 다른 답은 다름
+touch "$ST/kube-diff"
+run "" status --astra astra
+rm -f "$ST/kube-diff"
+expect_rc 0
+expect_out "[다름] ota-main: get secrets -n ota — 약속: no / 실제: yes"
+expect_out "[못 봄] cdn-main: delete pods -n cdn — 약속: yes / 실제: 못 봄"
+expect_out "[ok] ota-main: delete pods -n ota → yes"
 
 CASE="6 분석: 계정·래퍼·sudoers·쓰기 폴더, 자격증명은 숨긴 입력"
 reset

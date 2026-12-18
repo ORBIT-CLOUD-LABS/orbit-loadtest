@@ -82,6 +82,7 @@
 - [ ] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력)
 - [ ] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록한 뒤 다시 실행)
 - [ ] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
+- [ ] `./deploy/io/install.sh <io> status --astra <astra SSH 호스트>`의 orbit-fault kubeconfig 점검에 `[다름]`·`[못 봄]`이 없다. `[못 봄]`은 astra 접속·`sudo -n`이 안 되어 권한을 확인하지 못한 것이다
 
 1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
 2. [ ] 인프라 장애 키와 astra 스크립트: 앱 계정 키를 만들어 orbit-infrastructure `fault_injection_callers`(`name: io`)에 등록. astra 계정·스크립트·`authorized_keys`는 `fault_injection` role이 만든다 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다

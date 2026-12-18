@@ -180,17 +180,28 @@ credentials() {
       echo "  (dry-run) 물을 값: $label"
       continue
     fi
-    ask "$label"
-    if [ -z "$answer" ]; then
-      case $name in
-        agent-env | ota-admin-token | grafana-token) die "필수 값이 비었습니다: $name" ;;
-      esac
-      echo "  $name: 건너뜀(빈 파일)"
-      continue
-    fi
-    printf '%s' "$answer" | root write-secret "$name" || die "${name}을 쓰지 못했습니다"
-    answer=''
+    ask_secret "$name" "$label"
   done
+}
+
+# ask_secret <이름> <안내>: 숨긴 입력으로 받아 io에 쓴다. io가 형식 확인으로 거부하면(3) 이유를 보인 뒤 다시 묻는다.
+ask_secret() {
+  local rc
+  while :; do
+    ask "$2"
+    if [ -z "$answer" ]; then
+      case $1 in
+        agent-env | ota-admin-token | grafana-token) die "필수 값이 비었습니다: $1" ;;
+      esac
+      echo "  $1: 건너뜀(빈 파일)"
+      return 0
+    fi
+    rc=0
+    printf '%s' "$answer" | root write-secret "$1" || rc=$?
+    answer=''
+    [ "$rc" = 3 ] || break
+  done
+  [ "$rc" = 0 ] || die "${1}을 쓰지 못했습니다"
 }
 
 # astra_kube: astra에서 orbit-fault kubeconfig가 허용 동작만 되는지 읽어 본다(kubectl auth can-i, 바꾸지 않음).
@@ -226,9 +237,11 @@ $c create pods $app no
   # 결과가 없으면(astra 접속·sudo 실패) grep은 1로 끝나 set -e가 루프를 멈추므로, 없어도 0으로 끝나는 awk로 찾는다
   printf '%s' "$checks" | while read -r c verb res ns want; do
     got=$(awk -v k="$c $verb $res $ns $want " 'index($0, k) == 1 { print $6 }' "$work/can-i")
-    case $got in yes | no) ;; *) got="못 봄(astra sudo -n 또는 kubeconfig 없음)" ;; esac
     case $res in */*) asked="${res%%/*} --subresource=${res#*/}" ;; *) asked=$res ;; esac
-    if [ "$got" = "$want" ]; then
+    # 결과를 못 받은 항목은 권한이 실제로 다른 것과 구분해 [못 봄]으로 보인다
+    if [ "$got" != yes ] && [ "$got" != no ]; then
+      echo "  [못 봄] $c: $verb $asked -n $ns — 약속: $want / 실제: 못 봄(astra 접속·sudo -n 또는 kubeconfig 없음)"
+    elif [ "$got" = "$want" ]; then
       echo "  [ok] $c: $verb $asked -n $ns → $got"
     else
       echo "  [다름] $c: $verb $asked -n $ns — 약속: $want / 실제: $got"
