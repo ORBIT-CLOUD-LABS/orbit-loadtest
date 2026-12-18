@@ -81,6 +81,7 @@
 - [ ] `./deploy/io/install.sh <io> --dry-run`
 - [ ] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력)
 - [ ] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록한 뒤 다시 실행)
+- [ ] `./deploy/io/install.sh <io> status`의 [저장된 토큰 인증 확인](../deploy/io/README.md#저장된-토큰-인증-확인)이 모두 `[ok]`다
 - [ ] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
 - [ ] `./deploy/io/install.sh <io> status --astra <astra SSH 호스트>`의 orbit-fault kubeconfig 점검에 `[다름]`·`[못 봄]`이 없다. `[못 봄]`은 astra 접속·`sudo -n`이 안 되어 권한을 확인하지 못한 것이다
 

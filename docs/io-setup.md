@@ -11,7 +11,7 @@ io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 �
 ```bash
 ./deploy/io/install.sh <io SSH 호스트> --dry-run   # 바꿀 것만 보기
 ./deploy/io/install.sh <io SSH 호스트> --fault-host <astra 주소> --vault-role-id <role id>
-./deploy/io/install.sh <io SSH 호스트> status      # 단계별 요약과 다른 저장소 약속 점검
+./deploy/io/install.sh <io SSH 호스트> status      # 단계별 요약, 저장된 토큰 인증, 다른 저장소 약속 점검
 ```
 
 → 기대: 요약에 `2 실행 서버: 설치됨`과 `/v1/health` 응답이 나온다. 건너뛴 단계는 이유와 어느 저장소를 기다리는지가 나온다.
