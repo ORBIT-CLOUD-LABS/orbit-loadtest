@@ -6,7 +6,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 ```bash
 ./deploy/io/install.sh <io SSH 호스트>             # 점검 → 빌드·복사 → 자격증명 → 설치 → 확인
 ./deploy/io/install.sh <io SSH 호스트> --dry-run   # 바꿀 것만 보인다
-./deploy/io/install.sh <io SSH 호스트> status      # 요약과 다른 저장소 약속 점검만
+./deploy/io/install.sh <io SSH 호스트> status      # 요약, 저장된 토큰 인증, 다른 저장소 약속 점검만
 ```
 
 | 옵션 | 하는 일 |
@@ -35,7 +35,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | 6 분석 호출 | `-analysis-socket /run/orbit-analysis.sock` | 분석 실행기·소켓이 없거나, 분석 계정에 Claude Code(`~/.local/bin/claude`)가 없거나, 인증(무인 실행 토큰 또는 구독 로그인)이 없으면. Claude Code 설치·인증은 사람이 한다([io 준비](../../docs/io-setup.md#claude-code-설치와-인증-사람이-함)) |
 | 6 분석 | 분석 계정 `orbit-analysis`(홈 폴더, `orbit-runserver` 그룹, docker 그룹이면 뺌), 래퍼 계정 `orbit-query`, 조회 래퍼, sudoers(`/etc/sudoers.d/orbit-query`, `visudo -cf`로 검사), 분석 쓰기 폴더 4개(2770), 설정의 주소·계정, 래퍼 astra 키(비었으면 만들고 orbit-infrastructure `query_access_callers`에 등록할 공개키를 보임). 분석 호출: 실행기 `/usr/local/bin/orbit-analysis`, `orbit-analysis.socket`·`orbit-analysis@.service`(소켓 켜기), 빈 `/etc/orbit-analysis/claude-token`, `~/.claude/CLAUDE.md`·`settings.json`(root 0644, `analysis/`) | `--analysis`를 준 적이 없으면, io에 python3이 없으면. 설치 뒤에도 Grafana Viewer 토큰·ES 계정이 없거나 astra 강제 명령으로 `kubectl get namespaces`가 안 되면 그 조회를 못 한다고 이유를 보인다 |
 
-끝에 단계별 설치됨·건너뜀·이유(6 분석 아래 `Claude 분석 호출` 줄에 Claude Code 설치 버전·인증 방식을 읽기만 해서 보임), 지금 돌릴 수 있는 시험, 다른 저장소 약속 점검, 분석 계정 권한 점검을 보인다. `status`는 이것만 다시 보인다.
+끝에 단계별 설치됨·건너뜀·이유(6 분석 아래 `Claude 분석 호출` 줄에 Claude Code 설치 버전·인증 방식을 읽기만 해서 보임), 지금 돌릴 수 있는 시험, [저장된 토큰 인증](#저장된-토큰-인증-확인), 다른 저장소 약속 점검, 분석 계정 권한 점검을 보인다. `status`는 이것만 다시 보인다.
 
 ## 분석 계정 권한 점검
 
@@ -87,9 +87,19 @@ Grafana 조회는 io의 Grafana 토큰으로 데이터 소스 프록시(`uid pro
 | --- | --- | --- |
 | 모든 값 | 줄바꿈 없음 | |
 | ES 비밀번호 밖의 모든 값 | 공백·따옴표·역슬래시 없음(앞뒤 공백이나 다른 값을 붙여 넣은 경우) | |
-| Grafana 토큰, 조회 래퍼 Grafana Viewer 토큰 | `glsa_`로 시작(서비스 계정 토큰) | Grafana 토큰만: 데이터 소스 프록시(`uid prometheus`) `query=1`이 200, `/api/access-control/user/permissions`에 `annotations:create`·`annotations:write` |
+| Grafana 토큰, 조회 래퍼 Grafana Viewer 토큰 | `glsa_`로 시작(서비스 계정 토큰) | Grafana 토큰만: 데이터 소스 프록시(`uid prometheus`) `query=1`이 200(401·403은 토큰·역할, 그 밖은 확인 못 함으로 보임), `/api/access-control/user/permissions`에 `annotations:create`·`annotations:write` |
 | OTA 관리자 토큰 | (형식 기준 없음) | `GET /api/v1/admin/campaigns`가 2xx(401·403은 토큰·권한, 그 밖은 확인 못 함으로 보임) |
 | 판정 알림·알림 감시 웹훅 | `https://`로 시작. 알림 감시 웹훅은 끝에 `/slack` 없음 | |
+
+### 저장된 토큰 인증 확인
+
+이미 io에 저장된 OTA 관리자 토큰·Grafana 토큰은 묻지 않으므로, 끝의 요약(`status`)에서 위 표와 같은 읽기 요청으로 다시 본다(#174). 토큰이 만료되거나 권한이 바뀐 것을 여기서 알 수 있다. 값을 바꾸지 않는다.
+
+| 결과 | 뜻 |
+| --- | --- |
+| `[ok]` | 인증됨 |
+| `[다름]` | 토큰·권한이 거부됨(401·403, annotation 쓰기 권한 없음). io의 `/etc/orbit-loadtest/<이름>` 파일을 비운 뒤 다시 실행하면 새 토큰을 묻고 인증을 확인한 뒤 쓴다 |
+| `[못 봄]` | 비어 있거나, 서버가 답하지 않거나 오류로 답해 확인하지 못함 |
 
 ## 파일
 

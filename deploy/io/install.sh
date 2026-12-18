@@ -10,7 +10,7 @@ usage() {
 사용법: deploy/io/install.sh <io SSH 호스트> [status] [옵션]
 
   (없음)                 점검 → 빌드·복사 → 자격증명 → 설치 → 확인
-  status                 요약과 다른 저장소 약속 점검만 다시 보인다
+  status                 요약, 저장된 토큰 인증, 다른 저장소 약속 점검만 다시 보인다
   --dry-run              바꿀 것만 보이고 아무것도 바꾸지 않는다
   --fault-host <주소>    io에서 닿는 astra 주소. 붙으면 실행 서버에 -fault-host를 붙인다
   --vault-role-id <id>   자동 회차 AppRole role id. secret id·Vault CA가 있으면 붙인다
