@@ -216,7 +216,7 @@ func run() error {
 	executor := &runserver.ScenarioExecutor{
 		Deps: runserver.NewScenarioDeps(cfg, m.Status), Reports: reports, Rounds: rounds,
 	}
-	q, err := runqueue.Open(o.dataDir, executor)
+	q, err := runqueue.Open(o.dataDir, lockedExecutor{Executor: executor, lock: fleetLock})
 	if err != nil {
 		return fmt.Errorf("작업 폴더 열기: %w", err)
 	}
