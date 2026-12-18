@@ -75,6 +75,13 @@ EOF
 
 # 장애용 RBAC는 deployments/scale 하위 리소스만 patch를 준다. Deployment 자체 patch(이름이 scale인 것 포함)는 거부
 stub kubectl <<'EOF'
+# kube-diff: ota-main secret 조회가 되고(약속과 다름), cdn-main 파드 삭제는 답하지 않는다(못 봄)
+if [ -e "$ST/kube-diff" ]; then
+  case "$*" in
+    *orbit-ota-main.yaml*"can-i get secrets"*) echo yes; exit 0 ;;
+    *orbit-cdn-main.yaml*"can-i delete pods"*) exit 1 ;;
+  esac
+fi
 case "$*" in
   *"can-i patch deployments --subresource=scale "*) echo yes ;;
   *"can-i patch "*) echo no ;;
@@ -452,8 +459,19 @@ expect_out "[ok] ota-sub: patch deployments --subresource=scale -n ota → yes"
 CASE="astra에 닿지 않으면 항목마다 못 봄"
 run "" status --astra unreachable
 expect_rc 0
-expect_out "[다름] ota-main: delete pods -n ota — 약속: yes / 실제: 못 봄(astra sudo -n 또는 kubeconfig 없음)"
-expect_out "[다름] cdn-sub: get secrets -n cdn — 약속: no / 실제: 못 봄(astra sudo -n 또는 kubeconfig 없음)"
+expect_out "[못 봄] ota-main: delete pods -n ota — 약속: yes / 실제: 못 봄(astra 접속·sudo -n 또는 kubeconfig 없음)"
+expect_out "[못 봄] cdn-sub: get secrets -n cdn — 약속: no / 실제: 못 봄(astra 접속·sudo -n 또는 kubeconfig 없음)"
+expect_no_out "[다름] ota-main"
+
+CASE="astra kubeconfig 권한이 약속과 다르면 다름, 못 본 항목만 못 봄"
+# kubectl이 답하지 않는 항목(빈 출력)은 못 봄, 약속과 다른 답은 다름
+touch "$ST/kube-diff"
+run "" status --astra astra
+rm -f "$ST/kube-diff"
+expect_rc 0
+expect_out "[다름] ota-main: get secrets -n ota — 약속: no / 실제: yes"
+expect_out "[못 봄] cdn-main: delete pods -n cdn — 약속: yes / 실제: 못 봄"
+expect_out "[ok] ota-main: delete pods -n ota → yes"
 
 CASE="6 분석: 계정·래퍼·sudoers·쓰기 폴더, 자격증명은 숨긴 입력"
 reset

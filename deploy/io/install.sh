@@ -226,9 +226,11 @@ $c create pods $app no
   # 결과가 없으면(astra 접속·sudo 실패) grep은 1로 끝나 set -e가 루프를 멈추므로, 없어도 0으로 끝나는 awk로 찾는다
   printf '%s' "$checks" | while read -r c verb res ns want; do
     got=$(awk -v k="$c $verb $res $ns $want " 'index($0, k) == 1 { print $6 }' "$work/can-i")
-    case $got in yes | no) ;; *) got="못 봄(astra sudo -n 또는 kubeconfig 없음)" ;; esac
     case $res in */*) asked="${res%%/*} --subresource=${res#*/}" ;; *) asked=$res ;; esac
-    if [ "$got" = "$want" ]; then
+    # 결과를 못 받은 항목은 권한이 실제로 다른 것과 구분해 [못 봄]으로 보인다
+    if [ "$got" != yes ] && [ "$got" != no ]; then
+      echo "  [못 봄] $c: $verb $asked -n $ns — 약속: $want / 실제: 못 봄(astra 접속·sudo -n 또는 kubeconfig 없음)"
+    elif [ "$got" = "$want" ]; then
       echo "  [ok] $c: $verb $asked -n $ns → $got"
     else
       echo "  [다름] $c: $verb $asked -n $ns — 약속: $want / 실제: $got"
