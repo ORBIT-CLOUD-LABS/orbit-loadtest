@@ -285,8 +285,36 @@ check_format() {
   esac
 }
 
+# bearer <토큰>: curl 설정(-K -)의 인증 헤더 줄. 토큰을 명령줄에 두지 않도록 표준 입력으로 넘긴다
+bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
+
+# check_auth <이름> <값>: 실행 서버가 쓰는 주소로 읽기 요청만 보내 토큰이 인증되는지 본다. 안 되면 reject
+check_auth() {
+  local name=$1 value=$2 code perms
+  case $name in
+    ota-admin-token)
+      code=$(bearer "$value" | http_code "$OTA_URL/api/v1/admin/campaigns" -K -)
+      case ${code:-000} in
+        401 | 403) reject "$name: OTA 관리자 API가 HTTP ${code}로 거부합니다(토큰·관리자 권한 확인)" ;;
+        000) reject "$name: OTA 관리자 API($OTA_URL)가 답하지 않아 인증을 확인하지 못했습니다" ;;
+      esac
+      say "  $name 인증 확인 (OTA 관리자 API HTTP $code)"
+      ;;
+    grafana-token)
+      code=$(bearer "$value" | http_code "$GRAFANA_URL/api/datasources/proxy/uid/prometheus/api/v1/query?query=1" -K -)
+      [ "$code" = 200 ] || reject "$name: 데이터 소스(uid prometheus) 조회가 HTTP ${code}입니다(401이면 토큰, 403이면 서비스 계정 역할 확인)"
+      perms=$(bearer "$value" | curl -sS -m 10 -K - "$GRAFANA_URL/api/access-control/user/permissions" 2>/dev/null || true)
+      case $perms in
+        *'"annotations:create"'*'"annotations:write"'* | *'"annotations:write"'*'"annotations:create"'*) ;;
+        *) reject "$name: annotation 쓰기 권한(annotations:create·write)이 없습니다(서비스 계정 역할 확인)" ;;
+      esac
+      say "  $name 인증 확인 (데이터 소스 조회·annotation 쓰기 권한)"
+      ;;
+  esac
+}
+
 # write-secret <이름>: 표준 입력의 값을 정한 소유·권한으로 쓴다. 이미 값이 있으면 덮어쓰지 않는다.
-# 형식이 틀리면 쓰지 않고 3으로 끝낸다(reject).
+# 형식이 틀리거나 OTA·Grafana 토큰이 인증되지 않으면 쓰지 않고 3으로 끝낸다(reject).
 cmd_write_secret() {
   local name=${1:-} value
   value=$(cat)
@@ -300,6 +328,7 @@ cmd_write_secret() {
       ;;
     ota-admin-token | grafana-token | vault-secret-id | cdn-edge-token | discord-webhook-url)
       filled "$ETC/$name" && { say "  $name: 이미 있어 그대로 둠"; return 0; }
+      check_auth "$name" "$value"
       printf '%s' "$value" | write_new 0600 root:root "$ETC/$name"
       touch "$CREDS_CHANGED"
       say "  $name 씀 (root 0600)"
@@ -826,8 +855,7 @@ grafana_get() {
   local path=$1 token
   shift
   token=$(<"$ETC/grafana-token")
-  printf 'header = "Authorization: Bearer %s"\n' "$token" |
-    curl -sS -m 15 -K - -G "$@" "$GRAFANA_URL$path" 2>/dev/null
+  bearer "$token" | curl -sS -m 15 -K - -G "$@" "$GRAFANA_URL$path" 2>/dev/null
 }
 # json_strings <파이썬 식>: 표준 입력 JSON을 j로 읽어 식이 내는 문자열 목록을 줄마다 찍는다
 json_strings() {
