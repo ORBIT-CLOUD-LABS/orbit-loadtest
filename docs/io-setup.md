@@ -265,6 +265,7 @@ API 판 2(#107)부터 소켓으로 바뀌었다. 판 1 실행 서버(`127.0.0.1:
 | `GET /v1/jobs/{id}/verdict`, `/verdict.json`, `/range` | 판정 보고서(Markdown·JSON), 구간 리포트 |
 | `POST /v1/jobs/{id}/report` | 끝난 작업의 보고서를 같은 작업 ID로 다시 만든다. 구간은 처음과 같고, io·OTA 서버에서 읽은 부분(결과 요약, 차량 수·묶음, 유실 대조)은 처음 보고서 값을 그대로 두고 지표(Grafana)로 재는 부분만 다시 만든다. 알림은 보내지 않는다. 판정을 JSON으로 돌려준다 |
 | `GET /v1/fleet` | io 차량 현황 |
+| `POST /v1/fleet` | io에 차량 묶음 띄우기. 본문은 관리 앱 띄우기 값과 같은 `fleet.Spec`(`{"title": "LoadTest", "count": 100, "agentVersion": "1.4.0", ...}`, `agentVersion`은 비울 수 없음). 이미지·네트워크 준비가 끝나 첫 차량을 띄울 때까지 기다린 뒤 202로 진행(`batch`가 묶음 이름)을 돌려주고, 나머지는 서버가 뒤에서 띄운다. 이어지는 진행은 `GET /v1/fleet`, 끝 결과는 서버 로그(`차량 띄우기 끝`)로 본다. 2분 안에 준비가 끝나지 않으면 묶음 이름만 담아 답하고 띄우기는 이어 간다. 값이 틀리면 400(io를 바꾸지 않음), 준비 실패는 502, 시나리오 작업이 돌고 있거나 일정이 켜져 있거나 앞 띄우기가 진행 중이면 409. 띄우기가 끝날 때까지 `POST /v1/jobs`·`POST /v1/schedule/on`도 409로 거절한다 |
 | `POST /v1/faults` | 장애 걸기·풀기. 본문 `{"action": "netem" 또는 "clear-netem", "ids": [...], "netem": {"delayMs": 200}, "clearAfterSec": 300}` |
 | `POST /v1/infra-faults` | 인프라 장애 넣기. 본문 `{"owner": "<이름>", "part": "infra.vm-poweroff", "target": "rp-cdn-1", "durationSec": 60}`. 넣기만 기다리고 202로 기록을 돌려준다. 길이 뒤 복구·감지·핀은 서버가 이어 간다. 앞 장애가 끝나지 않았거나 복구 실패로 막혀 있으면 409 |
 | `GET /v1/infra-faults` | 진행 중인 장애(`active`), 복구 실패로 다음 장애를 막고 있는 장애(`blocked`), 최근 기록 20개 |

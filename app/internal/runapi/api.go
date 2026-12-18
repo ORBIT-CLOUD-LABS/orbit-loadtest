@@ -1,5 +1,5 @@
 // Package runapi는 io 실행 서버의 HTTP API다. 작업 큐(넣기·취소·상태·로그·보고서), 돌고 있는
-// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황, 장애 주입, 인프라 장애 자동 복구·기록지,
+// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황·띄우기, 장애 주입, 인프라 장애 자동 복구·기록지,
 // 서버 안 일정(켜기·끄기·상태)을 JSON으로 연다.
 // 인증이 없으므로 io의 로컬 주소에만 열고, 바깥에서는 SSH 터널로 붙는다(cmd/orbit-runserver).
 package runapi
@@ -65,6 +65,8 @@ type Server struct {
 	Infra InfraFaults
 	// Schedule은 서버 안 일정이다. nil이면 일정 API는 503이다.
 	Schedule Schedule
+	// Launcher는 io 차량 띄우기다. nil이면 POST /v1/fleet은 503이다.
+	Launcher FleetLauncher
 	// Version은 실행 서버 버전이다. 앱이 맞는 서버인지 볼 때 쓴다.
 	Version string
 }
@@ -99,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 		return s.Control.StartNext(ctx, r.URL.Query().Get("force") == "true")
 	}))
 	mux.HandleFunc("GET /v1/fleet", s.fleetStatus)
+	mux.HandleFunc("POST /v1/fleet", s.launchFleet)
 	mux.HandleFunc("POST /v1/faults", s.injectFault)
 	s.infraRoutes(mux)
 	mux.HandleFunc("GET /v1/schedule", s.scheduleStatus)
@@ -130,7 +133,7 @@ func (s *Server) scheduleOn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ScheduleOnRequest
-	if !readJSON(w, r, &req) {
+	if !readJSON(w, r, &req) || !s.checkNoLaunch(w, "일정을 켜지") {
 		return
 	}
 	if err := s.Schedule.Enable(req.Baseline, req.Standing); err != nil {
@@ -190,7 +193,7 @@ type SubmitRequest struct {
 
 func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
 	var req SubmitRequest
-	if !readJSON(w, r, &req) {
+	if !readJSON(w, r, &req) || !s.checkNoLaunch(w, "작업을 넣지") {
 		return
 	}
 	req.Owner = strings.TrimSpace(req.Owner)
