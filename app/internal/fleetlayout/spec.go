@@ -28,6 +28,14 @@ func (f Fleet) Specs(cf catalog.Fleet) ([]fleet.Spec, error) {
 	if len(versions) == 0 {
 		return nil, fmt.Errorf("차량 묶음 %s에 띄울 차량이 없습니다", f.ID)
 	}
+	// Parse를 거치지 않고 만든 구성도 fleet.Spec이 받는 wander·route로 띄우지 않게 다시 본다.
+	if err := f.Launch.validate(); err != nil {
+		return nil, fmt.Errorf("차량 묶음 %s: %w", f.ID, err)
+	}
+	mode := f.Launch.LocationMode
+	if mode == "" {
+		mode = fleet.LocationFixed
+	}
 	var specs []fleet.Spec
 	for i, v := range versions {
 		groups := byVersion[v]
@@ -51,7 +59,8 @@ func (f Fleet) Specs(cf catalog.Fleet) ([]fleet.Spec, error) {
 			Mix:                 mix,
 			InitialVersion:      v,
 			CheckInInterval:     f.Launch.CheckInInterval,
-			LocationMode:        fleet.LocationFixed,
+			LocationMode:        mode,
+			RoamSpeedKMH:        f.Launch.RoamSpeedKMH,
 			RatePerSecond:       f.Launch.RatePerSecond,
 			Phases:              f.Launch.Phases,
 			PhaseLoadPercent:    f.Launch.PhaseLoadPercent,

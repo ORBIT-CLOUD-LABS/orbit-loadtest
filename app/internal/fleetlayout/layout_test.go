@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 )
 
 func load(t *testing.T) (*Layout, *catalog.Catalog) {
@@ -63,7 +64,32 @@ func TestSpecsMakeOneBatchPerInitialVersion(t *testing.T) {
 		assert.Len(t, s.Mix, 20)             // 차종 5 × HW 2 × 공장 2
 		assert.Equal(t, 5, s.Mix[0].Percent) // 50대 / 1,000대
 		assert.Empty(t, s.Latitude, "위치는 도시마다 퍼뜨린다")
+		assert.Equal(t, fleet.LocationFixed, s.LocationMode, "위치 모드를 비우면 fixed")
+		assert.Empty(t, s.RoamSpeedKMH)
 	}
+}
+
+func TestSpecsLaunchRoamBatches(t *testing.T) {
+	l, c := load(t)
+	f, _ := l.Find("fleet-porter")
+
+	specs, err := f.Specs(fleetItem(t, c, "fleet-porter"))
+	require.NoError(t, err)
+	require.Len(t, specs, 2)
+	for _, s := range specs {
+		assert.Equal(t, fleet.LocationRoam, s.LocationMode)
+		assert.Equal(t, "60", s.RoamSpeedKMH)
+	}
+}
+
+// Parse를 거치지 않은 구성도 fleet.Spec이 받는 wander로 띄우지 않는다.
+func TestSpecsRejectLocationModeWithoutParse(t *testing.T) {
+	l, c := load(t)
+	f, _ := l.Find("fleet-porter")
+	f.Launch.LocationMode = fleet.LocationWander
+
+	_, err := f.Specs(fleetItem(t, c, "fleet-porter"))
+	assert.ErrorContains(t, err, `위치 모드는 fixed, roam 중 하나입니다: "wander"`)
 }
 
 func TestValidateRejects(t *testing.T) {
@@ -120,4 +146,26 @@ func TestFleetOfMatchesTitleAndNumberOnly(t *testing.T) {
 func TestParseRejectsUnknownFields(t *testing.T) {
 	_, err := Parse(strings.NewReader(`{"version":1,"fleets":[],"extra":1}`))
 	assert.Error(t, err)
+}
+
+func TestParseChecksLocationMode(t *testing.T) {
+	parse := func(launch string) error {
+		_, err := Parse(strings.NewReader(`{"version":1,"fleets":[{"id":"fleet-porter","launch":` + launch + `}]}`))
+		return err
+	}
+	for _, ok := range []string{`{}`, `{"locationMode":"fixed"}`, `{"locationMode":"roam"}`, `{"locationMode":"roam","roamSpeedKmh":"60"}`} {
+		assert.NoError(t, parse(ok), ok)
+	}
+	for launch, want := range map[string]string{
+		`{"locationMode":"wander"}`:                     `위치 모드는 fixed, roam 중 하나입니다: "wander"`,
+		`{"locationMode":"ROAM"}`:                       `위치 모드는 fixed, roam 중 하나입니다: "ROAM"`,
+		`{"roamSpeedKmh":"60"}`:                         "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+		`{"locationMode":"fixed","roamSpeedKmh":"60"}`:  "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+		`{"locationMode":"roam","roamSpeedKmh":"fast"}`: `roam 속도는 0보다 큰 숫자입니다: "fast"`,
+		`{"locationMode":"roam","roamSpeedKmh":"0"}`:    `roam 속도는 0보다 큰 숫자입니다: "0"`,
+		`{"locationMode":"roam","roamSpeedKmh":"-5"}`:   `roam 속도는 0보다 큰 숫자입니다: "-5"`,
+	} {
+		err := parse(launch)
+		assert.ErrorContains(t, err, "차량 묶음 fleet-porter: "+want, launch)
+	}
 }

@@ -21,7 +21,7 @@
       "models": [
         {"model": "PORTER", "hwVersions": ["HW1", "HW2"], "factories": ["F1", "F2"], "initialVersions": ["1.0.0", "1.1.0"]}
       ],
-      "launch": {"agentVersion": "1.4.0", "checkInInterval": 60, "ratePerSecond": 20, "phases": 4, "phaseLoadPercent": 70, "memoryMb": 64, "cpus": 0.1}
+      "launch": {"agentVersion": "1.4.0", "checkInInterval": 60, "locationMode": "roam", "roamSpeedKmh": "60", "ratePerSecond": 20, "phases": 4, "phaseLoadPercent": 70, "memoryMb": 64, "cpus": 0.1}
     }
   ]
 }

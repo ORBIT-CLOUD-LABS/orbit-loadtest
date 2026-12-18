@@ -11,11 +11,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 )
 
 // FileVersion은 구성 파일 형식 버전이다.
@@ -51,16 +54,40 @@ type Model struct {
 }
 
 // Launch는 io 묶음을 띄우는 설정이다. 뜻은 fleet.Spec의 같은 이름 필드와 같다.
-// 위치는 늘 위도·경도 없이 고정 모드로 띄워 두 묶음 모두 같은 방식으로 도시마다 퍼뜨린다.
+// 위치는 위도·경도 없이 띄운다. 위치 모드는 fixed(비우면 이것, 도시마다 퍼뜨림)와
+// roam(남한 안 무작위 지점에서 출발해 돌아다님)만 받는다. 어느 묶음을 roam으로 띄울지는 실험 조건으로 정한다.
 type Launch struct {
 	AgentVersion        string  `json:"agentVersion"`
 	CheckInInterval     int     `json:"checkInInterval"`
+	LocationMode        string  `json:"locationMode,omitempty"`
+	RoamSpeedKMH        string  `json:"roamSpeedKmh,omitempty"`
 	RatePerSecond       int     `json:"ratePerSecond"`
 	Phases              int     `json:"phases,omitempty"`
 	PhaseLoadPercent    int     `json:"phaseLoadPercent,omitempty"`
 	MemoryMB            int     `json:"memoryMb"`
 	CPUs                float64 `json:"cpus"`
 	InstallDelaySeconds int     `json:"installDelaySeconds,omitempty"`
+}
+
+// validate는 띄우기 설정 중 목록과 상관없이 볼 수 있는 값을 검사한다.
+func (l Launch) validate() error {
+	switch l.LocationMode {
+	case "", fleet.LocationFixed:
+		if l.RoamSpeedKMH != "" {
+			return errors.New("roam 속도는 위치 모드가 roam일 때만 넣습니다")
+		}
+	case fleet.LocationRoam:
+	default:
+		return fmt.Errorf("위치 모드는 fixed, roam 중 하나입니다: %q", l.LocationMode)
+	}
+	if l.RoamSpeedKMH == "" {
+		return nil
+	}
+	// 실행 중 묶음을 띄울 때가 아니라 구성 파일을 읽을 때 거부한다.
+	if v, err := strconv.ParseFloat(l.RoamSpeedKMH, 64); err != nil || !(v > 0) || math.IsInf(v, 0) {
+		return fmt.Errorf("roam 속도는 0보다 큰 숫자입니다: %q", l.RoamSpeedKMH)
+	}
+	return nil
 }
 
 // Group은 같은 속성을 가진 차량 묶음이다.
@@ -86,6 +113,11 @@ func Parse(r io.Reader) (*Layout, error) {
 	}
 	if l.Version > FileVersion {
 		return nil, fmt.Errorf("더 새 형식입니다(형식 %d)", l.Version)
+	}
+	for _, f := range l.Fleets {
+		if err := f.Launch.validate(); err != nil {
+			return nil, fmt.Errorf("차량 묶음 %s: %w", f.ID, err)
+		}
 	}
 	return &l, nil
 }
