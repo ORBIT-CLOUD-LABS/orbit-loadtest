@@ -121,3 +121,22 @@ func TestParseRejectsUnknownFields(t *testing.T) {
 	_, err := Parse(strings.NewReader(`{"version":1,"fleets":[],"extra":1}`))
 	assert.Error(t, err)
 }
+
+func TestParseChecksLocationMode(t *testing.T) {
+	parse := func(launch string) error {
+		_, err := Parse(strings.NewReader(`{"version":1,"fleets":[{"id":"fleet-porter","launch":` + launch + `}]}`))
+		return err
+	}
+	for _, ok := range []string{`{}`, `{"locationMode":"fixed"}`, `{"locationMode":"roam"}`, `{"locationMode":"roam","roamSpeedKmh":"60"}`} {
+		assert.NoError(t, parse(ok), ok)
+	}
+	for launch, want := range map[string]string{
+		`{"locationMode":"wander"}`:                    `위치 모드는 fixed, roam 중 하나입니다: "wander"`,
+		`{"locationMode":"ROAM"}`:                      `위치 모드는 fixed, roam 중 하나입니다: "ROAM"`,
+		`{"roamSpeedKmh":"60"}`:                        "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+		`{"locationMode":"fixed","roamSpeedKmh":"60"}`: "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+	} {
+		err := parse(launch)
+		assert.ErrorContains(t, err, "차량 묶음 fleet-porter: "+want, launch)
+	}
+}
