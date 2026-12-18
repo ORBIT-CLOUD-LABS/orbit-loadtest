@@ -297,39 +297,64 @@ grafana_get_as() {
   bearer "$token" | curl -sS -m 15 -K - -G "$@" "$GRAFANA_URL$path" 2>/dev/null
 }
 
-# check_auth <이름> <값>: 실행 서버가 쓰는 주소로 읽기 요청만 보내 토큰이 인증되는지 본다. 안 되면 reject
-check_auth() {
-  local name=$1 value=$2 code perms
+# token_auth <ota-admin-token|grafana-token> <값>: 실행 서버가 쓰는 주소로 읽기 요청만 보내 토큰이 인증되는지 본다.
+# 결과는 auth(ok·다름·못 봄)에, 확인한 것이나 이유는 auth_why에 둔다(값 자체는 넣지 않는다).
+# 다름은 토큰·권한이 거부된 것, 못 봄은 서버가 답하지 않거나 오류로 답해 확인하지 못한 것이다.
+auth='' auth_why=''
+token_auth() {
+  local name=$1 value=$2 code perms action
   case $name in
     ota-admin-token)
       code=$(bearer "$value" | http_code "$OTA_URL/api/v1/admin/campaigns" -K -)
       case ${code:-000} in
-        2??) ;;
-        401 | 403) reject "$name: OTA 관리자 API가 HTTP ${code}로 거부합니다(토큰·관리자 권한 확인)" ;;
-        000) reject "$name: OTA 관리자 API($OTA_URL)가 답하지 않아 인증을 확인하지 못했습니다" ;;
-        *) reject "$name: OTA 관리자 API가 HTTP ${code}로 답해 인증을 확인하지 못했습니다(OTA 서버 상태 확인)" ;;
+        2??) auth=ok auth_why="OTA 관리자 API HTTP $code" ;;
+        401 | 403) auth=다름 auth_why="OTA 관리자 API가 HTTP ${code}로 거부합니다(토큰·관리자 권한 확인)" ;;
+        000) auth='못 봄' auth_why="OTA 관리자 API($OTA_URL)가 답하지 않아 인증을 확인하지 못했습니다" ;;
+        *) auth='못 봄' auth_why="OTA 관리자 API가 HTTP ${code}로 답해 인증을 확인하지 못했습니다(OTA 서버 상태 확인)" ;;
       esac
-      say "  $name 인증 확인 (OTA 관리자 API HTTP $code)"
       ;;
     grafana-token)
       code=$(bearer "$value" | http_code "$GRAFANA_URL/api/datasources/proxy/uid/prometheus/api/v1/query?query=1" -K -)
       case ${code:-000} in
         200) ;;
-        000) reject "$name: Grafana($GRAFANA_URL)가 답하지 않아 인증을 확인하지 못했습니다" ;;
-        *) reject "$name: 데이터 소스(uid prometheus) 조회가 HTTP ${code}입니다(401이면 토큰, 403이면 서비스 계정 역할 확인)" ;;
+        000)
+          auth='못 봄' auth_why="Grafana($GRAFANA_URL)가 답하지 않아 인증을 확인하지 못했습니다"
+          return 0
+          ;;
+        *)
+          auth=다름 auth_why="데이터 소스(uid prometheus) 조회가 HTTP ${code}입니다(401이면 토큰, 403이면 서비스 계정 역할 확인)"
+          return 0
+          ;;
       esac
       perms=$(grafana_get_as "$value" /api/access-control/user/permissions || true)
       case $perms in
         '{'*'}') ;;
-        *) reject "$name: Grafana 권한 목록(/api/access-control/user/permissions)을 읽지 못해 annotation 쓰기 권한을 확인하지 못했습니다" ;;
+        *)
+          auth='못 봄' auth_why="Grafana 권한 목록(/api/access-control/user/permissions)을 읽지 못해 annotation 쓰기 권한을 확인하지 못했습니다"
+          return 0
+          ;;
       esac
-      local action
       for action in annotations:create annotations:write; do
-        case $perms in *"\"$action\""*) ;; *) reject "$name: annotation 쓰기 권한(annotations:create·write)이 없습니다(서비스 계정 역할 확인)" ;; esac
+        case $perms in
+          *"\"$action\""*) ;;
+          *)
+            auth=다름 auth_why="annotation 쓰기 권한(annotations:create·write)이 없습니다(서비스 계정 역할 확인)"
+            return 0
+            ;;
+        esac
       done
-      say "  $name 인증 확인 (데이터 소스 조회·annotation 쓰기 권한)"
+      auth=ok auth_why="데이터 소스 조회·annotation 쓰기 권한"
       ;;
+    *) die "인증을 확인하는 방법이 없는 값: $name" ;;
   esac
+}
+
+# check_auth <이름> <값>: OTA·Grafana 토큰이 인증되지 않으면 reject. 다른 값은 확인하지 않는다
+check_auth() {
+  case $1 in ota-admin-token | grafana-token) ;; *) return 0 ;; esac
+  token_auth "$1" "$2"
+  [ "$auth" = ok ] || reject "$1: $auth_why"
+  say "  $1 인증 확인 ($auth_why)"
 }
 
 # write-secret <이름>: 표준 입력의 값을 정한 소유·권한으로 쓴다. 이미 값이 있으면 덮어쓰지 않는다.
