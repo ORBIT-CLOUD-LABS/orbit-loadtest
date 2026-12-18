@@ -11,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
@@ -77,6 +79,13 @@ func (l Launch) validate() error {
 	case fleet.LocationRoam:
 	default:
 		return fmt.Errorf("위치 모드는 fixed, roam 중 하나입니다: %q", l.LocationMode)
+	}
+	if l.RoamSpeedKMH == "" {
+		return nil
+	}
+	// 실행 중 묶음을 띄울 때가 아니라 구성 파일을 읽을 때 거부한다.
+	if v, err := strconv.ParseFloat(l.RoamSpeedKMH, 64); err != nil || !(v > 0) || math.IsInf(v, 0) {
+		return fmt.Errorf("roam 속도는 0보다 큰 숫자입니다: %q", l.RoamSpeedKMH)
 	}
 	return nil
 }

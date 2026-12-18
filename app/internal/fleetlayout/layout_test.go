@@ -82,23 +82,14 @@ func TestSpecsLaunchRoamBatches(t *testing.T) {
 	}
 }
 
-func TestSpecsRejectInvalidLocation(t *testing.T) {
-	for name, tc := range map[string]struct {
-		mode, speed string
-		want        string
-	}{
-		"모르는 위치 모드": {"wander", "", `위치 모드는 fixed, roam 중 하나입니다: "wander"`},
-		"숫자가 아닌 속도": {fleet.LocationRoam, "fast", "roam 속도가 숫자가 아니다"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			l, c := load(t)
-			f, _ := l.Find("fleet-porter")
-			f.Launch.LocationMode, f.Launch.RoamSpeedKMH = tc.mode, tc.speed
+// Parse를 거치지 않은 구성도 fleet.Spec이 받는 wander로 띄우지 않는다.
+func TestSpecsRejectLocationModeWithoutParse(t *testing.T) {
+	l, c := load(t)
+	f, _ := l.Find("fleet-porter")
+	f.Launch.LocationMode = fleet.LocationWander
 
-			_, err := f.Specs(fleetItem(t, c, "fleet-porter"))
-			assert.ErrorContains(t, err, tc.want)
-		})
-	}
+	_, err := f.Specs(fleetItem(t, c, "fleet-porter"))
+	assert.ErrorContains(t, err, `위치 모드는 fixed, roam 중 하나입니다: "wander"`)
 }
 
 func TestValidateRejects(t *testing.T) {
@@ -166,10 +157,13 @@ func TestParseChecksLocationMode(t *testing.T) {
 		assert.NoError(t, parse(ok), ok)
 	}
 	for launch, want := range map[string]string{
-		`{"locationMode":"wander"}`:                    `위치 모드는 fixed, roam 중 하나입니다: "wander"`,
-		`{"locationMode":"ROAM"}`:                      `위치 모드는 fixed, roam 중 하나입니다: "ROAM"`,
-		`{"roamSpeedKmh":"60"}`:                        "roam 속도는 위치 모드가 roam일 때만 넣습니다",
-		`{"locationMode":"fixed","roamSpeedKmh":"60"}`: "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+		`{"locationMode":"wander"}`:                     `위치 모드는 fixed, roam 중 하나입니다: "wander"`,
+		`{"locationMode":"ROAM"}`:                       `위치 모드는 fixed, roam 중 하나입니다: "ROAM"`,
+		`{"roamSpeedKmh":"60"}`:                         "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+		`{"locationMode":"fixed","roamSpeedKmh":"60"}`:  "roam 속도는 위치 모드가 roam일 때만 넣습니다",
+		`{"locationMode":"roam","roamSpeedKmh":"fast"}`: `roam 속도는 0보다 큰 숫자입니다: "fast"`,
+		`{"locationMode":"roam","roamSpeedKmh":"0"}`:    `roam 속도는 0보다 큰 숫자입니다: "0"`,
+		`{"locationMode":"roam","roamSpeedKmh":"-5"}`:   `roam 속도는 0보다 큰 숫자입니다: "-5"`,
 	} {
 		err := parse(launch)
 		assert.ErrorContains(t, err, "차량 묶음 fleet-porter: "+want, launch)
