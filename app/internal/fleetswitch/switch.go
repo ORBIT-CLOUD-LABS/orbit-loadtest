@@ -40,7 +40,12 @@ type Switcher struct {
 	Catalog *catalog.Catalog
 	// Wait는 켠 묶음이 모두 대기 상태가 되기를 기다리는 시간이다. Poll은 그 사이 현황을 다시 읽는 간격이다.
 	Wait, Poll time.Duration
+	// Lock은 io 차량 묶음 잠금이다. 전환하는 동안 잡아 API 띄우기·시나리오 작업과 겹치지 않게 한다.
+	Lock *fleet.ChangeLock
 }
+
+// lockHolder는 전환이 잠금을 잡을 때 남기는 설명이다.
+const lockHolder = "일정의 차량 묶음 전환"
 
 // batchState는 io 묶음 하나의 차량 수다.
 type batchState struct {
@@ -88,7 +93,13 @@ func (s Switcher) readiness(snap fleet.Snapshot, fleetID string) (running, idle,
 
 // Ensure는 fleetID 묶음만 켜져 있고 그 차량이 모두 대기 상태가 되게 한다. 구성으로 띄우지 않은 묶음도
 // 켜져 있으면 끈다(시험 밖 차량이 부하에 섞이지 않게). Wait 안에 대기 상태가 되지 않으면 ErrNotIdle이다.
+// 다른 쪽이 묶음 잠금을 잡고 있으면 io를 건드리지 않고 fleet.ErrBusy다.
 func (s Switcher) Ensure(ctx context.Context, fleetID string, logf func(string, ...any)) error {
+	release, err := s.Lock.TryAcquire(lockHolder)
+	if err != nil {
+		return err
+	}
+	defer release()
 	lf, ok := s.Layout.Find(fleetID)
 	if !ok {
 		return fmt.Errorf("차량 묶음 %s의 구성이 없습니다", fleetID)

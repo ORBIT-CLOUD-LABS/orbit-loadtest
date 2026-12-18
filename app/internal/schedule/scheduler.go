@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleetlayout"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/plan"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/recovery"
@@ -287,6 +288,12 @@ func (s *Scheduler) step(ctx context.Context) {
 	}
 	if err := s.Fleets.Ensure(ctx, r.fleet, func(f string, a ...any) { slog.Info("일정 · " + fmt.Sprintf(f, a...)) }); err != nil {
 		if ctx.Err() != nil {
+			return
+		}
+		if errors.Is(err, fleet.ErrBusy) {
+			// API 띄우기처럼 다른 쪽이 묶음을 바꾸는 중이다. 끝나면 풀리므로 알리지 않고 다시 본다.
+			s.block(ctx, fmt.Sprintf("%s: 차량 묶음을 바꾸지 못해 기다립니다: %v", r.title, err), false)
+			s.retryLater()
 			return
 		}
 		s.block(ctx, fmt.Sprintf("%s: 차량 묶음 %s 전환 실패로 시작하지 않습니다: %v", r.title, r.fleet, err), true)

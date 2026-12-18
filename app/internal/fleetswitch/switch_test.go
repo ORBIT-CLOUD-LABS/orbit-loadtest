@@ -106,7 +106,7 @@ func newSwitcher(t *testing.T, f *fakeFleet) Switcher {
 	require.NoError(t, err)
 	c, err := catalog.Seed()
 	require.NoError(t, err)
-	return Switcher{Fleet: f, Layout: l, Catalog: c, Wait: 50 * time.Millisecond, Poll: 5 * time.Millisecond}
+	return Switcher{Fleet: f, Layout: l, Catalog: c, Wait: 50 * time.Millisecond, Poll: 5 * time.Millisecond, Lock: &fleet.ChangeLock{}}
 }
 
 func nolog(string, ...any) {}
@@ -167,4 +167,23 @@ func TestEnsureFailsWhenVehiclesDoNotBecomeIdle(t *testing.T) {
 func TestEnsureRejectsUnknownFleet(t *testing.T) {
 	err := newSwitcher(t, &fakeFleet{}).Ensure(context.Background(), "fleet-none", nolog)
 	assert.ErrorContains(t, err, "구성이 없습니다")
+}
+
+// 다른 쪽이 묶음 잠금을 잡고 있으면 io를 건드리지 않고, 놓으면 전환한다.
+func TestEnsureRefusedWhileLockHeld(t *testing.T) {
+	f := &fakeFleet{}
+	addBatch(f, "1216-2-FiveModels1", 1000, "running", StatusIdle)
+	s := newSwitcher(t, f)
+	release, err := s.Lock.TryAcquire("API 차량 띄우기")
+	require.NoError(t, err)
+
+	err = s.Ensure(context.Background(), "fleet-porter", nolog)
+	require.ErrorIs(t, err, fleet.ErrBusy)
+	assert.Empty(t, f.calls)
+
+	release()
+	require.NoError(t, s.Ensure(context.Background(), "fleet-porter", nolog))
+	assert.NotEmpty(t, f.calls)
+	_, err = s.Lock.TryAcquire("API 차량 띄우기")
+	require.NoError(t, err, "전환이 끝나면 잠금을 놓는다")
 }

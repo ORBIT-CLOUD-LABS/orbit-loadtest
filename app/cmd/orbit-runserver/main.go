@@ -193,6 +193,8 @@ func run() error {
 	// io 안에서 돌므로 SSH 없이 docker를 바로 부른다.
 	runner := remote.Local{}
 	m := &fleet.Manager{Runner: runner, Images: o.images, EnvFile: o.envFile, PinnedAddress: o.pinnedAddress}
+	// io 차량 묶음을 바꾸는 쪽(API 띄우기, 일정 묶음 전환, 시나리오 작업)이 모두 이 잠금 하나를 잡는다.
+	fleetLock := &fleet.ChangeLock{}
 	reports := &runserver.Reporter{
 		Fleet: m, GrafanaURL: o.grafanaURL, Criteria: criteria,
 		AgentImage: o.images.Agent, Access: accessText(o.pinnedAddress), Dir: o.dataDir,
@@ -225,7 +227,7 @@ func run() error {
 	defer stop()
 	// API로 받은 띄우기는 요청이 끝나도 실행 서버가 끝날 때까지 이어 간다.
 	api.Launcher = &fleetLauncher{ctx: ctx, fleet: m}
-	deps := scheduleDeps{cfg: cfg, fleet: m, runner: runner, queue: q, notify: reports.Notify, infra: infra,
+	deps := scheduleDeps{cfg: cfg, fleet: m, fleetLock: fleetLock, runner: runner, queue: q, notify: reports.Notify, infra: infra,
 		analysisSocket: o.analysisSocket}
 	if infraOK {
 		fr := newFaultRun(cfg, injector, q, o.dataDir)
