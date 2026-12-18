@@ -188,7 +188,8 @@ ok() { if [ "$w" = 1 ]; then printf '%s' "${1:-200}"; else printf '%s' "${2:-}";
 token_has() { grep -q "$1" "$ST/curl-stdin" 2>/dev/null; }
 case $url in
   https://ota.orbit-labs.space/) ok 200 ;;
-  https://ota.orbit-labs.space/api/v1/admin/campaigns) token_has BAD && ok 401 || ok 200 ;;
+  https://ota.orbit-labs.space/api/v1/admin/campaigns)
+    if token_has BAD; then ok 401; elif token_has DOWN; then ok 502; else ok 200; fi ;;
   */api/datasources/proxy/uid/prometheus/api/v1/query\?query=1) token_has BAD && ok 401 || ok 200 ;;
   */api/access-control/user/permissions)
     if token_has NOWRITE; then
@@ -395,6 +396,7 @@ CASE="인증되지 않는 토큰은 쓰지 않고 다시 물음"
 reset
 run "$ENROLL
 ota-BAD-SECRET
+ota-DOWN-SECRET
 $OTA
 glsa_BAD-SECRET
 glsa_NOWRITE-SECRET
@@ -402,6 +404,7 @@ $GRAF
 "
 expect_rc 0
 expect_out "다시 입력: ota-admin-token: OTA 관리자 API가 HTTP 401로 거부합니다"
+expect_out "다시 입력: ota-admin-token: OTA 관리자 API가 HTTP 502로 답해 인증을 확인하지 못했습니다"
 expect_out "ota-admin-token 인증 확인 (OTA 관리자 API HTTP 200)"
 expect_out "다시 입력: grafana-token: 데이터 소스(uid prometheus) 조회가 HTTP 401입니다"
 expect_out "다시 입력: grafana-token: annotation 쓰기 권한(annotations:create·write)이 없습니다"
@@ -410,6 +413,7 @@ expect_file $E/ota-admin-token "$OTA"
 expect_file $E/grafana-token "$GRAF"
 expect_no_out "BAD-SECRET"
 expect_no_out "NOWRITE-SECRET"
+expect_no_out "DOWN-SECRET"
 ! grep -qF -- "-SECRET" "$CALLS" || fail "명령 인자에 토큰"
 expect_no_secret
 

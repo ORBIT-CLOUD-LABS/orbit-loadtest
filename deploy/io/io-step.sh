@@ -283,10 +283,19 @@ check_format() {
       case $value in https://?*) ;; *) reject "$name: https://로 시작하는 웹훅 URL이어야 합니다" ;; esac
       ;;
   esac
+  case $name:$value in
+    watchdog-webhook:https://discord.com/api/webhooks/*/slack) reject "알림 감시 웹훅 끝에 /slack을 붙이지 않습니다 (watchdog/README.md)" ;;
+  esac
 }
 
 # bearer <토큰>: curl 설정(-K -)의 인증 헤더 줄. 토큰을 명령줄에 두지 않도록 표준 입력으로 넘긴다
 bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
+# grafana_get_as <토큰> <경로> [curl -G 인자...]: 주어진 Grafana 토큰으로 GET
+grafana_get_as() {
+  local token=$1 path=$2
+  shift 2
+  bearer "$token" | curl -sS -m 15 -K - -G "$@" "$GRAFANA_URL$path" 2>/dev/null
+}
 
 # check_auth <이름> <값>: 실행 서버가 쓰는 주소로 읽기 요청만 보내 토큰이 인증되는지 본다. 안 되면 reject
 check_auth() {
@@ -295,19 +304,29 @@ check_auth() {
     ota-admin-token)
       code=$(bearer "$value" | http_code "$OTA_URL/api/v1/admin/campaigns" -K -)
       case ${code:-000} in
+        2??) ;;
         401 | 403) reject "$name: OTA 관리자 API가 HTTP ${code}로 거부합니다(토큰·관리자 권한 확인)" ;;
         000) reject "$name: OTA 관리자 API($OTA_URL)가 답하지 않아 인증을 확인하지 못했습니다" ;;
+        *) reject "$name: OTA 관리자 API가 HTTP ${code}로 답해 인증을 확인하지 못했습니다(OTA 서버 상태 확인)" ;;
       esac
       say "  $name 인증 확인 (OTA 관리자 API HTTP $code)"
       ;;
     grafana-token)
       code=$(bearer "$value" | http_code "$GRAFANA_URL/api/datasources/proxy/uid/prometheus/api/v1/query?query=1" -K -)
-      [ "$code" = 200 ] || reject "$name: 데이터 소스(uid prometheus) 조회가 HTTP ${code}입니다(401이면 토큰, 403이면 서비스 계정 역할 확인)"
-      perms=$(bearer "$value" | curl -sS -m 10 -K - "$GRAFANA_URL/api/access-control/user/permissions" 2>/dev/null || true)
-      case $perms in
-        *'"annotations:create"'*'"annotations:write"'* | *'"annotations:write"'*'"annotations:create"'*) ;;
-        *) reject "$name: annotation 쓰기 권한(annotations:create·write)이 없습니다(서비스 계정 역할 확인)" ;;
+      case ${code:-000} in
+        200) ;;
+        000) reject "$name: Grafana($GRAFANA_URL)가 답하지 않아 인증을 확인하지 못했습니다" ;;
+        *) reject "$name: 데이터 소스(uid prometheus) 조회가 HTTP ${code}입니다(401이면 토큰, 403이면 서비스 계정 역할 확인)" ;;
       esac
+      perms=$(grafana_get_as "$value" /api/access-control/user/permissions || true)
+      case $perms in
+        '{'*'}') ;;
+        *) reject "$name: Grafana 권한 목록(/api/access-control/user/permissions)을 읽지 못해 annotation 쓰기 권한을 확인하지 못했습니다" ;;
+      esac
+      local action
+      for action in annotations:create annotations:write; do
+        case $perms in *"\"$action\""*) ;; *) reject "$name: annotation 쓰기 권한(annotations:create·write)이 없습니다(서비스 계정 역할 확인)" ;; esac
+      done
       say "  $name 인증 확인 (데이터 소스 조회·annotation 쓰기 권한)"
       ;;
   esac
@@ -348,7 +367,6 @@ cmd_write_secret() {
       say "  claude-token 씀 ($CLAUDE_TOKEN, root 0600)"
       ;;
     watchdog-webhook)
-      case $value in https://discord.com/api/webhooks/*/slack) reject "알림 감시 웹훅 끝에 /slack을 붙이지 않습니다 (watchdog/README.md)" ;; esac
       [ -n "$(env_value "$WD_ENV" DISCORD_WEBHOOK_URL)" ] && { say "  alert-watchdog.env: 이미 있어 그대로 둠"; return 0; }
       {
         [ -r "$WD_ENV" ] && grep -v '^DISCORD_WEBHOOK_URL=' "$WD_ENV" || printf 'ALERTMANAGER_URL=%s\nDOWN_AFTER_SECONDS=180\n' "$ALERTMANAGER_URL"
@@ -851,12 +869,7 @@ cmd_install() {
 # ---------------------------------------------------------------- 요약과 다른 저장소 약속 점검
 
 # grafana_get <경로> [curl -G 인자...]: Grafana 토큰으로 GET. 토큰은 표준 입력 설정(-K -)으로 넘겨 명령줄에 남지 않는다.
-grafana_get() {
-  local path=$1 token
-  shift
-  token=$(<"$ETC/grafana-token")
-  bearer "$token" | curl -sS -m 15 -K - -G "$@" "$GRAFANA_URL$path" 2>/dev/null
-}
+grafana_get() { grafana_get_as "$(<"$ETC/grafana-token")" "$@"; }
 # json_strings <파이썬 식>: 표준 입력 JSON을 j로 읽어 식이 내는 문자열 목록을 줄마다 찍는다
 json_strings() {
   python3 -c 'import json,sys

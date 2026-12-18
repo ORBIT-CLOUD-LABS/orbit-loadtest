@@ -88,7 +88,7 @@ Grafana 조회는 io의 Grafana 토큰으로 데이터 소스 프록시(`uid pro
 | 모든 값 | 줄바꿈 없음 | |
 | ES 비밀번호 밖의 모든 값 | 공백·따옴표·역슬래시 없음(앞뒤 공백이나 다른 값을 붙여 넣은 경우) | |
 | Grafana 토큰, 조회 래퍼 Grafana Viewer 토큰 | `glsa_`로 시작(서비스 계정 토큰) | Grafana 토큰만: 데이터 소스 프록시(`uid prometheus`) `query=1`이 200, `/api/access-control/user/permissions`에 `annotations:create`·`annotations:write` |
-| OTA 관리자 토큰 | (형식 기준 없음) | `GET /api/v1/admin/campaigns`가 401·403이 아니고 응답이 옴 |
+| OTA 관리자 토큰 | (형식 기준 없음) | `GET /api/v1/admin/campaigns`가 2xx(401·403은 토큰·권한, 그 밖은 확인 못 함으로 보임) |
 | 판정 알림·알림 감시 웹훅 | `https://`로 시작. 알림 감시 웹훅은 끝에 `/slack` 없음 | |
 
 ## 파일
