@@ -14,8 +14,21 @@ import (
 // Start는 묶음 이름을 정하고 이미지·네트워크 준비가 끝나 첫 차량을 띄울 때까지 기다린 뒤 그 진행을
 // 돌려준다. 나머지 차량은 실행 서버가 뒤에서 이어 띄운다. 준비가 실패하면 오류다. ctx가 먼저 끝나면
 // 띄우기는 이어 가고 묶음 이름만 채운 진행을 돌려준다. 다른 띄우기가 진행 중이면 ErrLaunchBusy다.
+//
+// Busy는 띄우기가 아직 진행 중인지다. 그동안 작업 넣기·일정 켜기를 409로 거절한다.
 type FleetLauncher interface {
 	Start(ctx context.Context, spec fleet.Spec) (fleet.Progress, error)
+	Busy() bool
+}
+
+// checkNoLaunch는 API로 시작한 차량 띄우기가 진행 중이면 409로 답하고 거짓이다. 띄우는 도중에 시작한
+// 시나리오는 차량 수가 늘어나는 중에 재고, 일정의 묶음 전환은 같은 현황으로 차수·네트워크를 골라 겹친다.
+func (s *Server) checkNoLaunch(w http.ResponseWriter, what string) bool {
+	if s.Launcher != nil && s.Launcher.Busy() {
+		writeError(w, http.StatusConflict, fmt.Errorf("차량 띄우기(POST /v1/fleet)가 진행 중이라 %s 않습니다. 끝난 뒤 다시 하십시오", what))
+		return false
+	}
+	return true
 }
 
 // ErrLaunchBusy는 앞서 시작한 차량 띄우기가 아직 끝나지 않았을 때다. 동시에 띄우면 묶음 차수·네트워크를

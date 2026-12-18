@@ -183,6 +183,8 @@ func TestFault(t *testing.T) {
 // echoLauncher는 받은 Spec으로 묶음 이름을 지어 첫 진행처럼 돌려준다.
 type echoLauncher struct{}
 
+func (echoLauncher) Busy() bool { return false }
+
 func (echoLauncher) Start(_ context.Context, spec fleet.Spec) (fleet.Progress, error) {
 	return fleet.Progress{Batch: "1218-1-" + spec.Title, Total: spec.Count, Started: 1}, nil
 }

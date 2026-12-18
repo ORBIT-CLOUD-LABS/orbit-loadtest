@@ -17,7 +17,10 @@ import (
 type fakeLauncher struct {
 	specs []fleet.Spec
 	err   error
+	busy  bool
 }
+
+func (f *fakeLauncher) Busy() bool { return f.busy }
 
 func (f *fakeLauncher) Start(_ context.Context, spec fleet.Spec) (fleet.Progress, error) {
 	f.specs = append(f.specs, spec)
@@ -72,6 +75,28 @@ func TestLaunchFleetErrors(t *testing.T) {
 	res, b := f.do(t, "POST", "/v1/fleet", launchSpec())
 	assert.Equal(t, http.StatusBadGateway, res.StatusCode)
 	assert.Contains(t, string(b), "pull 실패")
+}
+
+// 띄우는 동안에는 작업을 넣거나 일정을 켜지 않는다.
+func TestBusyLaunchBlocksJobsAndSchedule(t *testing.T) {
+	f := newFixture(t)
+	l := &fakeLauncher{busy: true}
+	f.server.Launcher = l
+	sch := &fakeSchedule{}
+	f.server.Schedule = sch
+
+	res, b := f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
+	assert.Equal(t, http.StatusConflict, res.StatusCode)
+	assert.Contains(t, string(b), "차량 띄우기")
+	res, _ = f.do(t, "POST", "/v1/schedule/on", ScheduleOnRequest{Standing: true})
+	assert.Equal(t, http.StatusConflict, res.StatusCode)
+	assert.False(t, sch.st.Standing)
+
+	l.busy = false
+	res, _ = f.do(t, "POST", "/v1/schedule/on", ScheduleOnRequest{Standing: true})
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	res, _ = f.do(t, "POST", "/v1/jobs", submitReq("kim", "", "", validScenario()))
+	assert.Equal(t, http.StatusCreated, res.StatusCode)
 }
 
 func TestLaunchFleetRefusedDuringRun(t *testing.T) {

@@ -133,7 +133,7 @@ func (s *Server) scheduleOn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req ScheduleOnRequest
-	if !readJSON(w, r, &req) {
+	if !readJSON(w, r, &req) || !s.checkNoLaunch(w, "일정을 켜지") {
 		return
 	}
 	if err := s.Schedule.Enable(req.Baseline, req.Standing); err != nil {
@@ -193,7 +193,7 @@ type SubmitRequest struct {
 
 func (s *Server) submitJob(w http.ResponseWriter, r *http.Request) {
 	var req SubmitRequest
-	if !readJSON(w, r, &req) {
+	if !readJSON(w, r, &req) || !s.checkNoLaunch(w, "작업을 넣지") {
 		return
 	}
 	req.Owner = strings.TrimSpace(req.Owner)

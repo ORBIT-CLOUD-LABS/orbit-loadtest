@@ -71,6 +71,7 @@ func TestFleetLauncherReturnsFirstProgress(t *testing.T) {
 	f.steps <- fleet.Progress{Batch: "1218-1-LoadTest", Total: 3, Started: 1}
 	require.NoError(t, <-errs)
 	assert.Equal(t, 1, (<-got).Started)
+	assert.True(t, l.Busy(), "첫 차량 뒤에도 끝날 때까지 진행 중")
 
 	_, err := l.Start(context.Background(), fleet.Spec{Title: "Other", Count: 1})
 	require.ErrorIs(t, err, runapi.ErrLaunchBusy, "띄우는 동안 다른 띄우기는 거절")
@@ -78,7 +79,7 @@ func TestFleetLauncherReturnsFirstProgress(t *testing.T) {
 	f.steps <- fleet.Progress{Batch: "1218-1-LoadTest", Total: 3, Started: 3, Done: true}
 	close(f.steps)
 	<-f.done
-	require.Eventually(t, func() bool { return l.acquire() }, 5*time.Second, 10*time.Millisecond, "끝나면 다시 받는다")
+	require.Eventually(t, func() bool { return !l.Busy() }, 5*time.Second, 10*time.Millisecond, "끝나면 다시 받는다")
 }
 
 // 첫 차량 전에 준비가 실패하면 그 오류를 돌려주고 다음 띄우기를 받는다.
@@ -89,7 +90,7 @@ func TestFleetLauncherSetupError(t *testing.T) {
 	close(f.steps)
 	_, err := l.Start(context.Background(), fleet.Spec{Title: "LoadTest", Count: 3})
 	require.ErrorContains(t, err, "pull 실패")
-	require.Eventually(t, func() bool { return l.acquire() }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return !l.Busy() }, 5*time.Second, 10*time.Millisecond)
 }
 
 func TestFleetLauncherPrepareError(t *testing.T) {
@@ -98,7 +99,7 @@ func TestFleetLauncherPrepareError(t *testing.T) {
 	l := newLauncher(t, f)
 	_, err := l.Start(context.Background(), fleet.Spec{Title: "LoadTest", Count: 3})
 	require.ErrorContains(t, err, "현황 읽기 실패")
-	assert.True(t, l.acquire(), "준비 실패는 붙잡지 않는다")
+	assert.False(t, l.Busy(), "준비 실패는 붙잡지 않는다")
 }
 
 // 요청이 먼저 끝나도 띄우기는 실행 서버 수명 동안 이어 간다.

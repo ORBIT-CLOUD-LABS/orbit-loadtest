@@ -69,6 +69,13 @@ func (l *fleetLauncher) Start(ctx context.Context, spec fleet.Spec) (fleet.Progr
 	}
 }
 
+// Busy는 runapi.FleetLauncher다.
+func (l *fleetLauncher) Busy() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.busy
+}
+
 func (l *fleetLauncher) acquire() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
