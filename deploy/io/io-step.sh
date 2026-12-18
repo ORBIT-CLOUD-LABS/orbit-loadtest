@@ -261,12 +261,37 @@ write_new() {
   mv -f "$tmp" "$3"
 }
 
+# reject <이유>: 값을 쓰지 않고 3으로 끝낸다. install.sh는 이유를 보이고 다시 묻는다.
+reject() {
+  printf '  다시 입력: %s\n' "$*" >&2
+  exit 3
+}
+
+# check_format <이름> <값>: 형식이 틀리면 reject. 이유에 값 자체는 넣지 않는다.
+check_format() {
+  local name=$1 value=$2
+  case $value in *$'\n'* | *$'\r'*) reject "$name: 값에 줄바꿈이 있습니다" ;; esac
+  # 비밀번호는 공백·따옴표도 쓸 수 있다
+  [ "$name" = query-es-password ] && return 0
+  # 토큰·URL에는 공백이 없다. 따옴표·역슬래시는 curl 설정(-K -) 헤더 줄을 깨뜨린다
+  case $value in *[[:space:]\"\\]*) reject "$name: 공백·따옴표·역슬래시가 있습니다(앞뒤 공백, 다른 값을 함께 붙여 넣었는지 확인)" ;; esac
+  case $name in
+    grafana-token | query-grafana-token)
+      case $value in glsa_?*) ;; *) reject "$name: Grafana 서비스 계정 토큰은 glsa_로 시작합니다" ;; esac
+      ;;
+    discord-webhook-url | watchdog-webhook)
+      case $value in https://?*) ;; *) reject "$name: https://로 시작하는 웹훅 URL이어야 합니다" ;; esac
+      ;;
+  esac
+}
+
 # write-secret <이름>: 표준 입력의 값을 정한 소유·권한으로 쓴다. 이미 값이 있으면 덮어쓰지 않는다.
+# 형식이 틀리면 쓰지 않고 3으로 끝낸다(reject).
 cmd_write_secret() {
   local name=${1:-} value
   value=$(cat)
   [ -n "$value" ] || die "$name: 빈 값은 쓰지 않습니다"
-  case $value in *$'\n'* | *$'\r'*) die "$name: 값에 줄바꿈이 있습니다" ;; esac
+  check_format "$name" "$value"
   case $name in
     agent-env)
       [ -e "$AGENT_ENV" ] && { say "  agent.env: 이미 있어 그대로 둠"; return 0; }
@@ -294,7 +319,7 @@ cmd_write_secret() {
       say "  claude-token 씀 ($CLAUDE_TOKEN, root 0600)"
       ;;
     watchdog-webhook)
-      case $value in https://discord.com/api/webhooks/*/slack) die "알림 감시 웹훅 끝에 /slack을 붙이지 않습니다 (watchdog/README.md)" ;; esac
+      case $value in https://discord.com/api/webhooks/*/slack) reject "알림 감시 웹훅 끝에 /slack을 붙이지 않습니다 (watchdog/README.md)" ;; esac
       [ -n "$(env_value "$WD_ENV" DISCORD_WEBHOOK_URL)" ] && { say "  alert-watchdog.env: 이미 있어 그대로 둠"; return 0; }
       {
         [ -r "$WD_ENV" ] && grep -v '^DISCORD_WEBHOOK_URL=' "$WD_ENV" || printf 'ALERTMANAGER_URL=%s\nDOWN_AFTER_SECONDS=180\n' "$ALERTMANAGER_URL"

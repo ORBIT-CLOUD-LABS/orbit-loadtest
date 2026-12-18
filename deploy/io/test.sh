@@ -15,10 +15,10 @@ CALLS=$WORK/calls
 # 시험 입력에 쓰는 비밀값. 출력·가짜 명령 인자에 나오면 안 된다.
 ENROLL=enroll-SECRET-1111
 OTA=ota-SECRET-2222
-GRAF=grafana-SECRET-3333
+GRAF=glsa_grafana-SECRET-3333
 HOOK=https://discord.com/api/webhooks/1/hook-SECRET-4444
 PW=sudo-SECRET-5555
-QGRAF=viewer-SECRET-6666
+QGRAF=glsa_viewer-SECRET-6666
 ESPW=es-SECRET-7777
 CTOK=claude-SECRET-8888
 
@@ -355,6 +355,32 @@ expect_rc 1
 expect_out "필수 값이 비었습니다: ota-admin-token"
 [ ! -e "$ROOT/etc/systemd/system/orbit-runserver.service" ] || fail "unit을 적용함"
 
+CASE="형식이 틀린 토큰은 쓰지 않고 다시 물음"
+reset
+run "$ENROLL
+$OTA $OTA
+$OTA
+grafana-wrong
+$GRAF
+"
+expect_rc 0
+expect_out "다시 입력: ota-admin-token: 공백·따옴표·역슬래시가 있습니다"
+expect_out "다시 입력: grafana-token: Grafana 서비스 계정 토큰은 glsa_로 시작합니다"
+expect_file $E/ota-admin-token "$OTA"
+expect_file $E/grafana-token "$GRAF"
+expect_out "2 실행 서버: 설치됨"
+expect_no_secret
+
+CASE="형식이 틀린 채 입력이 끝나면 쓰지 않고 멈춤"
+reset
+run "$ENROLL
+$OTA
+grafana-wrong
+"
+expect_rc 1
+expect_out "필수 값이 비었습니다: grafana-token"
+[ ! -e "$ROOT$E/grafana-token" ] || fail "틀린 Grafana 토큰을 씀"
+
 CASE="자격증명 파일을 만들지 못하면 unit을 적용하지 않음"
 reset
 FAKE_CHOWN_FAIL=orbit-fault-key
@@ -405,15 +431,10 @@ run "
 
 
 $HOOK/slack
-" --fault-host astra.test --ask-optional
-expect_rc 1
-expect_out "끝에 /slack을 붙이지 않습니다"
-run "
-
-
 $HOOK
 " --fault-host astra.test --ask-optional
 expect_rc 0
+expect_out "다시 입력: 알림 감시 웹훅 끝에 /slack을 붙이지 않습니다"
 expect_file $E/runserver.env "ORBIT_RUNSERVER_ARGS=-fault-host astra.test"
 expect_called "systemctl restart orbit-runserver"
 expect_called "systemctl enable --now orbit-alert-watchdog.timer"
