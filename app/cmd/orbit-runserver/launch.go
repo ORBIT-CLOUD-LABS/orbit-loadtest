@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"sync"
+	"sync/atomic"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
@@ -23,74 +23,55 @@ type fleetLauncher struct {
 	ctx   context.Context
 	fleet launchFleet
 
-	mu   sync.Mutex
-	busy bool
+	busy atomic.Bool
+}
+
+// startResult는 첫 진행, 또는 첫 진행 전에 끝난 띄우기의 오류다.
+type startResult struct {
+	progress fleet.Progress
+	err      error
 }
 
 // Start는 runapi.FleetLauncher다.
 func (l *fleetLauncher) Start(ctx context.Context, spec fleet.Spec) (fleet.Progress, error) {
-	if !l.acquire() {
+	if !l.busy.CompareAndSwap(false, true) {
 		return fleet.Progress{}, runapi.ErrLaunchBusy
 	}
 	p, err := l.fleet.Prepare(ctx, spec)
 	if err != nil {
-		l.release()
+		l.busy.Store(false)
 		return fleet.Progress{}, err
 	}
-	// 첫 진행이나 첫 진행 전에 끝난 결과 중 하나만 온다.
-	first := make(chan fleet.Progress, 1)
-	failed := make(chan error, 1)
+	started := make(chan startResult, 1)
 	go func() {
-		defer l.release()
+		defer l.busy.Store(false)
 		var last fleet.Progress
 		progressed := false
 		err := l.fleet.Launch(l.ctx, p, spec, "", func(pr fleet.Progress) {
 			if !progressed {
 				progressed = true
-				first <- pr
+				started <- startResult{progress: pr}
 			}
 			last = pr
 		})
 		if !progressed {
-			failed <- err
+			if err == nil {
+				err = errors.New("띄우기가 진행 없이 끝났습니다")
+			}
+			started <- startResult{err: err}
 		}
 		logLaunch(p.Batch, last, err)
 	}()
 	select {
-	case pr := <-first:
-		return pr, nil
-	case err := <-failed:
-		if err == nil {
-			err = errors.New("띄우기가 진행 없이 끝났습니다")
-		}
-		return fleet.Progress{}, err
+	case r := <-started:
+		return r.progress, r.err
 	case <-ctx.Done():
 		return fleet.Progress{Batch: p.Batch, Total: len(p.Vehicles)}, nil
 	}
 }
 
 // Busy는 runapi.FleetLauncher다.
-func (l *fleetLauncher) Busy() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.busy
-}
-
-func (l *fleetLauncher) acquire() bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.busy {
-		return false
-	}
-	l.busy = true
-	return true
-}
-
-func (l *fleetLauncher) release() {
-	l.mu.Lock()
-	l.busy = false
-	l.mu.Unlock()
-}
+func (l *fleetLauncher) Busy() bool { return l.busy.Load() }
 
 // logLaunch는 API로 띄운 묶음의 마지막 진행을 남긴다. 띄우는 동안의 진행은 GET /v1/fleet로 본다.
 func logLaunch(batch string, last fleet.Progress, err error) {
