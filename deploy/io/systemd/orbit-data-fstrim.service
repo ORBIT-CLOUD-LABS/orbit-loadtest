@@ -2,6 +2,7 @@
 # 차량 볼륨 SSD(/data, docker·containerd 데이터)를 TRIM한다. orbit-data-fstrim.timer 가 1시간마다 실행한다.
 # 회차마다 수백 GB를 쓰고 지우므로 기본 fstrim.timer(주 1회)로는 며칠 안에 미리 지운 블록이 바닥나 쓰기가 느려진다.
 # 기본 fstrim.timer 는 그대로 둔다(다른 파일시스템도 주 1회 TRIM한다).
+# /data 는 deploy/io/io-step.sh 의 DATA_MOUNT 와 같은 값이다. 바꾸면 둘 다 바꾼다.
 [Unit]
 Description=orbit 차량 볼륨 SSD(/data) TRIM
 Documentation=man:fstrim(8)

@@ -205,12 +205,11 @@ groups:
         # 임계값 20ms: 실측. TRIM 뒤 최대 12ms 와 느려진 회차(7회차 47~68ms) 사이다.
         # 초당 쓰기 10건 이하는 보지 않는다: 쓰기가 거의 없을 때는 몇 건의 지연이 평균을 크게 흔든다.
         # for 5m: 판단. 3회차처럼 잠깐 20ms 를 넘는 것은 거르고, 7회차 구간(12/19 13:40~14:00)은 잡는다.
+        # 분모에서 초당 쓰기 10건 이하를 거르면 그 장치는 나눗셈 결과에서 빠진다.
         expr: |
-          (
-            rate(node_disk_write_time_seconds_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m])
-              / rate(node_disk_writes_completed_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m])
-          ) > 0.02
-          and rate(node_disk_writes_completed_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m]) > 10
+          rate(node_disk_write_time_seconds_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m])
+            / (rate(node_disk_writes_completed_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m]) > 10)
+          > 0.02
         for: 5m
         labels:
           severity: warning
