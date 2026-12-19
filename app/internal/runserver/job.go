@@ -59,12 +59,14 @@ type ScenarioExecutor struct {
 // ErrNoRun은 지금 돌고 있는 시나리오 작업이 없을 때다.
 var ErrNoRun = errors.New("지금 돌고 있는 시나리오 작업이 없습니다")
 
-// Execute는 runqueue.Executor를 구현한다.
+// Execute는 runqueue.Executor를 구현한다. 작업 전체(펌웨어 준비부터 정리까지)를 Grafana 회차 핀 하나로 남긴다
+// (여기서 열고 Ended에서 끝냄, job_pin.go).
 func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error {
 	var job ScenarioJob
 	if err := json.Unmarshal(run.Job.Payload, &job); err != nil {
 		return fmt.Errorf("작업 내용 읽기 실패: %w", err)
 	}
+	e.openJobPin(ctx, run, job.Auto != nil)
 	if err := job.CheckFaults(e.Faults != nil, e.ScenarioFaults != nil); err != nil {
 		return err
 	}

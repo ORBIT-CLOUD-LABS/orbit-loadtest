@@ -59,6 +59,13 @@ type Executor interface {
 	Execute(ctx context.Context, run *Run) error
 }
 
+// Ender는 작업이 끝난 뒤 큐가 정해 남긴 끝 상태(run.Job.Status, EndedAt)를 받는 Executor다. 고를 수 있다.
+// 큐는 상태를 남긴 뒤, 다음 작업을 시작하기 전에 부른다. 서버 종료로 끊겨 다시 뜨면 이어 갈 작업에는 부르지 않는다.
+// 끝난 결과를 바깥에 남기는 데(Grafana 핀 등) 쓴다. 이때는 이미 끝난 작업이라 Cancel은 ErrFinished다.
+type Ender interface {
+	Ended(run *Run)
+}
+
 // Gate는 작업을 시작(running)하기 전에 잡는 것이다(실행 서버의 io 차량 묶음 잠금). 잡을 때까지 작업은
 // queued로 남아 시작 시각·제한 시간이 기다린 시간을 세지 않는다. 다른 쪽이 잡고 있어 기다리면 logf로 작업
 // 로그에 남긴다. ctx가 끝났을 때만 오류다. 돌려준 release는 작업이 끝나면 부른다.
@@ -119,6 +126,15 @@ func (r *Run) WriteFile(name string, data []byte) error {
 		return err
 	}
 	return r.store.writeFile(r.Job.ID, name, data)
+}
+
+// ReadFile은 WriteFile로 남긴 파일을 읽는다. 서버가 다시 떠 이어 갈 때 앞서 남긴 것을 다시 쓰는 데 쓴다.
+// 없으면 fs.ErrNotExist다.
+func (r *Run) ReadFile(name string) ([]byte, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	return r.store.readFile(r.Job.ID, name)
 }
 
 // Queue는 작업을 하나씩 돌리는 큐다. Run을 한 곳에서만 부른다.
@@ -311,7 +327,7 @@ func (q *Queue) Run(ctx context.Context) {
 			continue
 		}
 		if jctx, picked, resumed, ok := q.next(ctx); ok {
-			q.execute(ctx, jctx, picked, resumed)
+			q.execute(jctx, picked, resumed)
 		}
 		release()
 	}
@@ -373,35 +389,35 @@ func (q *Queue) next(ctx context.Context) (context.Context, Job, bool, bool) {
 	}
 }
 
-func (q *Queue) execute(ctx, jctx context.Context, j Job, resumed bool) {
+func (q *Queue) execute(jctx context.Context, j Job, resumed bool) {
 	if resumed {
 		q.log(j.ID, "서버가 다시 떠 이어 감 (%d번째)", j.Resumes)
 	} else {
 		q.log(j.ID, "시작")
 	}
 
-	err := q.safeExecute(jctx, &Run{Job: j, Resumed: resumed, store: q.store, now: q.now})
-	canceled := errors.Is(context.Cause(jctx), ErrCanceled)
+	run := &Run{Job: j, Resumed: resumed, store: q.store, now: q.now}
+	err := q.safeExecute(jctx, run)
+	if j, ended := q.finish(jctx, j.ID, err); ended {
+		run.Job = j
+		q.safeEnded(run)
+	}
+}
 
+// finish는 Execute가 돌아온 작업의 상태를 정해 남기고, 끝났으면 남긴 작업을 돌려준다. 상태는 q.mu 안에서
+// 정해, 그사이 온 Cancel(running일 때만 취소를 알림)이 정한 상태에 빠짐없이 들어가거나 ErrFinished가 되게 한다.
+func (q *Queue) finish(jctx context.Context, id int64, err error) (Job, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	status, ended := outcome(jctx, err)
 	q.cancel(nil)
 	q.running, q.cancel = 0, nil
-	// 서버 종료로 끊긴 작업(ctx 에러로 돌아옴)만 이어 가게 남긴다. 그 밖의 에러나 성공은 종료 중이어도 끝낸다.
-	if !canceled && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
-		q.log(j.ID, "서버 종료 · 다시 뜨면 이어 감")
-		return
+	if !ended {
+		q.log(id, "서버 종료 · 다시 뜨면 이어 감")
+		return Job{}, false
 	}
-	j = q.jobs[q.index(j.ID)]
-	j.EndedAt = q.now()
-	switch {
-	case canceled:
-		j.Status = StatusCanceled
-	case err != nil:
-		j.Status = StatusFailed
-	default:
-		j.Status = StatusDone
-	}
+	j := q.jobs[q.index(id)]
+	j.Status, j.EndedAt = status, q.now()
 	if err != nil {
 		j.Error = err.Error()
 	}
@@ -409,6 +425,35 @@ func (q *Queue) execute(ctx, jctx context.Context, j Job, resumed bool) {
 		q.log(j.ID, "작업 상태 저장 실패: %v", uerr)
 	}
 	q.log(j.ID, "끝 · %s%s", j.Status, errText(err))
+	return j, true
+}
+
+// safeEnded는 Executor가 Ender면 큐가 정한 끝 상태를 알린다. Execute처럼 panic해도 서버가 죽지 않게 한다.
+func (q *Queue) safeEnded(run *Run) {
+	e, ok := q.exec.(Ender)
+	if !ok {
+		return
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			q.log(run.Job.ID, "끝 알림 중 panic: %v", p)
+		}
+	}()
+	e.Ended(run)
+}
+
+// outcome은 Execute가 err를 돌려준 작업이 끝나는 상태다. ctx는 Execute가 받은 것이다. 서버 종료로 끊긴
+// 작업(ctx 에러로 돌아옴)은 다시 뜨면 이어 가므로 ended가 거짓이다. 그 밖의 에러나 성공은 종료 중이어도 끝낸다.
+func outcome(ctx context.Context, err error) (status Status, ended bool) {
+	switch {
+	case errors.Is(context.Cause(ctx), ErrCanceled):
+		return StatusCanceled, true
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return StatusRunning, false
+	case err != nil:
+		return StatusFailed, true
+	}
+	return StatusDone, true
 }
 
 // safeExecute는 Executor가 panic해도 서버가 죽지 않게 실패로 바꾼다.

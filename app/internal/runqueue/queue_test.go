@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -232,7 +233,16 @@ func (panicExec) Execute(context.Context, *Run) error { panic("oops") }
 
 func TestQueueFiles(t *testing.T) {
 	f := newFakeExec()
-	f.onStart = func(r *Run) { require.NoError(t, r.WriteFile("report.md", []byte("# 결과"))) }
+	f.onStart = func(r *Run) {
+		_, err := r.ReadFile("report.md")
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		require.NoError(t, r.WriteFile("report.md", []byte("# 결과")))
+		b, err := r.ReadFile("report.md")
+		require.NoError(t, err)
+		require.Equal(t, "# 결과", string(b))
+		_, err = r.ReadFile("job.json")
+		require.Error(t, err, "작업 정보는 Run으로 읽지 않는다")
+	}
 	q, err := Open(t.TempDir(), f)
 	require.NoError(t, err)
 	stop := start(q)
@@ -293,4 +303,76 @@ func TestQueueFilesAreGroupReadable(t *testing.T) {
 		assert.Zero(t, st.Mode().Perm()&0o022, "%s: 그룹·다른 계정 쓰기 없음", name)
 	}
 	f.release <- nil
+}
+
+func TestQueueOutcome(t *testing.T) {
+	running := context.Background()
+	canceled, cancel := context.WithCancelCause(running)
+	cancel(ErrCanceled)
+	stopping, stop := context.WithCancel(running)
+	stop()
+	boom := errors.New("boom")
+
+	for _, c := range []struct {
+		name   string
+		ctx    context.Context
+		err    error
+		status Status
+		ended  bool
+	}{
+		{"성공", running, nil, StatusDone, true},
+		{"실패", running, boom, StatusFailed, true},
+		{"취소", canceled, context.Canceled, StatusCanceled, true},
+		{"취소 뒤 성공으로 돌아와도 취소", canceled, nil, StatusCanceled, true},
+		{"서버 종료로 끊기면 이어 감", stopping, context.Canceled, StatusRunning, false},
+		{"서버 종료 중 다른 에러는 실패로 끝냄", stopping, boom, StatusFailed, true},
+		{"서버 종료 중 성공은 끝냄", stopping, nil, StatusDone, true},
+	} {
+		status, ended := outcome(c.ctx, c.err)
+		assert.Equal(t, c.status, status, c.name)
+		assert.Equal(t, c.ended, ended, c.name)
+	}
+}
+
+// enderExec는 큐가 알린 끝난 작업을 모은다.
+type enderExec struct {
+	*fakeExec
+	ended chan Job
+}
+
+func (e enderExec) Ended(run *Run) { e.ended <- run.Job }
+
+func TestQueueTellsEnderFinalStatus(t *testing.T) {
+	dir := t.TempDir()
+	e := enderExec{fakeExec: newFakeExec(), ended: make(chan Job, 10)}
+	q, err := Open(dir, e)
+	require.NoError(t, err)
+	stop := start(q)
+	a, _ := q.Submit("a", "kim", nil)
+	waitRun(t, e.fakeExec)
+	// 서버가 꺼져 이어 갈 작업에는 알리지 않는다.
+	stop()
+	assert.Empty(t, e.ended)
+
+	e2 := enderExec{fakeExec: newFakeExec(), ended: make(chan Job, 10)}
+	q2, err := Open(dir, e2)
+	require.NoError(t, err)
+	stop2 := start(q2)
+	defer stop2()
+	waitRun(t, e2.fakeExec)
+	_, err = q2.Cancel(a.ID)
+	require.NoError(t, err)
+	got := <-e2.ended
+	assert.Equal(t, a.ID, got.ID)
+	assert.Equal(t, StatusCanceled, got.Status, "큐가 정해 남긴 상태를 넘긴다")
+	assert.False(t, got.EndedAt.IsZero())
+	_, err = q2.Cancel(a.ID)
+	assert.ErrorIs(t, err, ErrFinished, "알릴 때는 이미 끝난 작업이다")
+
+	b, _ := q2.Submit("b", "kim", nil)
+	waitRun(t, e2.fakeExec)
+	e2.release <- errors.New("boom")
+	got = <-e2.ended
+	assert.Equal(t, b.ID, got.ID)
+	assert.Equal(t, StatusFailed, got.Status)
 }

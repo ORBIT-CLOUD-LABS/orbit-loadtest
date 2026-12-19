@@ -130,13 +130,15 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 서비스 | `orbit-runserver` (systemd, 비정상 종료 시 5초 뒤 다시 시작) |
 | 계정 | `orbit-runserver` (시스템 계정, `docker` 그룹은 unit의 `SupplementaryGroups`로 받음) |
 | API | 유닉스 소켓 `/run/orbit-runserver/api.sock` (`docker` 그룹 0660, 인증 없음. 팀 계정만 붙고 분석 계정은 못 붙음. TCP로는 열지 않음. 바깥에서는 SSH 터널로 소켓 전달) |
-| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, 아래 보고서). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다. 파일은 그룹 읽기(0640)라 분석 계정(`orbit-runserver` 그룹)이 읽는다 |
+| 작업 폴더 | `/var/lib/orbit-runserver/<작업 ID>/` (`job.json`, `state.json`, `log.txt`, `grafana-pin.json`(회차 핀 id), 아래 보고서). 보고서는 조회 래퍼와 같은 가림 필터(`internal/redact`)를 거쳐 저장한다. 파일은 그룹 읽기(0640)라 분석 계정(`orbit-runserver` 그룹)이 읽는다 |
 | 자동 회차 폴더 | `/var/lib/orbit-runserver/rounds/<RUN_ID>/round.json`(회차가 만든 펌웨어·대상 차량), `rounds/pending`(정리가 끝나지 않은 회차) |
 | 인프라 장애 기록 | `/var/lib/orbit-runserver/infra-faults.json`(넣은 인프라 장애의 단계·시각·감지 신호. 다시 떠도 복구 타이머를 이어 감), `orbit-fault-known_hosts`(astra 호스트 키) |
 | 비밀값 | `/etc/orbit-loadtest/ota-admin-token`, `/etc/orbit-loadtest/grafana-token`, `/etc/orbit-loadtest/vault-secret-id`, `/etc/orbit-loadtest/cdn-edge-token`, `/etc/orbit-loadtest/discord-webhook-url`, `/etc/orbit-loadtest/orbit-fault-key` (root 0600, systemd가 서비스에만 넘김. 웹훅은 빈 파일이면 보내지 않음, 인프라 장애 키는 빈 파일이면 인프라 장애를 받지 않음) |
 | Vault CA | `/etc/orbit-loadtest/vault-ca.crt` (0644, 공개 인증서) |
 | 합격 기준 | `/etc/orbit-loadtest/criteria.json` (`-criteria-file`로 넘김. 없으면 모든 항목이 기준 미정이라 판정 보류) |
 | 일정 | 설정 `/etc/orbit-loadtest/schedule.json`(`-schedule-file`로 넘김. 없으면 일정을 켤 수 없음), 상태 `/var/lib/orbit-runserver/schedule/state.json`, 아래 "일정" |
+
+작업 하나(일정 회차와 `POST /v1/jobs`로 넣은 작업 모두)는 Grafana에 회차 구간 핀 하나로 남는다. 작업이 running이 되면 그 시각으로 `[POINT] 회차 · 작업 <ID> · <제목> · <RUN_ID(자동 회차)> · <넣은 쪽>` 핀(태그 `loadtest-pin`, `pin:round`)을 열고, 끝나면(보고서·유실 집계·차량 되돌리기·정리까지 마친 뒤) 끝 시각을 채우고 글 끝에 `· 끝 done|failed|canceled`를 붙인다. 펌웨어 만들기·서명부터 정리 끝까지 덮으므로 회차가 다음 회차·휴지와 어떻게 이어졌는지 대시보드에서 바로 보인다. 핀 id는 작업 폴더 `grafana-pin.json`에 남아, 서비스가 다시 떠 작업을 이어 가도 같은 핀을 이어 쓴다(서비스가 꺼질 때는 끝내지 않고 열어 둔다). 핀을 못 만들어도 작업은 이어 가고 작업 로그에 `회차 핀 실패`가 붙으며, 시작 때 못 만들었으면 끝날 때 시작~끝 구간으로 한 번에 만든다. Grafana 토큰이 없으면 남기지 않는다.
 
 회차가 끝나면(취소 포함, 취소한 회차는 제목에 `취소됨`을 붙인다) 작업 폴더에 아래 보고서를 남기고, 판정 요약(합격·불합격·판정 보류, 걸린 기준, 보고서 위치)을 Discord로 보낸다. 알림이 실패해도 보고서는 남고 작업 로그에 `판정 알림 실패`가 붙는다.
 

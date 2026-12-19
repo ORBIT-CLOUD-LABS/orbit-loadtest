@@ -50,6 +50,12 @@ func (c Client) SetEnd(ctx context.Context, id string, end time.Time) error {
 	return c.do(ctx, http.MethodPatch, "/api/annotations/"+id, annotation{TimeEnd: end.UnixMilli()}, nil)
 }
 
+// Update는 annotation의 글과 끝 시각을 함께 바꾼다. 열어 둔 구간을 끝낼 때 결과를 글에 덧붙이는 데 쓴다.
+// 시작 시각과 태그는 그대로 둔다.
+func (c Client) Update(ctx context.Context, id, text string, end time.Time) error {
+	return c.do(ctx, http.MethodPatch, "/api/annotations/"+id, annotation{Text: text, TimeEnd: end.UnixMilli()}, nil)
+}
+
 // Item은 Grafana에 남은 annotation 하나다. 시각은 유닉스 밀리초이고, TimeEnd가
 // Time과 같으면 끝을 정하지 않은(열린) 구간이다.
 type Item struct {

@@ -31,11 +31,13 @@ func TestCreateAndSetEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "17", id)
 	require.NoError(t, c.SetEnd(context.Background(), id, time.UnixMilli(5000)))
+	require.NoError(t, c.Update(context.Background(), id, "t · done", time.UnixMilli(9000)))
 
-	assert.Equal(t, []string{"POST /api/annotations", "PATCH /api/annotations/17"}, paths)
+	assert.Equal(t, []string{"POST /api/annotations", "PATCH /api/annotations/17", "PATCH /api/annotations/17"}, paths)
 	assert.Equal(t, float64(1000), got[0]["time"])
 	assert.Equal(t, float64(61000), got[0]["timeEnd"])
 	assert.Equal(t, float64(5000), got[1]["timeEnd"])
+	assert.Equal(t, map[string]any{"text": "t · done", "timeEnd": float64(9000)}, got[2], "시작 시각·태그는 보내지 않아 그대로 둔다")
 }
 
 func TestErrorStatus(t *testing.T) {

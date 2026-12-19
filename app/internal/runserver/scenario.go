@@ -23,13 +23,15 @@ const pinTag = "loadtest-pin"
 // Annotator는 Grafana annotation 쓰기다. grafana.Client가 채운다.
 type Annotator interface {
 	Create(ctx context.Context, text string, tags []string, start, end time.Time) (string, error)
+	// Update는 annotation의 글과 끝 시각을 바꾼다. 열어 둔 회차 핀을 끝낼 때 쓴다(job_pin.go).
+	Update(ctx context.Context, id, text string, end time.Time) error
 }
 
 // ScenarioDeps는 실행기를 앱 없이 채우는 데 필요한 것이다.
 type ScenarioDeps struct {
 	// OTA는 관리자 토큰으로 만든 OTA 서버 클라이언트다(Config.OTA). nil이면 서버를 부르는 동작이 ErrNoOTAToken으로 실패한다.
 	OTA scenario.OTA
-	// Grafana는 단계 핀을 남길 곳이다(Config.Grafana). nil이면 핀을 남기지 않는다.
+	// Grafana는 단계 핀과 작업마다의 회차 핀을 남길 곳이다(Config.Grafana). nil이면 핀을 남기지 않는다.
 	Grafana Annotator
 	// Snapshot은 io 차량 현황을 읽는다. 보통 (*fleet.Manager).Status다.
 	Snapshot SnapshotFunc
