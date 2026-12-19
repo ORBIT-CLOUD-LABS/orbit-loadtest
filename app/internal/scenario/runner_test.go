@@ -405,6 +405,38 @@ func TestRunnerPausesWhenSnapshotBlind(t *testing.T) {
 	assert.Len(t, alerts, 1, "실패가 이어져도 한 번만 알린다")
 }
 
+// 멈출 캠페인이 없을 때(단계가 아직 시작 전이거나 다음 단계 확인을 기다리는 중)는 일시 중지로 두지 않고 알리기만 한다.
+// 일시 중지로 두면 읽기가 돌아와도 다음 단계가 시작되지 않는다.
+func TestRunnerBlindWithoutLiveCampaignsOnlyAlerts(t *testing.T) {
+	e := newEnv(t)
+	var alerts []string
+	e.runner.deps.Alert = func(text string) { alerts = append(alerts, text) }
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", testScenario()))
+	// 1·2단계를 끝내 3단계(사람 확인)를 기다리게 한다.
+	e.upgrade(len(e.snap.Vehicles), "1.2.0")
+	for range 5 {
+		e.now = e.now.Add(time.Minute)
+		e.runner.Tick(ctx)
+	}
+	phases := e.runner.State().Phases
+	require.Equal(t, PhaseDone, phases[1].Status)
+	require.Equal(t, PhaseWaiting, phases[2].Status)
+	for _, p := range phases {
+		require.False(t, p.Status == PhaseRunning || p.TimedOut, "멈출 캠페인이 없다")
+	}
+	e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+		e.now = e.now.Add(2 * time.Minute)
+		return fleet.Snapshot{}, errors.New("local: signal: killed")
+	}
+
+	for range 6 {
+		e.runner.Tick(ctx)
+	}
+	assert.Equal(t, []string{"io 현황을 10분 0초 동안 못 읽음 · 자동 일시 중지를 판단하지 못함"}, alerts)
+	assert.False(t, e.runner.State().Paused)
+}
+
 // 자동 일시 중지 기준이 없는 시나리오는 멈추지 않고 알리기만 한다. 다시 읽히면 다음 실패 때 다시 센다.
 func TestRunnerAlertsBlindWithoutAutoPause(t *testing.T) {
 	e := newEnv(t)

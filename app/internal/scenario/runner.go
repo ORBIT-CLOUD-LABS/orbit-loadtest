@@ -537,7 +537,9 @@ func (r *Runner) checkBlind(ctx context.Context, now time.Time) {
 	}
 	r.blindNoticed = true
 	text := fmt.Sprintf("io 현황을 %s 동안 못 읽음 · 자동 일시 중지를 판단하지 못함", dur(now.Sub(r.blindSince)))
-	if !r.st.Paused && r.st.Scenario.AutoPause.enabled() {
+	// 멈출 캠페인이 없으면(다음 단계 확인을 기다리는 중 등) 알리기만 한다. 일시 중지로 두면 읽기가 돌아와도
+	// 다음 단계·묶음이 시작되지 않는다.
+	if !r.st.Paused && r.st.Scenario.AutoPause.enabled() && len(r.liveCampaigns()) > 0 {
 		if err := r.setRunning(ctx, ota.StatusPaused); err != nil {
 			r.st.Error = "자동 일시 중지 실패: " + err.Error()
 			text += " · 자동 일시 중지 실패: " + err.Error()
@@ -782,6 +784,18 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
+	for _, c := range r.liveCampaigns() {
+		if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// liveCampaigns는 setRunning이 상태를 바꾸는 캠페인이다: 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인,
+// 일정 부하는 진행 시간(EndAt)이 지나지 않은 캠페인. 진행 시간이 지난 캠페인은 서버에서 끝났으므로 뺀다.
+func (r *Runner) liveCampaigns() []CampaignRef {
 	var refs []CampaignRef
 	for _, p := range r.st.Phases {
 		if p.Status == PhaseRunning || p.TimedOut {
@@ -789,7 +803,6 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 		}
 	}
 	if st := r.st.Steady; st != nil {
-		// 진행 시간이 지난 캠페인은 서버에서 끝났으므로 상태를 바꾸지 않는다.
 		now := r.deps.Now()
 		for _, c := range st.Campaigns {
 			if now.Before(c.EndAt) {
@@ -797,13 +810,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 			}
 		}
 	}
-	var errs []error
-	for _, c := range refs {
-		if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
-		}
-	}
-	return errors.Join(errs...)
+	return refs
 }
 
 // planNext는 다음 단계 조건을 계산하고, 다 맞고 사람 확인이 필요 없으면 시작한다.
