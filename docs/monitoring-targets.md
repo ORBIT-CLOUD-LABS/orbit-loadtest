@@ -79,6 +79,8 @@ remote write 9090 은 k8s 노드 4대와 `192.168.100.1` 에서만 받는다. AS
 | orbit-server | `VehicleApiLatencyP95High` | P95 > 1s, 10m | 임계값은 1차 제안값 |
 | orbit-server | `HikariConnectionsPending` | pending > 0, 10m | DB 가 먼저 막혔는지 보는 지표. iowait 와 함께 읽는다 (orbit#23 `T_db`) |
 | nodes | `NodeDiskSpaceLow` | 여유 < 15%, 30m | 보존 15일 설정과 모니터링 VM data disk(20GiB)를 함께 본다 |
+| io | `IoDiskWriteLatencyHigh` | io 장치별 쓰기 하나 걸린 시간 > 20ms(초당 쓰기 10건 초과일 때), 5m | 차량 볼륨 SSD(/data)가 TRIM 없이 느려지면 io 전체가 I/O 를 기다리며 멈춰 시험 결과가 io 때문에 틀어진다. 12/19 7회차 47~68ms, TRIM 뒤 8회차 최대 12ms (#189) |
+| io | `IoPressureHigh` | io I/O 압력(PSI some) > 50%, 5m | 같은 증상을 호스트 전체에서 본다. 정상 회차 최대 42%, 느려진 회차 70~86% (#189) |
 
 규칙을 쓸 때 걸리는 제약:
 

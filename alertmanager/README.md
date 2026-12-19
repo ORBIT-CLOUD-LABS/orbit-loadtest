@@ -49,7 +49,7 @@ webhook URL 파일(`/etc/alertmanager/discord-webhook-url`)의 위치는 설정 
 # Prometheus가 Alertmanager를 인식했는지 (activeAlertmanagers에 9093이 보여야 한다)
 curl -s http://localhost:9090/api/v1/alertmanagers | jq .
 
-# 규칙이 로드됐는지 (groups: targets, kubernetes, orbit-server, nodes)
+# 규칙이 로드됐는지 (groups: targets, kubernetes, orbit-server, nodes, io)
 curl -s http://localhost:9090/api/v1/rules | jq -r '.data.groups[].name'
 
 # Alertmanager가 받은 알림 (Watchdog는 항상 떠 있어야 한다)
@@ -74,6 +74,13 @@ amtool check-config /etc/alertmanager/alertmanager.yml
 ```
 
 `promtool`은 `prometheus` 패키지에, `amtool`은 `prometheus-alertmanager` 패키지에 들어 있다.
+
+규칙을 바꾸면 이 저장소에서 규칙 시험도 돌린다(`prometheus/tests/`, VM에 복사하지 않음). promtool이 없는 Mac은 VM과 같은 2.45 이미지로 돌린다.
+
+```bash
+promtool test rules prometheus/tests/alerts_test.yml
+docker run --rm -v "$PWD/prometheus:/w" -w /w/tests --entrypoint promtool prom/prometheus:v2.45.0 test rules alerts_test.yml
+```
 
 ## 수신처 (디스코드)
 

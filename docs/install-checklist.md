@@ -224,6 +224,12 @@
 - [ ] fw-1 VM 60초 종료 장애 뒤 VIP가 fw-2에 남아도(nopreempt) 복구 끝으로 기록되고, 핀·기록지 비고에 `VIP fw 주인 … → …(nopreempt)`가 남으며 다음 장애를 막지 않는다 (#145)
 - [ ] fw·rp 노드 하나를 끄면 그 노드의 `orbit_vip_owner` 줄이 Prometheus 즉시 조회에서 바로 사라진다(직접 수집의 staleness). 돌아오지 않으면 10분 뒤 복구 실패로 남는다 (#145)
 
+### 차량 볼륨 SSD TRIM (#189)
+
+- [ ] `install.sh <io>` 뒤 `systemctl list-timers orbit-data-fstrim.timer`에 다음 정각이 나오고, 정각마다 `journalctl -u orbit-data-fstrim.service`에 `/data: <양> trimmed on /dev/sdd`가 남는다. `status`의 `디스크 TRIM(/data)` 줄에 마지막 시각이 나온다 ([TRIM](io-setup.md#trim))
+- [ ] 기준 시험을 연달아 두 번 돌려도 sdd 쓰기 하나 걸린 시간이 8회차 수준(최대 10ms대)에 머물고, 정각 TRIM 전후로 튀지 않는다
+- [ ] metric VM에 규칙을 적용한 뒤 `/api/v1/rules`에 `io` 그룹이 보이고, `node_disk_writes_completed_total{instance="10.10.10.207:9100"}`가 있다(instance 값이 다르면 규칙이 울리지 않는다)
+
 ### 일정과 안전장치 (#105)
 
 - [ ] `schedule.json`·`fleet-layout.json`·계획·기준 시나리오 폴더를 두고 `-schedule-file`로 다시 시작하면 `GET /v1/schedule`에 다음 실행 시각이 나온다 (#138)
