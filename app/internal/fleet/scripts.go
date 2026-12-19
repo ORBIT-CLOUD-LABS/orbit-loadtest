@@ -398,9 +398,14 @@ func StatusPartsScript(dockerCLI string, parts []string, readID string) string {
 	return strings.Join(append(lines, ""), "\n")
 }
 
-// removeStatusReaderScript는 readID 읽기가 띄운 상태 파일 보조 컨테이너를 지운다.
+// readerSweepGap은 끊긴 읽기의 보조 컨테이너를 두 번째로 지우기 전에 기다리는 초다.
+const readerSweepGap = 10
+
+// removeStatusReaderScript는 readID 읽기가 띄운 상태 파일 보조 컨테이너를 지운다. docker run을 죽였을 때
+// dockerd가 아직 처리하던 만들기 요청은 첫 번째 지우기 뒤에 끝나 컨테이너가 생길 수 있어, 조금 뒤 한 번 더 지운다.
 func removeStatusReaderScript(readID string) string {
-	return fmt.Sprintf("docker ps -aq --filter %s | xargs -r docker rm -f >/dev/null\n", remote.Quote("label="+LabelStatusRead+"="+readID))
+	sweep := fmt.Sprintf("docker ps -aq --filter %s | xargs -r docker rm -f >/dev/null", remote.Quote("label="+LabelStatusRead+"="+readID))
+	return fmt.Sprintf("%s\nsleep %d\n%s\n", sweep, readerSweepGap, sweep)
 }
 
 func partLines(part, dockerCLI, readID string) []string {

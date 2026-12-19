@@ -70,7 +70,7 @@ func TestReadStatusRemovesReaderWhenCut(t *testing.T) {
 	require.Len(t, r.scripts, 2, "읽기 뒤 보조 컨테이너 지우기를 부른다")
 	read := statusReadLabel.FindStringSubmatch(r.scripts[0])
 	require.NotNil(t, read, "보조 컨테이너에 읽기 ID 라벨을 붙인다")
-	assert.Contains(t, r.scripts[1], "docker rm -f")
+	assert.Equal(t, 2, strings.Count(r.scripts[1], "docker rm -f"), "만들기 요청이 늦게 끝난 컨테이너도 지우게 두 번 지운다")
 	assert.Equal(t, read, statusReadLabel.FindStringSubmatch(r.scripts[1]), "이 읽기의 컨테이너만 지운다")
 	assert.False(t, r.ctxDone[1], "끊긴 ctx가 아닌 따로 둔 제한 시간으로 지운다")
 }
