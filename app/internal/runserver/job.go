@@ -138,6 +138,18 @@ func (e *ScenarioExecutor) wait(ctx context.Context, run *runqueue.Run, r *scena
 	if every <= 0 {
 		every = ScenarioTick
 	}
+	// 진행 읽기와 정한 때 일은 Run이 따로 돌린다. 한 번 하던 것은 취소·종료와 떼어 마치므로(Start와 같은 이유)
+	// 다음 단계 캠페인 등록 도중 끊기지 않는다. 이 함수가 돌아올 때 멈추고, 하던 것이 끝날 때까지 기다린다.
+	lctx, stopLoop := context.WithCancel(ctx)
+	loop := make(chan struct{})
+	go func() {
+		defer close(loop)
+		r.Run(lctx, every, tickTimeout)
+	}()
+	defer func() {
+		stopLoop()
+		<-loop
+	}()
 	t := time.NewTicker(every)
 	defer t.Stop()
 	var timeout <-chan time.Time
@@ -167,10 +179,7 @@ func (e *ScenarioExecutor) wait(ctx context.Context, run *runqueue.Run, r *scena
 			run.Logf("회차 제한 시간 %d분이 지나 캠페인을 비활성으로 바꾸고 회차를 끝냄", timeoutMinutes)
 			return stop()
 		case <-t.C:
-			// 다음 단계 캠페인 등록 도중 끊기지 않게 취소·종료와 떼어 둔다(Start와 같은 이유).
-			tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tickTimeout)
-			r.Tick(tctx)
-			cancel()
+			// 끝났는지 다시 본다.
 		}
 	}
 	return nil
