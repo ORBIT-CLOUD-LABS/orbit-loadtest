@@ -6,7 +6,7 @@ io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 �
 
 ## 스크립트로 설치
 
-아래 1~3·5절, 실행 서버 설치·갱신·자동 회차 플래그, 실행 서버 인프라 장애 키, 알림 경로 감시, 분석 계정·조회 래퍼(`--analysis`) 설치는 Mac에서 [`deploy/io/install.sh`](../deploy/io/README.md) 한 번으로 한다. 다시 실행하면 갱신하고, 조건이 맞지 않아 건너뛴 단계는 조건이 맞은 뒤 다시 실행하면 붙는다. 아래 손 절차는 스크립트가 하는 일을 이해하거나 스크립트 없이 고칠 때 참고로 남긴다.
+아래 1~3·5절, 6절 `/data` TRIM 타이머, 실행 서버 설치·갱신·자동 회차 플래그, 실행 서버 인프라 장애 키, 알림 경로 감시, 분석 계정·조회 래퍼(`--analysis`) 설치는 Mac에서 [`deploy/io/install.sh`](../deploy/io/README.md) 한 번으로 한다. 다시 실행하면 갱신하고, 조건이 맞지 않아 건너뛴 단계는 조건이 맞은 뒤 다시 실행하면 붙는다. 아래 손 절차는 스크립트가 하는 일을 이해하거나 스크립트 없이 고칠 때 참고로 남긴다.
 
 ```bash
 ./deploy/io/install.sh <io SSH 호스트> --dry-run   # 바꿀 것만 보기
@@ -16,7 +16,7 @@ io는 orbit-infrastructure 인벤토리에 없어 손으로 설정하고, 그 �
 
 → 기대: 요약에 `2 실행 서버: 설치됨`과 `/v1/health` 응답이 나온다. 건너뛴 단계는 이유와 어느 저장소를 기다리는지가 나온다.
 
-스크립트가 하지 않는 것: 이미지 미리 받기(4절), astra 쪽 장애 계정·`authorized_keys`(orbit-infrastructure `fault_injection` role, [astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), astra 쪽 조회 강제 명령 등록([astra 조회 강제 명령](#astra-조회-강제-명령)), 조회 래퍼 자격증명 발급([자격증명 위치와 다시 발급](#자격증명-위치와-다시-발급)), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
+스크립트가 하지 않는 것: 이미지 미리 받기(4절), 차량 볼륨 SSD 마운트·bind(6절), astra 쪽 장애 계정·`authorized_keys`(orbit-infrastructure `fault_injection` role, [astra: 계정·스크립트·키 등록](#astra-계정스크립트키-등록)), 앱 직접 실행용 io 계정 키([io: 전용 키](#io-전용-키)), astra 쪽 조회 강제 명령 등록([astra 조회 강제 명령](#astra-조회-강제-명령)), 조회 래퍼 자격증명 발급([자격증명 위치와 다시 발급](#자격증명-위치와-다시-발급)), `schedule.json`·`criteria.json`·`fleet-layout.json` 값(기준 시험 뒤 정함. 파일을 두고 다시 실행하면 플래그는 스크립트가 붙임).
 
 | 항목 | 값 |
 | --- | --- |
@@ -100,6 +100,43 @@ echo sch_netem | sudo tee /etc/modules-load.d/netem.conf
 ```
 
 → 기대: `lsmod | grep sch_netem`에 한 줄 나온다.
+
+## 6. 차량 볼륨 SSD (/data)
+
+차량 에이전트 컨테이너·볼륨(docker·containerd 데이터)은 2026-12-16부터 SSD에 둔다. 부하 시험 회차마다 차량 수천 대가 펌웨어(20MB)를 받고·설치하고·지우며, 실패하면 처음부터 다시 받아 하루 수백 GB를 쓴다(12/19까지 24시간 960GB, 7일 1,589GB). 손으로 옮겼고 그 구성을 여기에 남긴다(#189).
+
+| 항목 | 값 (2026-12-19 io에서 확인) |
+| --- | --- |
+| 장치 | `sdd`, Samsung SSD 860 250GB (`discard_max_bytes` 2147450880, `queue_depth` 32) |
+| 마운트 | `/data`, ext4, `defaults,noatime`(`discard` 없음) |
+| bind | `/data/docker` → `/var/lib/docker`, `/data/containerd` → `/var/lib/containerd` |
+
+`/etc/fstab`:
+
+```text
+UUID=<sdd 파티션 UUID> /data ext4 defaults,noatime 0 2
+/data/docker     /var/lib/docker     none bind 0 0
+/data/containerd /var/lib/containerd none bind 0 0
+```
+
+옮길 때는 docker·containerd를 멈추고(`systemctl stop docker docker.socket containerd`) 두 폴더를 `/data` 아래로 복사한 뒤 위 줄을 넣고 `mount -a`로 붙이고 다시 켠다.
+
+### TRIM
+
+SSD는 지운 블록을 미리 지워 둬야 빨리 쓴다. 파일시스템이 지운 자리를 알려 주는 것이 TRIM이다. 기본 `fstrim.timer`는 주 1회라, 옮긴 뒤 `/data`가 한 번도 TRIM되지 않은 채 미리 지운 블록이 바닥나 쓰기 하나가 47~68ms까지 느려졌고 io 전체가 I/O를 기다리며 멈췄다(12/19 7회차, load1 최대 1,827). `fstrim /data`(224.3GiB)를 한 번 돌린 뒤 8회차는 최대 12ms였다.
+
+`deploy/io/install.sh`가 `/data`가 마운트돼 있으면 `orbit-data-fstrim.timer`(`deploy/io/systemd/`)를 설치해 **매시 정각** `fstrim --verbose /data`를 돈다. 마운트 옵션 `discard`(지울 때마다 TRIM)는 쓰지 않는다. 시험 중 지우는 양이 많아 지울 때마다 TRIM하면 그만큼 쓰기가 막힌다. 기본 `fstrim.timer`는 그대로 둔다(다른 파일시스템). `/data`가 없는 io는 건너뛴다.
+
+```bash
+systemctl list-timers orbit-data-fstrim.timer
+journalctl -u orbit-data-fstrim.service -n 5 -o short-iso
+```
+
+→ 기대: 다음 실행이 다음 정각으로 나오고, journal에 정각마다 `/data: <양> trimmed on /dev/sdd` 줄이 남는다. `install.sh <io> status`의 `디스크 TRIM(/data)` 줄에 마지막 줄의 시각과 양이 나온다.
+
+**시험 중 TRIM이 쓰기를 막는지 본다.** Samsung 860은 SATA TRIM이 도는 동안 다른 I/O를 잠깐 막을 수 있다. 기준 시험 중 정각을 지난 뒤 Grafana에서 정각 전후 sdd 쓰기 하나 걸린 시간(`rate(node_disk_write_time_seconds_total{instance="10.10.10.207:9100",device="sdd"}[1m]) / rate(node_disk_writes_completed_total{...}[1m])`)과 journal의 TRIM 소요 시간(시작 `Starting`~`Finished` 줄)을 맞춰 본다. 1시간마다 잘라 내는 양은 수십 GB라 짧게 끝나는 것이 기대다. 정각마다 쓰기 지연이 튀어 회차 결과가 흔들리면 실행 서버 휴지 구간에만 돌게 바꾸는 것을 검토한다(이슈로 남긴다).
+
+쓰기가 다시 느려지면 metric VM Prometheus가 알린다(`IoDiskWriteLatencyHigh`: 쓰기 하나 20ms 초과 5분, `IoPressureHigh`: I/O 압력 50% 초과 5분, [모니터링 대상](monitoring-targets.md#알림-규칙)). 그때는 위 journal에서 TRIM이 밀렸거나 실패했는지 먼저 보고, 회차 사이에 `sudo systemctl start orbit-data-fstrim.service`로 한 번 돌린다.
 
 ## 확인
 

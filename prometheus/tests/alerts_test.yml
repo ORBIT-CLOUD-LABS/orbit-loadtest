@@ -1,0 +1,73 @@
+# prometheus/rules/alerts.yml 규칙 시험 (promtool test rules). 모니터링 VM 에 복사하지 않는다.
+# 실행: promtool test rules prometheus/tests/alerts_test.yml (prometheus/README.md)
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 30s
+
+tests:
+  # io 쓰기 지연(#189): 7회차처럼 50ms 면 울리고, TRIM 뒤 8회차처럼 12ms 면 울리지 않는다.
+  # 30초마다 쓰기 3,000건(초당 100건). 쓰기 시간 150초면 하나에 50ms, 36초면 12ms.
+  - interval: 30s
+    input_series:
+      - series: 'node_disk_writes_completed_total{instance="10.10.10.207:9100",job="node",device="sdd"}'
+        values: '0+3000x40'
+      - series: 'node_disk_write_time_seconds_total{instance="10.10.10.207:9100",job="node",device="sdd"}'
+        values: '0+150x40'
+      - series: 'node_disk_writes_completed_total{instance="10.10.10.207:9100",job="node",device="sda"}'
+        values: '0+3000x40'
+      - series: 'node_disk_write_time_seconds_total{instance="10.10.10.207:9100",job="node",device="sda"}'
+        values: '0+36x40'
+      # 쓰기가 거의 없으면(초당 5건) 하나에 100ms 여도 보지 않는다
+      - series: 'node_disk_writes_completed_total{instance="10.10.10.207:9100",job="node",device="sdb"}'
+        values: '0+150x40'
+      - series: 'node_disk_write_time_seconds_total{instance="10.10.10.207:9100",job="node",device="sdb"}'
+        values: '0+15x40'
+      # io 가 아닌 장비는 보지 않는다
+      - series: 'node_disk_writes_completed_total{instance="192.168.100.106:9100",job="node",device="vda"}'
+        values: '0+3000x40'
+      - series: 'node_disk_write_time_seconds_total{instance="192.168.100.106:9100",job="node",device="vda"}'
+        values: '0+150x40'
+    alert_rule_test:
+      # 5분이 차기 전에는 울리지 않는다
+      - eval_time: 4m
+        alertname: IoDiskWriteLatencyHigh
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: IoDiskWriteLatencyHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: 10.10.10.207:9100
+              job: node
+              device: sdd
+            exp_annotations:
+              summary: "io 디스크 쓰기 지연 50ms: sdd (5분 이상 20ms 초과)"
+              description: "차량 볼륨 SSD(/data)면 TRIM 이 밀렸는지 본다: install.sh <io> status 의 디스크 TRIM 줄, journalctl -u orbit-data-fstrim.service. 시험 결과(설치 시간·성공률)는 io 쪽 원인으로 틀어졌을 수 있다."
+              runbook_url: "https://github.com/ORBIT-CLOUD-LABS/orbit/blob/main/docs/runbook-alerts.md#iodiskwritelatencyhigh"
+
+  # io I/O 압력(#189): 6회차처럼 80% 면 울리고, 8회차처럼 20% 면 울리지 않는다.
+  - interval: 30s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{instance="10.10.10.207:9100",job="node"}'
+        values: '0+24x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: IoPressureHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              instance: 10.10.10.207:9100
+              job: node
+            exp_annotations:
+              summary: "io I/O 압력 80% (5분 이상 50% 초과)"
+              description: "io 작업이 디스크를 기다리며 멈추고 있다. IoDiskWriteLatencyHigh 가 함께 떠 있으면 차량 볼륨 SSD(/data) TRIM 을 먼저 본다."
+              runbook_url: "https://github.com/ORBIT-CLOUD-LABS/orbit/blob/main/docs/runbook-alerts.md#iopressurehigh"
+  - interval: 30s
+    input_series:
+      - series: 'node_pressure_io_waiting_seconds_total{instance="10.10.10.207:9100",job="node"}'
+        values: '0+6x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: IoPressureHigh
+        exp_alerts: []

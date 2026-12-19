@@ -20,6 +20,9 @@ FAULT_KEY=$ETC/orbit-fault-key
 FAULT_KNOWN_HOSTS=$DATA/orbit-fault-known_hosts
 WD_DIR=$R/opt/orbit-alert-watchdog
 NETEM_CONF=$R/etc/modules-load.d/netem.conf
+# 차량 볼륨 SSD(#189): docker·containerd 데이터를 bind한 파일시스템. 실제 마운트를 보므로 R을 붙이지 않는다.
+DATA_MOUNT=/data
+TRIM_UNIT=orbit-data-fstrim
 OS_RELEASE=$R/etc/os-release
 APT_KEYRING=$R/etc/apt/keyrings/docker.asc
 APT_LIST=$R/etc/apt/sources.list.d/docker.list
@@ -505,6 +508,41 @@ install_watchdog() {
   say "  설치됨"
 }
 
+# ---------------------------------------------------------------- 디스크 TRIM
+
+data_mounted() { mountpoint -q "$DATA_MOUNT"; }
+
+# install_trim <번들>: 차량 볼륨 SSD를 1시간마다 TRIM하는 타이머(deploy/io/systemd). /data가 없는 io는 건너뛴다
+install_trim() {
+  local src=$1 changed=0 f
+  say "[디스크 TRIM]"
+  if ! data_mounted; then
+    say "  건너뜀: $DATA_MOUNT 마운트 없음(차량 볼륨이 /에 있으면 기본 fstrim.timer가 맡음)"
+    return 0
+  fi
+  for f in "$TRIM_UNIT.service" "$TRIM_UNIT.timer"; do
+    if ! cmp -s "$src/$f" "$SYSTEMD/$f"; then
+      act "$f 설치" put 0644 root:root "$src/$f" "$SYSTEMD/$f"
+      changed=1
+    fi
+  done
+  [ "$changed" = 0 ] || act "systemctl daemon-reload" systemctl daemon-reload
+  if ! systemctl is-enabled --quiet "$TRIM_UNIT.timer" || ! systemctl is-active --quiet "$TRIM_UNIT.timer"; then
+    act "$DATA_MOUNT TRIM 타이머 켜기 (1시간마다)" systemctl enable --now "$TRIM_UNIT.timer"
+  fi
+  say "  설치됨"
+}
+
+# trim_state: 마지막 TRIM 시각·잘라 낸 양(fstrim --verbose가 journal에 남긴 줄)과 마지막 실행 결과를 한 줄로
+trim_state() {
+  local last result
+  last=$(journalctl -u "$TRIM_UNIT.service" -n 50 -o short-iso -q --no-pager 2>/dev/null | grep ' trimmed' | tail -n 1 |
+    sed 's/^\([^ ]*\) .*\]: /\1 /' || true)
+  printf '마지막: %s' "${last:-아직 없음}"
+  result=$(systemctl show -p Result --value "$TRIM_UNIT.service" 2>/dev/null || true)
+  [ -z "$result" ] || [ "$result" = success ] || printf ' — 마지막 실행 실패(Result=%s, journalctl -u %s.service)' "$result" "$TRIM_UNIT"
+}
+
 # ---------------------------------------------------------------- 6 분석
 
 analysis_installed() { [ -x "$QUERY_BIN" ]; }
@@ -802,6 +840,9 @@ cmd_install() {
   done
   [ -n "$bundle" ] || die "--bundle이 필요합니다"
 
+  # 실행 서버 설치가 멈춰도 디스크 TRIM은 걸리도록 먼저 한다
+  install_trim "$bundle"
+
   say "[2 실행 서버]"
   user_exists orbit-runserver ||
     act "orbit-runserver 시스템 계정 만들기" useradd --system --no-create-home --shell /usr/sbin/nologin orbit-runserver
@@ -1034,6 +1075,14 @@ cmd_status() {
     why=''
     watchdog_reasons
     say "  3 알림 감시: 건너뜀 — ${why:-설치 안 됨(다시 실행하면 설치)}"
+  fi
+
+  if systemctl is-active --quiet "$TRIM_UNIT.timer"; then
+    say "  디스크 TRIM($DATA_MOUNT): 켜짐 — $(trim_state)"
+  elif data_mounted; then
+    say "  디스크 TRIM($DATA_MOUNT): 건너뜀 — 설치 안 됨(다시 실행하면 설치)"
+  else
+    say "  디스크 TRIM($DATA_MOUNT): 건너뜀 — $DATA_MOUNT 마운트 없음"
   fi
 
   if [ -n "$(arg_value -fault-host)" ] && filled "$FAULT_KEY"; then

@@ -28,6 +28,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | 점검 | Ubuntu, Docker(없으면 공식 apt 저장소로 설치), 접속 계정 `docker` 그룹, `/etc/orbit-loadtest`, `agent.env`, `sch_netem`(모듈·부팅 설정), io → OTA·Grafana 접속 | 고칠 수 없으면(Ubuntu 아님, OTA·Grafana 접속 안 됨, 등록 키 없는 `agent.env`) 이유를 보이고 멈춘다 |
 | 빌드·복사 | `orbit-runserver`·`orbit-query`·`orbit-analysis`를 `GOOS=linux`로 빌드해 올린다 | io의 `orbit-runserver -version`이 `git describe --always --dirty`와 같으면 건너뜀(`--analysis`면 `orbit-query`·`orbit-analysis`는 올림). `-dirty`는 늘 다시 올린다 |
 | 자격증명 | 비어 있는 필수 값(OTA 관리자 토큰, Grafana 토큰, 새 io면 차량 등록 키)만 숨긴 입력으로 묻고 정한 소유·권한으로 쓴다. 나머지 실행 서버 파일은 빈 파일. 6 분석을 켰으면 조회 래퍼 Grafana Viewer 토큰·ES 비밀번호를 `/etc/orbit-query/config.json`(`orbit-query` 0600)에, Claude 무인 실행 토큰을 `/etc/orbit-analysis/claude-token`(root 0600)에 쓴다(분석 계정이 구독 로그인을 했으면 묻지 않음). 쓰기 전에 [형식과 인증](#형식과-인증-확인)을 확인하고, 틀리면 쓰지 않고 이유를 보인 뒤 다시 묻는다 | 이미 채운 값은 묻지도 덮어쓰지도 않는다 |
+| 디스크 TRIM | 차량 볼륨 SSD `/data`를 매시 정각 `fstrim --verbose`하는 `orbit-data-fstrim.service`·`.timer`(`systemd/`) 설치·켜기(#189, [io 준비 6절](../../docs/io-setup.md#trim)). 실행 서버 단계가 멈춰도 걸리도록 설치 단계 맨 앞에서 한다 | `/data`가 마운트돼 있지 않으면 |
 | 2 실행 서버 | 계정, 자격증명 파일 6개, 실행 파일, unit, `runserver.env`. 바뀐 것이 있을 때만 다시 시작하고 API 소켓(`/run/orbit-runserver/api.sock`)으로 `/v1/health`를 본다 | 자격증명 파일이 하나라도 없으면 unit을 적용하지 않고 멈춘다 |
 | 3 알림 감시 | `watchdog/` 스크립트·타이머 설치 | io → metric VM 9093, io → `discord.com:443`, 장애 채널 웹훅 중 하나라도 없으면 |
 | 4 인프라 장애 | `-fault-host` | `--fault-host`가 없거나 실행 서버 키로 astra `orbit-fault list`가 안 되면 |
@@ -35,7 +36,7 @@ astra·VM 쪽(`orbit-fault` 계정, sudoers, kubeconfig)은 orbit-infrastructure
 | 6 분석 호출 | `-analysis-socket /run/orbit-analysis.sock` | 분석 실행기·소켓이 없거나, 분석 계정에 Claude Code(`~/.local/bin/claude`)가 없거나, 인증(무인 실행 토큰 또는 구독 로그인)이 없으면. Claude Code 설치·인증은 사람이 한다([io 준비](../../docs/io-setup.md#claude-code-설치와-인증-사람이-함)) |
 | 6 분석 | 분석 계정 `orbit-analysis`(홈 폴더, `orbit-runserver` 그룹, docker 그룹이면 뺌), 래퍼 계정 `orbit-query`, 조회 래퍼, sudoers(`/etc/sudoers.d/orbit-query`, `visudo -cf`로 검사), 분석 쓰기 폴더 4개(2770), 설정의 주소·계정, 래퍼 astra 키(비었으면 만들고 orbit-infrastructure `query_access_callers`에 등록할 공개키를 보임). 분석 호출: 실행기 `/usr/local/bin/orbit-analysis`, `orbit-analysis.socket`·`orbit-analysis@.service`(소켓 켜기), 빈 `/etc/orbit-analysis/claude-token`, `~/.claude/CLAUDE.md`·`settings.json`(root 0644, `analysis/`) | `--analysis`를 준 적이 없으면, io에 python3이 없으면. 설치 뒤에도 Grafana Viewer 토큰·ES 계정이 없거나 astra 강제 명령으로 `kubectl get namespaces`가 안 되면 그 조회를 못 한다고 이유를 보인다 |
 
-끝에 단계별 설치됨·건너뜀·이유(6 분석 아래 `Claude 분석 호출` 줄에 Claude Code 설치 버전·인증 방식을 읽기만 해서 보임), 지금 돌릴 수 있는 시험, [저장된 토큰 인증](#저장된-토큰-인증-확인), 다른 저장소 약속 점검, 분석 계정 권한 점검을 보인다. `status`는 이것만 다시 보인다.
+끝에 단계별 설치됨·건너뜀·이유(디스크 TRIM 줄에 마지막 TRIM 시각·잘라 낸 양과 마지막 실행이 실패했으면 그 결과, 6 분석 아래 `Claude 분석 호출` 줄에 Claude Code 설치 버전·인증 방식을 읽기만 해서 보임), 지금 돌릴 수 있는 시험, [저장된 토큰 인증](#저장된-토큰-인증-확인), 다른 저장소 약속 점검, 분석 계정 권한 점검을 보인다. `status`는 이것만 다시 보인다.
 
 ## 분석 계정 권한 점검
 
@@ -107,7 +108,8 @@ Grafana 조회는 io의 Grafana 토큰으로 데이터 소스 프록시(`uid pro
 | --- | --- |
 | `install.sh` | Mac 진입 스크립트(bash 3.2). io에 임시 폴더를 만들어 단계 스크립트·unit·알림 감시 파일·실행 파일을 올리고, 끝나면 지운다 |
 | `io-step.sh` | io에서 root로 도는 단계(`check`, `needs`, `write-secret`, `install`, `status`, `version`) |
-| `test.sh` | 가짜 ssh·sudo·systemctl·docker·curl·useradd·visudo·runuser로 돌리는 시험 |
+| `test.sh` | 가짜 ssh·sudo·systemctl·docker·curl·useradd·visudo·runuser·mountpoint·journalctl로 돌리는 시험 |
+| `systemd/orbit-data-fstrim.service`·`.timer` | 차량 볼륨 SSD `/data`를 매시 정각 TRIM하는 유닛(#189) |
 
 io에 올리는 파일은 이 폴더 밖에도 있다: `app/init/orbit-runserver.service`·`orbit-analysis.socket`·`orbit-analysis@.service`, `watchdog/`, `analysis/CLAUDE.md`·`settings.json`.
 

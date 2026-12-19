@@ -65,6 +65,7 @@ PR 에는 실제로 실행한 검증만 적는다.
 ```bash
 promtool check config <prometheus.yml>   # Prometheus 설정
 promtool check rules <rules.yml>          # 알림 규칙
+promtool test rules prometheus/tests/alerts_test.yml  # 알림 규칙 시험
 amtool check-config <alertmanager.yml>    # Alertmanager 설정
 loki -verify-config -config.file=<config> # Loki 설정
 bash infra-fault/test.sh && shellcheck infra-fault/*.sh  # 인프라 장애 스크립트
