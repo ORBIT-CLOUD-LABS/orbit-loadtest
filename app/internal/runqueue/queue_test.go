@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -232,7 +233,16 @@ func (panicExec) Execute(context.Context, *Run) error { panic("oops") }
 
 func TestQueueFiles(t *testing.T) {
 	f := newFakeExec()
-	f.onStart = func(r *Run) { require.NoError(t, r.WriteFile("report.md", []byte("# 결과"))) }
+	f.onStart = func(r *Run) {
+		_, err := r.ReadFile("report.md")
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		require.NoError(t, r.WriteFile("report.md", []byte("# 결과")))
+		b, err := r.ReadFile("report.md")
+		require.NoError(t, err)
+		require.Equal(t, "# 결과", string(b))
+		_, err = r.ReadFile("job.json")
+		require.Error(t, err, "작업 정보는 Run으로 읽지 않는다")
+	}
 	q, err := Open(t.TempDir(), f)
 	require.NoError(t, err)
 	stop := start(q)

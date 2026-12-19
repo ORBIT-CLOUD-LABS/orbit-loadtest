@@ -121,6 +121,15 @@ func (r *Run) WriteFile(name string, data []byte) error {
 	return r.store.writeFile(r.Job.ID, name, data)
 }
 
+// ReadFile은 WriteFile로 남긴 파일을 읽는다. 서버가 다시 떠 이어 갈 때 앞서 남긴 것을 다시 쓰는 데 쓴다.
+// 없으면 fs.ErrNotExist다.
+func (r *Run) ReadFile(name string) ([]byte, error) {
+	if err := checkName(name); err != nil {
+		return nil, err
+	}
+	return r.store.readFile(r.Job.ID, name)
+}
+
 // Queue는 작업을 하나씩 돌리는 큐다. Run을 한 곳에서만 부른다.
 type Queue struct {
 	// Gate는 Run 전에 채운다. nil이면 작업을 바로 시작한다.
