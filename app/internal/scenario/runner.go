@@ -63,7 +63,7 @@ const rateWindow = 3 * time.Minute
 
 // slowSnapshot은 io 현황 읽기가 이만큼 넘게 걸리면 실패하지 않았어도 실행 기록에 남기는 기준이다.
 // 묶음 시작을 늦었다고 보는 기준(lateLimit)과 같아, 기록만 보고 늦어진 틱을 찾을 수 있다.
-const slowSnapshot = time.Minute
+const slowSnapshot = lateLimit
 
 // State는 실행 상태다. 앱을 다시 켜도 이어 가도록 파일로 남긴다.
 type State struct {

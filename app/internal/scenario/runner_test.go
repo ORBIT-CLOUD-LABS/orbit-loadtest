@@ -337,15 +337,7 @@ func TestRunnerLogsSlowAndFailedSnapshot(t *testing.T) {
 		e.now = e.now.Add(took)
 		return e.snap, fail
 	}
-	count := func(text string) int {
-		n := 0
-		for _, l := range e.runner.State().Log {
-			if strings.Contains(l.Text, text) {
-				n++
-			}
-		}
-		return n
-	}
+	count := func(text string) int { return logCount(e.runner.State(), text) }
 
 	took = 20 * time.Second
 	e.runner.Tick(ctx)
@@ -394,13 +386,17 @@ func TestRunnerReadsSnapshotOutsideLock(t *testing.T) {
 	assert.Zero(t, st.Phases[0].Done)
 }
 
-func logHas(st State, text string) bool {
+func logHas(st State, text string) bool { return logCount(st, text) > 0 }
+
+// logCount는 실행 기록 가운데 text가 든 줄 수다.
+func logCount(st State, text string) int {
+	n := 0
 	for _, l := range st.Log {
 		if strings.Contains(l.Text, text) {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 func TestRunnerAutoPauseAndStop(t *testing.T) {

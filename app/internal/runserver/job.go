@@ -141,14 +141,11 @@ func (e *ScenarioExecutor) wait(ctx context.Context, run *runqueue.Run, r *scena
 	// 진행 읽기와 정한 때 일은 Run이 따로 돌린다. 한 번 하던 것은 취소·종료와 떼어 마치므로(Start와 같은 이유)
 	// 다음 단계 캠페인 등록 도중 끊기지 않는다. 이 함수가 돌아올 때 멈추고, 하던 것이 끝날 때까지 기다린다.
 	lctx, stopLoop := context.WithCancel(ctx)
-	loop := make(chan struct{})
-	go func() {
-		defer close(loop)
-		r.Run(lctx, every, tickTimeout)
-	}()
+	var loop sync.WaitGroup
+	loop.Go(func() { RunScenario(lctx, r, every) })
 	defer func() {
 		stopLoop()
-		<-loop
+		loop.Wait()
 	}()
 	t := time.NewTicker(every)
 	defer t.Stop()
