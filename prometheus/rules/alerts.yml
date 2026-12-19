@@ -186,3 +186,48 @@ groups:
         annotations:
           summary: "디스크 여유 {{ $value | printf \"%.1f\" }}%: {{ $labels.instance }} {{ $labels.mountpoint }}"
           runbook_url: "https://github.com/ORBIT-CLOUD-LABS/orbit/blob/main/docs/runbook-alerts.md#nodediskspacelow"
+
+  # ---------- 부하 생성 장비 io ----------
+  # io(10.10.10.207)는 차량 에이전트 수천 대를 띄운다. 차량 볼륨 SSD(sdd, /data)가 느려지면 io 전체가
+  # I/O 를 기다리며 멈춰, 업데이트 설치가 늘어지고 실행 서버가 현황을 못 읽는다. 시험 결과가 서버가 아니라
+  # io 때문에 틀어진 것이므로 사람이 보고 있지 않아도 알아야 한다 (#189, #186).
+  # 기준값은 2026-12-19 기준 시험 결과 문서(3·6·7·8회차)의 sdd·io 관측값이다:
+  #   | 회차 | 쓰기 하나 걸린 시간 | I/O 압력 | 설치 p50(설정 20초) |
+  #   | 3회차 | 7~21ms | 7~42% | 33초 |
+  #   | 6회차 | 12~49ms | 70~86% | 436초 |
+  #   | 7회차 | 47~68ms | 45~85% | 142초 |
+  #   | 8회차(fstrim 뒤) | 최대 12ms | 대부분 0~20% | 20초 |
+  - name: io
+    interval: 30s
+    rules:
+      - alert: IoDiskWriteLatencyHigh
+        # 쓰기 하나 걸린 시간 = 쓰기에 쓴 시간 증가 / 끝난 쓰기 수 증가 (장치별).
+        # 임계값 20ms: 실측. TRIM 뒤 최대 12ms 와 느려진 회차(7회차 47~68ms) 사이다.
+        # 초당 쓰기 10건 이하는 보지 않는다: 쓰기가 거의 없을 때는 몇 건의 지연이 평균을 크게 흔든다.
+        # for 5m: 판단. 3회차처럼 잠깐 20ms 를 넘는 것은 거르고, 7회차 구간(12/19 13:40~14:00)은 잡는다.
+        expr: |
+          (
+            rate(node_disk_write_time_seconds_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m])
+              / rate(node_disk_writes_completed_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m])
+          ) > 0.02
+          and rate(node_disk_writes_completed_total{instance="10.10.10.207:9100",device!~"loop.*|ram.*|sr.*"}[2m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "io 디스크 쓰기 지연 {{ $value | humanizeDuration }}: {{ $labels.device }} (5분 이상 20ms 초과)"
+          description: "차량 볼륨 SSD(/data)면 TRIM 이 밀렸는지 본다: install.sh <io> status 의 디스크 TRIM 줄, journalctl -u orbit-data-fstrim.service. 시험 결과(설치 시간·성공률)는 io 쪽 원인으로 틀어졌을 수 있다."
+          runbook_url: "https://github.com/ORBIT-CLOUD-LABS/orbit/blob/main/docs/runbook-alerts.md#iodiskwritelatencyhigh"
+
+      - alert: IoPressureHigh
+        # I/O 압력 = 실행할 수 있는 작업 중 하나라도 I/O 를 기다린 시간 비율(PSI some, node_exporter pressure collector).
+        # 임계값 50%: 실측. 정상 회차 최대 42%(3회차) 와 느려진 회차(6회차 70~86%) 사이다.
+        # for 5m: 판단. 쓰기 지연 알림과 같은 시간을 둔다.
+        expr: rate(node_pressure_io_waiting_seconds_total{instance="10.10.10.207:9100"}[2m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "io I/O 압력 {{ $value | humanizePercentage }} (5분 이상 50% 초과)"
+          description: "io 작업이 디스크를 기다리며 멈추고 있다. IoDiskWriteLatencyHigh 가 함께 떠 있으면 차량 볼륨 SSD(/data) TRIM 을 먼저 본다."
+          runbook_url: "https://github.com/ORBIT-CLOUD-LABS/orbit/blob/main/docs/runbook-alerts.md#iopressurehigh"
