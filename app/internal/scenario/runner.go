@@ -429,16 +429,24 @@ func progress(s Scenario, vs []fleet.VehicleStatus, want func(model string) stri
 }
 
 // Tick은 진행을 읽고, 손 작업 알림·자동 일시 중지·다음 단계 시작을 처리한다.
+// io 현황은 실행기 잠금 밖에서 읽는다. io가 바쁘면 읽기에 몇 분이 걸려, 그동안 상태 읽기·일시 중지·중단이 막히지 않게 한다.
 func (r *Runner) Tick(ctx context.Context) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.st.Running {
+	running, started := r.st.Running, r.st.StartedAt
+	r.mu.Unlock()
+	if !running {
 		return
 	}
-	defer r.publish()
 	began := r.deps.Now()
 	snap, err := r.deps.Snapshot(ctx)
 	took := r.deps.Now().Sub(began)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	// 읽는 사이 중단·완료됐거나 다른 실행이 시작됐으면 읽은 현황을 버린다.
+	if !r.st.Running || !r.st.StartedAt.Equal(started) {
+		return
+	}
+	defer r.publish()
 	if err != nil {
 		r.st.Error = "io 현황 읽기 실패: " + err.Error()
 		r.snapFails++
