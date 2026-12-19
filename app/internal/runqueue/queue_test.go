@@ -304,3 +304,32 @@ func TestQueueFilesAreGroupReadable(t *testing.T) {
 	}
 	f.release <- nil
 }
+
+func TestOutcome(t *testing.T) {
+	running := context.Background()
+	canceled, cancel := context.WithCancelCause(running)
+	cancel(ErrCanceled)
+	stopping, stop := context.WithCancel(running)
+	stop()
+	boom := errors.New("boom")
+
+	for _, c := range []struct {
+		name   string
+		ctx    context.Context
+		err    error
+		status Status
+		ended  bool
+	}{
+		{"성공", running, nil, StatusDone, true},
+		{"실패", running, boom, StatusFailed, true},
+		{"취소", canceled, context.Canceled, StatusCanceled, true},
+		{"취소 뒤 성공으로 돌아와도 취소", canceled, nil, StatusCanceled, true},
+		{"서버 종료로 끊기면 이어 감", stopping, context.Canceled, StatusRunning, false},
+		{"서버 종료 중 다른 에러는 실패로 끝냄", stopping, boom, StatusFailed, true},
+		{"서버 종료 중 성공은 끝냄", stopping, nil, StatusDone, true},
+	} {
+		status, ended := Outcome(c.ctx, c.err)
+		assert.Equal(t, c.status, status, c.name)
+		assert.Equal(t, c.ended, ended, c.name)
+	}
+}

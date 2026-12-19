@@ -320,7 +320,7 @@ func (q *Queue) Run(ctx context.Context) {
 			continue
 		}
 		if jctx, picked, resumed, ok := q.next(ctx); ok {
-			q.execute(ctx, jctx, picked, resumed)
+			q.execute(jctx, picked, resumed)
 		}
 		release()
 	}
@@ -382,7 +382,7 @@ func (q *Queue) next(ctx context.Context) (context.Context, Job, bool, bool) {
 	}
 }
 
-func (q *Queue) execute(ctx, jctx context.Context, j Job, resumed bool) {
+func (q *Queue) execute(jctx context.Context, j Job, resumed bool) {
 	if resumed {
 		q.log(j.ID, "서버가 다시 떠 이어 감 (%d번째)", j.Resumes)
 	} else {
@@ -390,27 +390,18 @@ func (q *Queue) execute(ctx, jctx context.Context, j Job, resumed bool) {
 	}
 
 	err := q.safeExecute(jctx, &Run{Job: j, Resumed: resumed, store: q.store, now: q.now})
-	canceled := errors.Is(context.Cause(jctx), ErrCanceled)
+	status, ended := Outcome(jctx, err)
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.cancel(nil)
 	q.running, q.cancel = 0, nil
-	// 서버 종료로 끊긴 작업(ctx 에러로 돌아옴)만 이어 가게 남긴다. 그 밖의 에러나 성공은 종료 중이어도 끝낸다.
-	if !canceled && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+	if !ended {
 		q.log(j.ID, "서버 종료 · 다시 뜨면 이어 감")
 		return
 	}
 	j = q.jobs[q.index(j.ID)]
-	j.EndedAt = q.now()
-	switch {
-	case canceled:
-		j.Status = StatusCanceled
-	case err != nil:
-		j.Status = StatusFailed
-	default:
-		j.Status = StatusDone
-	}
+	j.Status, j.EndedAt = status, q.now()
 	if err != nil {
 		j.Error = err.Error()
 	}
@@ -418,6 +409,21 @@ func (q *Queue) execute(ctx, jctx context.Context, j Job, resumed bool) {
 		q.log(j.ID, "작업 상태 저장 실패: %v", uerr)
 	}
 	q.log(j.ID, "끝 · %s%s", j.Status, errText(err))
+}
+
+// Outcome은 Execute가 err를 돌려준 작업이 끝나는 상태다. ctx는 Execute가 받은 것이다. 서버 종료로 끊긴
+// 작업(ctx 에러로 돌아옴)은 다시 뜨면 이어 가므로 ended가 거짓이다. 그 밖의 에러나 성공은 종료 중이어도 끝낸다.
+// 큐가 상태를 정하는 규칙이라, Executor가 끝난 결과를 남길 때(Grafana 핀 등)도 이것으로 본다.
+func Outcome(ctx context.Context, err error) (status Status, ended bool) {
+	switch {
+	case errors.Is(context.Cause(ctx), ErrCanceled):
+		return StatusCanceled, true
+	case ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return StatusRunning, false
+	case err != nil:
+		return StatusFailed, true
+	}
+	return StatusDone, true
 }
 
 // safeExecute는 Executor가 panic해도 서버가 죽지 않게 실패로 바꾼다.
