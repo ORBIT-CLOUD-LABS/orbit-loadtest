@@ -53,6 +53,8 @@ func (g *fakeGrafana) Create(_ context.Context, text string, tags []string, star
 	return fmt.Sprint(len(g.texts)), nil
 }
 
+func (g *fakeGrafana) Update(context.Context, string, string, time.Time) error { return nil }
+
 func oneModelScenario() scenario.Scenario {
 	s := scenario.New()
 	s.Title = "runserver"
