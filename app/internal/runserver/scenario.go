@@ -42,6 +42,8 @@ type ScenarioDeps struct {
 	Save func(scenario.State) error
 	// Log는 실행 기록이 한 줄 붙을 때마다 불린다(scenario.Deps.Log). nil이면 부르지 않는다.
 	Log func(scenario.LogEntry)
+	// Alert는 실행기가 사람을 부를 일(scenario.Deps.Alert)이다. ScenarioExecutor는 작업마다 Reports.Notify로 채운다.
+	Alert func(text string)
 	// Fault는 시나리오 장애를 넣는다(scenario.Deps.Fault). nil이면 장애가 있는 시나리오는 시작하지 않는다.
 	// ScenarioExecutor는 작업마다 ScenarioFaults로 채운다.
 	Fault func(ctx context.Context, f faults.InfraFault, owner string) error
@@ -94,6 +96,7 @@ func NewScenarioRunner(d ScenarioDeps, saved scenario.State) *scenario.Runner {
 		Emit:     d.Emit,
 		Save:     d.Save,
 		Log:      d.Log,
+		Alert:    d.Alert,
 		Fault:    d.Fault,
 	}
 	if d.Grafana != nil {

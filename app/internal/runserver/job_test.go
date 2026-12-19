@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -306,6 +307,42 @@ func TestScenarioJobResumeWithoutStateFails(t *testing.T) {
 	assert.Contains(t, got.Error, "이어 갈 수 없습니다")
 	n, _ := o.counts()
 	assert.Zero(t, n)
+}
+
+// alertExec는 실행기 알림 두 개를 보낸다. 첫 알림은 보내기가 실패한다.
+type alertExec struct {
+	notify func(context.Context, string) error
+}
+
+func (a alertExec) Execute(_ context.Context, run *runqueue.Run) error {
+	alert := jobAlert(run, a.notify)
+	alert("io 현황을 10분 0초 동안 못 읽음")
+	alert("둘째")
+	return nil
+}
+
+// 실행기 알림은 작업 번호를 붙여 따로 보내고, 보내지 못하면 작업 기록에 남긴다(#186).
+func TestJobAlertSendsWithJobIDAndLogsFailure(t *testing.T) {
+	sent := &notices{}
+	notify := func(ctx context.Context, text string) error {
+		if text == "작업 1 · io 현황을 10분 0초 동안 못 읽음" {
+			return errors.New("webhook 404")
+		}
+		return sent.send(ctx, text)
+	}
+	q, err := runqueue.Open(t.TempDir(), alertExec{notify})
+	require.NoError(t, err)
+	stop := runQueue(q)
+	defer stop()
+
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(sent.all()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"작업 1 · 둘째"}, sent.all())
+	require.Eventually(t, func() bool {
+		log, _ := q.Log(j.ID)
+		return strings.Contains(string(log), "알림 보내기 실패 · webhook 404")
+	}, 5*time.Second, 10*time.Millisecond)
 }
 
 // blockExec는 시작했다고 알린 뒤 서버가 꺼질 때까지 기다린다.

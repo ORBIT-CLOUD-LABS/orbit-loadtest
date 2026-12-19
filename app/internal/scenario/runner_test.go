@@ -362,6 +362,80 @@ func TestRunnerLogsSlowAndFailedSnapshot(t *testing.T) {
 	assert.Equal(t, 1, count("io 현황 읽기 1분 10초 걸림"))
 }
 
+// io 현황을 10분 넘게 못 읽으면 자동 일시 중지가 판단하지 못하므로, 한 번 알리고 일시 중지한다(#186).
+// 읽기가 틱 제한 시간을 다 써 끊긴 틱에서는 TickSchedule이 맡는다.
+func TestRunnerPausesWhenSnapshotBlind(t *testing.T) {
+	e := newEnv(t)
+	var alerts []string
+	e.runner.deps.Alert = func(text string) { alerts = append(alerts, text) }
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", testScenario()))
+	e.runner.Tick(ctx)
+	require.Equal(t, PhaseRunning, e.runner.State().Phases[0].Status)
+	e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+		e.now = e.now.Add(2 * time.Minute)
+		return fleet.Snapshot{}, errors.New("local: signal: killed")
+	}
+	cut, cancel := context.WithCancel(ctx)
+	cancel() // 틱 제한 시간을 다 쓴 읽기
+
+	for range 4 {
+		e.runner.Tick(cut)
+		e.runner.TickSchedule(ctx)
+	}
+	assert.Empty(t, alerts, "8분은 아직 기다린다")
+	assert.False(t, e.runner.State().Paused)
+
+	e.runner.Tick(cut)
+	e.runner.TickSchedule(ctx)
+	st := e.runner.State()
+	require.True(t, st.Paused)
+	require.NotNil(t, st.Pause)
+	assert.True(t, st.Pause.Auto)
+	assert.Contains(t, st.Pause.Reason, "io 현황을 10분 0초 동안 못 읽음")
+	assert.Equal(t, []string{"자동 일시 중지 · io 현황을 10분 0초 동안 못 읽음 · 자동 일시 중지를 판단하지 못함"}, alerts)
+	assert.Equal(t, 1, logCount(st, "자동 일시 중지 · io 현황을"))
+	require.NotEmpty(t, st.Phases[0].Campaigns)
+	for _, c := range st.Phases[0].Campaigns {
+		assert.Equal(t, ota.StatusPaused, e.ota.status[c.ID])
+	}
+
+	e.runner.Tick(cut)
+	e.runner.TickSchedule(ctx)
+	assert.Len(t, alerts, 1, "실패가 이어져도 한 번만 알린다")
+}
+
+// 자동 일시 중지 기준이 없는 시나리오는 멈추지 않고 알리기만 한다. 다시 읽히면 다음 실패 때 다시 센다.
+func TestRunnerAlertsBlindWithoutAutoPause(t *testing.T) {
+	e := newEnv(t)
+	var alerts []string
+	e.runner.deps.Alert = func(text string) { alerts = append(alerts, text) }
+	ctx := context.Background()
+	s := testScenario()
+	s.AutoPause = AutoPause{}
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", s))
+	var fail error
+	e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+		e.now = e.now.Add(2 * time.Minute)
+		return e.snap, fail
+	}
+
+	fail = errors.New("local: signal: killed")
+	for range 6 {
+		e.runner.Tick(ctx)
+	}
+	assert.Equal(t, []string{"io 현황을 10분 0초 동안 못 읽음 · 자동 일시 중지를 판단하지 못함"}, alerts)
+	assert.False(t, e.runner.State().Paused)
+
+	fail = nil
+	e.runner.Tick(ctx)
+	fail = errors.New("local: signal: killed")
+	for range 6 {
+		e.runner.Tick(ctx)
+	}
+	assert.Len(t, alerts, 2, "다시 읽힌 뒤의 실패는 새로 센다")
+}
+
 // io 현황을 읽는 동안에도 상태 읽기·중단이 기다리지 않고, 읽는 사이 중단한 실행에는 읽은 현황을 쓰지 않는다.
 func TestRunnerReadsSnapshotOutsideLock(t *testing.T) {
 	e := newEnv(t)

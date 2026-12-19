@@ -41,6 +41,9 @@ type Deps struct {
 	// Log는 실행 기록이 한 줄 붙을 때마다 불린다. State.Log는 최근 200줄만 남으므로 전부 남기려면
 	// 여기서 받는다. 실행기 잠금 안에서 부르므로 실행기를 다시 부르지 않는다. nil이면 부르지 않는다.
 	Log func(LogEntry)
+	// Alert는 사람이 봐야 할 일(io 현황을 오래 못 읽음)을 알린다. 실행 기록에도 같은 글이 남는다.
+	// 실행기 잠금 안에서 부르므로 보내기(Discord 등)는 따로 돌리고 바로 돌아온다. nil이면 부르지 않는다.
+	Alert func(text string)
 	// Fault는 시나리오 장애 하나를 넣는다. 넣으면(또는 거부되면) 돌아오고, 길이가 지나면 되돌리는 것은 넣은 쪽이
 	// 맡는다(실행 서버는 faultrun, 앱 직접 실행은 앱). 앞 장애가 끝나지 않았으면 오류를 돌려준다. owner는 기록에
 	// 남길 넣은 쪽이다. nil이면 장애가 있는 시나리오를 시작하지 않는다.
@@ -65,6 +68,11 @@ const minReports = 20
 
 // rateWindow는 1분당 업데이트 대수를 셀 때 보는 기간이다.
 const rateWindow = 3 * time.Minute
+
+// blindLimit은 io 현황을 이만큼 넘게 새로 읽지 못하면 자동 일시 중지가 판단하지 못하는 상태로 보는 기준이다.
+// 실행 기록·알림(Deps.Alert)에 남기고, 자동 일시 중지 기준을 정한 시나리오면 일시 중지한다(#186).
+// 틱 제한 시간(실행 서버 2분)에 끊기는 읽기 다섯 번쯤이다.
+const blindLimit = 10 * time.Minute
 
 // slowSnapshot은 io 현황 읽기가 이만큼 넘게 걸리면 실패하지 않았어도 실행 기록에 남기는 기준이다.
 // 묶음 시작을 늦었다고 보는 기준(lateLimit)과 같아, 기록만 보고 늦어진 틱을 찾을 수 있다.
@@ -227,6 +235,10 @@ type Runner struct {
 	faults sync.WaitGroup
 	// snapFails는 io 현황 읽기가 잇따라 실패한 횟수다. 실패가 이어질 때 틱마다 기록이 쌓이지 않게 센다.
 	snapFails int
+	// blindSince는 잇따른 실패 가운데 첫 읽기를 시작한 때다. 읽기가 되면 비운다.
+	blindSince time.Time
+	// blindNoticed는 이번 실패 동안 blindLimit을 넘겨 알렸는지다. 한 번만 알린다.
+	blindNoticed bool
 	// logged는 지금까지 붙인 실행 기록 줄 수다. State.Log는 최근 200줄만 남아 길이로는 새 기록을 알 수 없어 따로 센다.
 	logged int
 }
@@ -293,7 +305,7 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
-	r.snapFails = 0
+	r.snapFails, r.blindSince, r.blindNoticed = 0, time.Time{}, false
 	r.logf("시나리오 시작 · %s", s.Title)
 	var err error
 	if s.Kind == KindSteady {
@@ -458,6 +470,9 @@ func (r *Runner) Tick(ctx context.Context) {
 	if err != nil {
 		r.st.Error = "io 현황 읽기 실패: " + err.Error()
 		r.snapFails++
+		if r.snapFails == 1 {
+			r.blindSince = began
+		}
 		if r.snapFails == 1 || took > slowSnapshot {
 			r.logf("io 현황 읽기 실패 · %s 걸림 · %s", dur(took), err)
 		}
@@ -474,7 +489,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	case took > slowSnapshot:
 		r.logf("io 현황 읽기 %s 걸림", dur(took))
 	}
-	r.snapFails = 0
+	r.snapFails, r.blindSince, r.blindNoticed = 0, time.Time{}, false
 	r.st.Error = ""
 	now := r.deps.Now()
 	if r.st.Steady != nil {
@@ -501,13 +516,41 @@ func (r *Runner) TickSchedule(ctx context.Context) {
 	}
 }
 
-// schedule은 시각만으로 정해지는 일이다: 일정 부하의 구간·구간 핀·다음 묶음 시작(advanceSteady)과 시나리오 장애.
-// 단계별 배포의 다음 단계 시작은 앞 단계 진행에 달려 있어 Tick에서만 한다. r.mu를 잡고 부른다.
+// schedule은 시각만으로 정해지는 일이다: 현황을 오래 못 읽었을 때 알리기(checkBlind), 일정 부하의 구간·구간 핀·
+// 다음 묶음 시작(advanceSteady)과 시나리오 장애. 단계별 배포의 다음 단계 시작은 앞 단계 진행에 달려 있어
+// Tick에서만 한다. r.mu를 잡고 부른다.
 func (r *Runner) schedule(ctx context.Context, now time.Time) {
+	r.checkBlind(ctx, now)
 	if r.st.Steady != nil {
 		r.advanceSteady(ctx, now, false)
 	}
 	r.injectFaults(ctx, now)
+}
+
+// checkBlind는 io 현황 읽기가 blindLimit 넘게 실패하고 있으면 한 번 실행 기록·알림에 남긴다. 자동 일시 중지는
+// 새로 읽은 현황으로만 판단하므로 그동안 멈추지 못한다. 자동 일시 중지 기준을 정한 시나리오면 일시 중지한다.
+// 읽기가 틱 제한 시간을 다 써 끊긴 틱에서도 캠페인을 멈출 수 있게, Tick이 아닌 TickSchedule 쪽(schedule)에서 본다.
+// r.mu를 잡고 부른다.
+func (r *Runner) checkBlind(ctx context.Context, now time.Time) {
+	if r.blindSince.IsZero() || r.blindNoticed || now.Sub(r.blindSince) < blindLimit {
+		return
+	}
+	r.blindNoticed = true
+	text := fmt.Sprintf("io 현황을 %s 동안 못 읽음 · 자동 일시 중지를 판단하지 못함", dur(now.Sub(r.blindSince)))
+	if !r.st.Paused && r.st.Scenario.AutoPause.enabled() {
+		if err := r.setRunning(ctx, ota.StatusPaused); err != nil {
+			r.st.Error = "자동 일시 중지 실패: " + err.Error()
+			text += " · 자동 일시 중지 실패: " + err.Error()
+		} else {
+			r.st.Paused = true
+			r.st.Pause = &PauseInfo{Reason: text, Auto: true, At: now}
+			text = "자동 일시 중지 · " + text
+		}
+	}
+	r.logf("%s", text)
+	if r.deps.Alert != nil {
+		r.deps.Alert(text)
+	}
 }
 
 // tickPhases는 단계별 배포의 진행을 세고, 손 작업 알림·핀·자동 일시 중지·다음 단계 시작을 처리한다. r.mu를 잡고 부른다.
