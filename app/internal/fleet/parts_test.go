@@ -75,11 +75,18 @@ func TestReadStatusRemovesReaderWhenCut(t *testing.T) {
 	assert.False(t, r.ctxDone[1], "끊긴 ctx가 아닌 따로 둔 제한 시간으로 지운다")
 }
 
-func TestReadStatusWithoutReaderSkipsCleanup(t *testing.T) {
+func TestReadStatusSkipsCleanupWhenNothingLeft(t *testing.T) {
+	cut, cancel := context.WithCancel(context.Background())
+	cancel()
 	r := &cutRunner{}
-	_, err := ReadStatus(context.Background(), r, "docker:29-cli", []string{PartVehicles, PartIO})
+	_, err := ReadStatus(cut, r, "docker:29-cli", []string{PartVehicles, PartIO})
 	require.Error(t, err)
 	assert.Len(t, r.scripts, 1, "보조 컨테이너를 띄우지 않는 조각이면 지울 것이 없다")
+
+	r = &cutRunner{}
+	_, err = ReadStatus(context.Background(), r, "docker:29-cli", AllParts)
+	require.Error(t, err)
+	assert.Len(t, r.scripts, 1, "끊기지 않은 실패는 docker run이 끝났거나 시작하지 않아 남은 컨테이너가 없다")
 }
 
 func TestReadStatusUsesNewIDEachRead(t *testing.T) {

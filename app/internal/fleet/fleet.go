@@ -335,9 +335,9 @@ const statusReaderCleanup = 30 * time.Second
 // 읽기마다 ID를 새로 만들어, 동시에 도는 다른 읽기(앱, GET /v1/fleet)의 컨테이너는 건드리지 않는다.
 func ReadStatus(ctx context.Context, r remote.Runner, dockerCLI string, parts []string) (string, error) {
 	id := rand.Text()
-	script := StatusPartsScript(dockerCLI, parts, id)
-	out, err := r.Run(ctx, script)
-	if err != nil && strings.Contains(script, LabelStatusRead) {
+	out, err := r.Run(ctx, StatusPartsScript(dockerCLI, parts, id))
+	// ctx가 끝나지 않은 실패(스크립트가 0이 아닌 값으로 끝남, 접속 실패)는 docker run이 끝까지 돌았거나 시작하지 않아 남은 컨테이너가 없다.
+	if err != nil && ctx.Err() != nil && usesStatusReader(parts) {
 		// 끊긴 ctx로는 지우지 못하므로 따로 짧은 제한 시간을 둔다.
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusReaderCleanup)
 		defer cancel()
