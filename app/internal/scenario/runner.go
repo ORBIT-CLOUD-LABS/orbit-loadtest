@@ -222,6 +222,8 @@ type Runner struct {
 	faults sync.WaitGroup
 	// snapFails는 io 현황 읽기가 잇따라 실패한 횟수다. 실패가 이어질 때 틱마다 기록이 쌓이지 않게 센다.
 	snapFails int
+	// logged는 지금까지 붙인 실행 기록 줄 수다. State.Log는 최근 200줄만 남아 길이로는 새 기록을 알 수 없어 따로 센다.
+	logged int
 }
 
 // NewRunner는 저장해 둔 상태(없으면 빈 상태)로 실행기를 만든다.
@@ -249,6 +251,7 @@ func (r *Runner) copyState() State {
 func (r *Runner) logf(format string, a ...any) {
 	e := LogEntry{At: r.deps.Now(), Text: fmt.Sprintf(format, a...)}
 	r.st.Log = append(r.st.Log, e)
+	r.logged++
 	if r.deps.Log != nil {
 		r.deps.Log(e)
 	}
@@ -453,8 +456,8 @@ func (r *Runner) Tick(ctx context.Context) {
 		if r.snapFails == 1 || took > slowSnapshot {
 			r.logf("io 현황 읽기 실패 · %s 걸림 · %s", dur(took), err)
 		}
-		// 장애는 io 현황과 관계없이 정한 때에 넣는다. 읽기 실패가 이어져 2분 넘게 밀리면 건너뛰게 되기 때문이다.
-		r.injectFaults(ctx, r.deps.Now())
+		// 묶음 시작·장애는 io 현황과 관계없이 정한 때에 한다. 읽기 실패가 이어지면 늦거나 건너뛰게 되기 때문이다.
+		r.schedule(ctx, r.deps.Now())
 		return
 	}
 	switch {
@@ -470,6 +473,31 @@ func (r *Runner) Tick(ctx context.Context) {
 		r.tickSteady(ctx, snap, now)
 	} else {
 		r.tickPhases(ctx, snap, now)
+	}
+	r.injectFaults(ctx, now)
+}
+
+// TickSchedule은 io 현황을 읽지 않고 시각만으로 정해지는 일(schedule)을 한다. io가 바빠 Tick이 틱 주기보다
+// 오래 걸려도 캠페인 시작·장애가 정한 때에 일어나게 Tick과 따로 주기적으로 부른다(Run).
+// 실행 기록이 붙었을 때만(무언가 했을 때만) 상태를 알린다.
+func (r *Runner) TickSchedule(ctx context.Context) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.st.Running {
+		return
+	}
+	before := r.logged
+	r.schedule(ctx, r.deps.Now())
+	if r.logged != before {
+		r.publish()
+	}
+}
+
+// schedule은 시각만으로 정해지는 일이다: 일정 부하의 구간·구간 핀·다음 묶음 시작(advanceSteady)과 시나리오 장애.
+// 단계별 배포의 다음 단계 시작은 앞 단계 진행에 달려 있어 Tick에서만 한다. r.mu를 잡고 부른다.
+func (r *Runner) schedule(ctx context.Context, now time.Time) {
+	if r.st.Steady != nil {
+		r.advanceSteady(ctx, now)
 	}
 	r.injectFaults(ctx, now)
 }
