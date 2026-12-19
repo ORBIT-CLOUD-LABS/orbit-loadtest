@@ -1,0 +1,23 @@
+# io 의 /etc/systemd/system/orbit-data-fstrim.service 로 deploy/io/install.sh 가 설치한다 (#189).
+# 차량 볼륨 SSD(/data, docker·containerd 데이터)를 TRIM한다. orbit-data-fstrim.timer 가 1시간마다 실행한다.
+# 회차마다 수백 GB를 쓰고 지우므로 기본 fstrim.timer(주 1회)로는 며칠 안에 미리 지운 블록이 바닥나 쓰기가 느려진다.
+# 기본 fstrim.timer 는 그대로 둔다(다른 파일시스템도 주 1회 TRIM한다).
+[Unit]
+Description=orbit 차량 볼륨 SSD(/data) TRIM
+Documentation=man:fstrim(8)
+# /data 를 따로 마운트하지 않은 io 에서는 돌지 않는다(그때는 / 를 기본 fstrim.timer 가 맡는다)
+ConditionPathIsMountPoint=/data
+
+[Service]
+Type=oneshot
+# --verbose: 잘라 낸 양을 journal 에 남긴다(install.sh status 가 마지막 줄을 보인다)
+ExecStart=/sbin/fstrim --verbose /data
+# 기본 fstrim.service 와 같은 정도로 막는다. TRIM ioctl 에 CAP_SYS_ADMIN 이 필요해 root 로 돈다.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes

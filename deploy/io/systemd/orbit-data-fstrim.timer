@@ -1,0 +1,15 @@
+# io 의 /etc/systemd/system/orbit-data-fstrim.timer 로 deploy/io/install.sh 가 설치한다 (#189).
+# 간격 1시간: 시험 중 24시간 960GB(시간당 약 40GB)를 썼다. 250GB SSD 가 미리 지운 블록을 다 쓰기 전에
+# 지운 자리를 알려 주고, 한 번에 잘라 낼 양을 작게 해 TRIM 이 다른 I/O 를 막는 시간을 줄인다.
+# 매시 정각에 돌아 Grafana 에서 쓰기 지연과 TRIM 시각을 맞춰 보기 쉽다.
+[Unit]
+Description=orbit 차량 볼륨 SSD(/data)를 1시간마다 TRIM
+
+[Timer]
+OnCalendar=hourly
+AccuracySec=1min
+# io 가 꺼져 있어 놓친 실행은 켜진 뒤 한 번 돈다
+Persistent=true
+
+[Install]
+WantedBy=timers.target
