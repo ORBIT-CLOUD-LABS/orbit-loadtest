@@ -195,23 +195,24 @@ func TestRunScriptInstallDelay(t *testing.T) {
 
 func TestScriptsAreValidShell(t *testing.T) {
 	for name, s := range map[string]string{
-		"status":  StatusScript("docker:29-cli"),
-		"timer":   TimerScript("1207-1-LoadTest", 600, "docker:29-cli"),
-		"stop":    StopBatchScript("1207-1-LoadTest"),
-		"start":   StartBatchScript("1207-1-LoadTest"),
-		"delete":  DeleteBatchScript("1207-1-LoadTest"),
-		"timerrm": DeleteTimerScript("1207-1-LoadTest"),
-		"vstop":   VehiclesScript("stop", []string{"a", "b"}),
-		"vdelete": VehiclesScript("delete", []string{"a"}),
-		"logs":    LogsFollowScript("a", 200),
-		"blog":    BatchLogScript("1207-1-LoadTest", `"level":"(warn|error)"`, "30m"),
-		"network": CreateNetworkScript(3),
+		"status":   StatusPartsScript("docker:29-cli", AllParts, "r1"),
+		"readerrm": removeStatusReaderScript("r1"),
+		"timer":    TimerScript("1207-1-LoadTest", 600, "docker:29-cli"),
+		"stop":     StopBatchScript("1207-1-LoadTest"),
+		"start":    StartBatchScript("1207-1-LoadTest"),
+		"delete":   DeleteBatchScript("1207-1-LoadTest"),
+		"timerrm":  DeleteTimerScript("1207-1-LoadTest"),
+		"vstop":    VehiclesScript("stop", []string{"a", "b"}),
+		"vdelete":  VehiclesScript("delete", []string{"a"}),
+		"logs":     LogsFollowScript("a", 200),
+		"blog":     BatchLogScript("1207-1-LoadTest", `"level":"(warn|error)"`, "30m"),
+		"network":  CreateNetworkScript(3),
 	} {
 		t.Run(name, func(t *testing.T) { shellSyntaxOK(t, s) })
 	}
 	assert.Empty(t, VehiclesScript("explode", []string{"a"}))
 	// sh에서 따옴표 없는 #은 주석이라 구획 표시가 사라진다.
-	assert.Contains(t, StatusScript("x"), "echo '#containers'")
+	assert.Contains(t, StatusPartsScript("x", AllParts, "r1"), "echo '#containers'")
 }
 
 func shellSyntaxOK(t *testing.T, script string) {

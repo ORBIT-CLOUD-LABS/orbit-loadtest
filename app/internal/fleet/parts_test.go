@@ -1,6 +1,9 @@
 package fleet
 
 import (
+	"context"
+	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -9,13 +12,67 @@ import (
 )
 
 func TestStatusPartsScriptReadsOnlyRequestedParts(t *testing.T) {
-	s := StatusPartsScript("docker:29-cli", []string{PartIO, PartVehicles})
+	s := StatusPartsScript("docker:29-cli", []string{PartIO, PartVehicles}, "r1")
 	assert.Contains(t, s, sectionContainers)
 	assert.Contains(t, s, sectionHost)
 	assert.Contains(t, s, sectionRefresh)
 	assert.NotContains(t, s, sectionStates, "상태 파일 보조 컨테이너는 states 조각에서만 띄운다")
 	assert.NotContains(t, s, "docker run")
 	assert.NotContains(t, s, sectionScenario)
+}
+
+// cutRunner는 첫 실행(현황 읽기)을 실패시키고, 실행마다 스크립트와 그때 ctx가 끝났는지를 남긴다.
+type cutRunner struct {
+	scripts []string
+	ctxDone []bool
+}
+
+func (c *cutRunner) Run(ctx context.Context, script string) (string, error) {
+	c.scripts = append(c.scripts, script)
+	c.ctxDone = append(c.ctxDone, ctx.Err() != nil)
+	if len(c.scripts) == 1 {
+		return "#containers\n", errors.New("local: signal: killed")
+	}
+	return "", nil
+}
+
+func (c *cutRunner) Stream(context.Context, string, func(string)) error { return nil }
+
+var statusReadLabel = regexp.MustCompile(regexp.QuoteMeta(LabelStatusRead) + `=([A-Z0-9]+)`)
+
+// 현황 읽기가 틱 제한 시간에 끊기면 그 읽기가 띄운 상태 파일 보조 컨테이너를 지운다(#186).
+func TestReadStatusRemovesReaderWhenCut(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // 틱 제한 시간이 지나 끊긴 읽기
+	r := &cutRunner{}
+
+	_, err := ReadStatus(ctx, r, "docker:29-cli", AllParts)
+
+	require.Error(t, err)
+	require.Len(t, r.scripts, 2, "읽기 뒤 보조 컨테이너 지우기를 부른다")
+	read := statusReadLabel.FindStringSubmatch(r.scripts[0])
+	require.NotNil(t, read, "보조 컨테이너에 읽기 ID 라벨을 붙인다")
+	assert.Contains(t, r.scripts[1], "docker rm -f")
+	assert.Equal(t, read, statusReadLabel.FindStringSubmatch(r.scripts[1]), "이 읽기의 컨테이너만 지운다")
+	assert.False(t, r.ctxDone[1], "끊긴 ctx가 아닌 따로 둔 제한 시간으로 지운다")
+}
+
+func TestReadStatusWithoutReaderSkipsCleanup(t *testing.T) {
+	r := &cutRunner{}
+	_, err := ReadStatus(context.Background(), r, "docker:29-cli", []string{PartVehicles, PartIO})
+	require.Error(t, err)
+	assert.Len(t, r.scripts, 1, "보조 컨테이너를 띄우지 않는 조각이면 지울 것이 없다")
+}
+
+func TestReadStatusUsesNewIDEachRead(t *testing.T) {
+	r := &fakeRunner{}
+	_, err := ReadStatus(context.Background(), r, "docker:29-cli", AllParts)
+	require.NoError(t, err)
+	_, err = ReadStatus(context.Background(), r, "docker:29-cli", AllParts)
+	require.NoError(t, err)
+
+	require.Len(t, r.scripts, 2, "성공한 읽기는 지우기를 부르지 않는다")
+	assert.NotEqual(t, statusReadLabel.FindString(r.scripts[0]), statusReadLabel.FindString(r.scripts[1]))
 }
 
 func TestSectionsCacheKeepsUnreadParts(t *testing.T) {

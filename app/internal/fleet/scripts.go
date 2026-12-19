@@ -21,6 +21,9 @@ const (
 	LabelHWVersion  = "orbit.loadtest.hw"
 	LabelRegion     = "orbit.loadtest.region"
 	LabelFactory    = "orbit.loadtest.factory"
+	// LabelStatusRead는 현황 읽기가 띄우는 상태 파일 보조 컨테이너에 붙는다. 값은 읽기마다 다른 ID라,
+	// 끊긴 읽기의 컨테이너만 골라 지운다(ReadStatus). 차량 라벨(LabelApp)이 아니라 차량으로 세지 않는다.
+	LabelStatusRead = "orbit.loadtest.status-read"
 	VolumePrefix    = "orbit-lt-"
 	TimerPrefix     = "orbit-lt-timer-"
 	NetworkPrefix   = "fleet-"
@@ -367,12 +370,10 @@ var PartSections = map[string][]string{
 	PartIO:       {sectionClients, sectionRefresh, sectionHost},
 }
 
-// StatusScript는 현황 전체를 한 번에 읽는다.
-func StatusScript(dockerCLI string) string { return StatusPartsScript(dockerCLI, AllParts) }
-
 // StatusPartsScript는 parts에 든 조각만 읽는다. 상태 파일은 볼륨 폴더를 읽기 전용으로
 // 붙인 보조 컨테이너 하나로 모아 읽는다. 차량마다 docker cp를 부르면 1,000대에 수십 초가 걸린다.
-func StatusPartsScript(dockerCLI string, parts []string) string {
+// 보조 컨테이너에는 LabelStatusRead=readID를 붙인다. 보통 ReadStatus로 부른다.
+func StatusPartsScript(dockerCLI string, parts []string, readID string) string {
 	want := map[string]bool{}
 	for _, p := range parts {
 		want[p] = true
@@ -380,13 +381,18 @@ func StatusPartsScript(dockerCLI string, parts []string) string {
 	lines := []string{`root=$(docker info -f '{{.DockerRootDir}}')`}
 	for _, p := range AllParts {
 		if want[p] {
-			lines = append(lines, partLines(p, dockerCLI)...)
+			lines = append(lines, partLines(p, dockerCLI, readID)...)
 		}
 	}
 	return strings.Join(append(lines, ""), "\n")
 }
 
-func partLines(part, dockerCLI string) []string {
+// removeStatusReaderScript는 readID 읽기가 띄운 상태 파일 보조 컨테이너를 지운다.
+func removeStatusReaderScript(readID string) string {
+	return fmt.Sprintf("docker ps -aq --filter %s | xargs -r docker rm -f >/dev/null\n", remote.Quote("label="+LabelStatusRead+"="+readID))
+}
+
+func partLines(part, dockerCLI, readID string) []string {
 	q := remote.Quote
 	switch part {
 	case PartVehicles:
@@ -402,7 +408,7 @@ func partLines(part, dockerCLI string) []string {
 			"echo '" + sectionRestarts + "'",
 			fmt.Sprintf(`docker ps -aq --filter %s --filter %s | xargs -r docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.StartedAt}}'`, q("label="+LabelApp+"=1"), q("label="+LabelBatch)),
 			"echo '" + sectionStates + "'",
-			fmt.Sprintf(`docker run --rm -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(dockerCLI), q(readStates)),
+			fmt.Sprintf(`docker run --rm --label %s -v "$root/volumes:/v:ro" --entrypoint sh %s -c %s`, q(LabelStatusRead+"="+readID), q(dockerCLI), q(readStates)),
 			"echo '" + sectionTargets + "'",
 			// 묶음마다 띄우기 값(spec 라벨) 하나만 찍는다. 목표 대수(count)를 읽어 히트맵 칸 수로 쓴다.
 			fmt.Sprintf(`docker ps -a --filter %s --format '{{.Label "%s"}}\t{{.Label "%s"}}' | awk -F '\t' '$1 != "" && !seen[$1]++'`,
