@@ -3,6 +3,7 @@ package scenario
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -324,13 +325,78 @@ func TestLoadDefaultsPhaseTimeout(t *testing.T) {
 	assert.Equal(t, DefaultPhaseTimeoutMinutes, s.PhaseTimeoutMinutes)
 }
 
-func logHas(st State, text string) bool {
+// io 현황 읽기가 실패하거나 1분 넘게 걸리면 실행 기록에 남겨, 늦어진 틱을 기록만 보고 찾을 수 있다.
+// 잇따른 빠른 실패는 처음 한 번만 남긴다.
+func TestRunnerLogsSlowAndFailedSnapshot(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", testScenario()))
+	var took time.Duration
+	var fail error
+	e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+		e.now = e.now.Add(took)
+		return e.snap, fail
+	}
+	count := func(text string) int { return logCount(e.runner.State(), text) }
+
+	took = 20 * time.Second
+	e.runner.Tick(ctx)
+	assert.Zero(t, count("io 현황 읽기"), "1분 안에 읽으면 남기지 않는다")
+
+	took, fail = time.Second, errors.New("connection refused")
+	e.runner.Tick(ctx)
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 실패 · 1초 걸림 · connection refused"), "빠른 실패가 이어지면 처음만 남긴다")
+
+	took, fail = 2*time.Minute, context.DeadlineExceeded
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 실패 · 2분 0초 걸림 · context deadline exceeded"), "1분 넘게 걸린 실패는 남긴다")
+	assert.Contains(t, e.runner.State().Error, "io 현황 읽기 실패")
+
+	took, fail = 70*time.Second, nil
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 다시 됨 · 3번 실패 뒤 · 1분 10초 걸림"))
+	assert.Empty(t, e.runner.State().Error)
+
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 1분 10초 걸림"))
+}
+
+// io 현황을 읽는 동안에도 상태 읽기·중단이 기다리지 않고, 읽는 사이 중단한 실행에는 읽은 현황을 쓰지 않는다.
+func TestRunnerReadsSnapshotOutsideLock(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", testScenario()))
+	e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+		done := make(chan error, 1)
+		go func() { done <- e.runner.Stop(ctx) }()
+		select {
+		case err := <-done:
+			assert.NoError(t, err)
+		case <-time.After(5 * time.Second):
+			t.Error("현황을 읽는 동안 중단이 막혔다")
+		}
+		return e.snap, nil
+	}
+	e.upgrade(10, "1.1.0")
+	e.runner.Tick(ctx)
+	st := e.runner.State()
+	assert.False(t, st.Running)
+	assert.False(t, st.Finished, "중단한 실행을 읽은 현황으로 완료로 바꾸지 않는다")
+	assert.Zero(t, st.Phases[0].Done)
+}
+
+func logHas(st State, text string) bool { return logCount(st, text) > 0 }
+
+// logCount는 실행 기록 가운데 text가 든 줄 수다.
+func logCount(st State, text string) int {
+	n := 0
 	for _, l := range st.Log {
 		if strings.Contains(l.Text, text) {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 func TestRunnerAutoPauseAndStop(t *testing.T) {

@@ -65,20 +65,7 @@ func (a *App) startScenarioRunner() {
 		},
 		Fault: a.scenarioFault,
 	}, saved)
-	go func() {
-		t := time.NewTicker(scenarioTick)
-		defer t.Stop()
-		for {
-			select {
-			case <-a.ctx.Done():
-				return
-			case <-t.C:
-				ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
-				a.scenario.Tick(ctx)
-				cancel()
-			}
-		}
-	}()
+	go a.scenario.Run(a.ctx, scenarioTick, 2*time.Minute)
 }
 
 // freshSnapshot은 최근 현황을 쓰고, 오래됐으면 io에서 다시 읽는다.

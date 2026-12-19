@@ -141,7 +141,7 @@ func (r *Runner) launchSteady(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// tickSteady는 일정 부하의 진행을 세고, 구간 핀·자동 일시 중지·다음 묶음 시작을 처리한다. r.mu를 잡고 부른다.
+// tickSteady는 일정 부하의 진행을 세고, 정한 때가 된 일(advanceSteady)을 한다. r.mu를 잡고 부른다.
 func (r *Runner) tickSteady(ctx context.Context, snap fleet.Snapshot, now time.Time) {
 	s, st := r.st.Scenario, r.st.Steady
 	vs := vehiclesOf(s, snap)
@@ -149,6 +149,15 @@ func (r *Runner) tickSteady(ctx context.Context, snap fleet.Snapshot, now time.T
 	st.Total, st.Off, st.Updating = len(on), len(vs)-len(on), CountUpdating(on)
 	st.ByModel = steadyByModel(s, st, on)
 	r.watch(snap, vs, now, -1)
+	r.advanceSteady(ctx, now, true)
+}
+
+// advanceSteady는 일정 부하에서 시각으로 정해지는 일(구간 바꾸기·구간 핀·끝내기·다음 묶음 시작)을 한다.
+// io 현황을 읽지 않고 마지막으로 읽은 받는 중 대수를 쓰므로, 현황 읽기가 늦거나 실패해도 정한 때에 한다.
+// 자동 일시 중지는 이번에 읽은 현황(fresh)이 있을 때만 본다. 지난 값으로 보면 다시 시작한 직전 현황으로
+// 바로 다시 멈추기 때문이다. r.mu를 잡고 부른다.
+func (r *Runner) advanceSteady(ctx context.Context, now time.Time, fresh bool) {
+	s, st := r.st.Scenario, r.st.Steady
 	if r.st.Paused {
 		return
 	}
@@ -169,7 +178,7 @@ func (r *Runner) tickSteady(ctx context.Context, snap fleet.Snapshot, now time.T
 		r.logf("일정 부하 완료 · 캠페인 %d개 · 받는 중이던 %d대 남기고 캠페인 끔 · %s", st.Launches, st.Updating, dur(now.Sub(r.st.StartedAt)))
 		return
 	}
-	r.autoPause(ctx, now, true)
+	r.autoPause(ctx, now, fresh)
 	if r.st.Paused || st.NextAt.IsZero() {
 		return
 	}

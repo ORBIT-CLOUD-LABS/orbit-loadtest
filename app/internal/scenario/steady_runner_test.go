@@ -3,12 +3,14 @@ package scenario
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
 )
 
@@ -80,6 +82,43 @@ func TestSteadyRunnerLaunchesOnSchedule(t *testing.T) {
 		{"일정 부하 · 유지 시작", t0.Add(2 * time.Minute)}, {"일정 부하 · 유지 끝", t0.Add(6 * time.Minute)},
 		{"일정 부하 · 내리기 시작", t0.Add(6 * time.Minute)}, {"일정 부하 · 내리기 끝", t0.Add(8 * time.Minute)},
 	}, *pins)
+}
+
+// io 현황을 읽지 못해도 묶음 캠페인은 계획한 시각에 시작하고, 구간 핀과 끝내기도 정한 때에 한다.
+// TickSchedule은 현황을 읽지 않고, Tick은 읽기에 실패해도 같은 일을 한다.
+func TestSteadyRunnerLaunchesWithoutSnapshot(t *testing.T) {
+	for name, tick := range map[string]func(*env, context.Context){
+		"TickSchedule": func(e *env, ctx context.Context) { e.runner.TickSchedule(ctx) },
+		"Tick 실패":      func(e *env, ctx context.Context) { e.runner.Tick(ctx) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, s, pins := steadyEnv(t)
+			ctx := context.Background()
+			reads := 0
+			e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+				reads++
+				return fleet.Snapshot{}, errors.New("timeout")
+			}
+			t0 := e.now.Add(time.Minute)
+			require.NoError(t, e.runner.Start(ctx, "s.scenario", s))
+			for end := t0.Add(9 * time.Minute); !e.now.Add(15 * time.Second).After(end); {
+				e.now = e.now.Add(15 * time.Second)
+				tick(e, ctx)
+			}
+			st := e.runner.State()
+			assert.True(t, st.Finished)
+			plan := s.Steady.Plan()
+			require.Len(t, e.ota.reg, len(plan))
+			for i, nc := range e.ota.reg {
+				assert.Equal(t, t0.Add(plan[i]), nc.StartAt, "%d번째 묶음 시작", i+1)
+			}
+			assert.False(t, logHas(st, "늦어 지금부터 다시 셈"))
+			assert.Len(t, *pins, 6)
+			if name == "TickSchedule" {
+				assert.Zero(t, reads, "현황을 읽지 않는다")
+			}
+		})
+	}
 }
 
 // 앱을 닫았다 열면 저장한 상태로 지금 구간에서 이어 간다. 이미 찍은 핀과 등록한 묶음은 다시 하지 않는다.
@@ -173,6 +212,22 @@ func TestSteadyRunnerAutoPauseOnDisk(t *testing.T) {
 	require.NotNil(t, st.Pause)
 	assert.True(t, st.Pause.Auto)
 	assert.Equal(t, ota.StatusPaused, e.ota.status[1])
+}
+
+// 자동 일시 중지 뒤 다시 시작하면, 현황을 새로 읽기 전의 TickSchedule은 지난 현황으로 다시 멈추지 않는다.
+func TestSteadyScheduleDoesNotAutoPauseOnStaleWatch(t *testing.T) {
+	e, s, _ := steadyEnv(t)
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "s.scenario", s))
+	e.snap.Host.DiskUsedBytes = 95
+	e.now = e.now.Add(15 * time.Second)
+	e.runner.Tick(ctx)
+	require.True(t, e.runner.State().Paused)
+
+	require.NoError(t, e.runner.Resume(ctx))
+	e.now = e.now.Add(15 * time.Second)
+	e.runner.TickSchedule(ctx)
+	assert.False(t, e.runner.State().Paused)
 }
 
 func TestSteadyRunnerCountsByModel(t *testing.T) {

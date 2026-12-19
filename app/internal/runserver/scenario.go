@@ -86,20 +86,10 @@ func NewScenarioRunner(d ScenarioDeps, saved scenario.State) *scenario.Runner {
 	return scenario.NewRunner(deps, saved)
 }
 
-// RunScenario는 ctx가 끝날 때까지 every마다 실행기 진행을 읽는다. 실행 중이 아니면 Tick은 아무것도 하지 않는다.
+// RunScenario는 ctx가 끝날 때까지 every마다 실행기 진행을 읽고, 그와 따로 정한 때가 된 일을 한다(scenario.Runner.Run).
+// 실행 중이 아니면 아무것도 하지 않는다.
 func RunScenario(ctx context.Context, r *scenario.Runner, every time.Duration) {
-	t := time.NewTicker(every)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			tctx, cancel := context.WithTimeout(ctx, tickTimeout)
-			r.Tick(tctx)
-			cancel()
-		}
-	}
+	r.Run(ctx, every, tickTimeout)
 }
 
 // PinFunc는 앱 핀과 같은 태그·글로 Grafana에 핀을 남기는 scenario.Deps.Pin이다.
