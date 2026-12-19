@@ -61,6 +61,10 @@ const minReports = 20
 // rateWindow는 1분당 업데이트 대수를 셀 때 보는 기간이다.
 const rateWindow = 3 * time.Minute
 
+// slowSnapshot은 io 현황 읽기가 이만큼 넘게 걸리면 실패하지 않았어도 실행 기록에 남기는 기준이다.
+// 묶음 시작을 늦었다고 보는 기준(lateLimit)과 같아, 기록만 보고 늦어진 틱을 찾을 수 있다.
+const slowSnapshot = time.Minute
+
 // State는 실행 상태다. 앱을 다시 켜도 이어 가도록 파일로 남긴다.
 type State struct {
 	Running   bool         `json:"running"`
@@ -216,6 +220,8 @@ type Runner struct {
 	st   State
 	// faults는 넣고 있는 시나리오 장애다(fault_runner.go).
 	faults sync.WaitGroup
+	// snapFails는 io 현황 읽기가 잇따라 실패한 횟수다. 실패가 이어질 때 틱마다 기록이 쌓이지 않게 센다.
+	snapFails int
 }
 
 // NewRunner는 저장해 둔 상태(없으면 빈 상태)로 실행기를 만든다.
@@ -279,6 +285,7 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
+	r.snapFails = 0
 	r.logf("시나리오 시작 · %s", s.Title)
 	var err error
 	if s.Kind == KindSteady {
@@ -429,13 +436,26 @@ func (r *Runner) Tick(ctx context.Context) {
 		return
 	}
 	defer r.publish()
+	began := r.deps.Now()
 	snap, err := r.deps.Snapshot(ctx)
+	took := r.deps.Now().Sub(began)
 	if err != nil {
 		r.st.Error = "io 현황 읽기 실패: " + err.Error()
+		r.snapFails++
+		if r.snapFails == 1 || took > slowSnapshot {
+			r.logf("io 현황 읽기 실패 · %s 걸림 · %s", dur(took), err)
+		}
 		// 장애는 io 현황과 관계없이 정한 때에 넣는다. 읽기 실패가 이어져 2분 넘게 밀리면 건너뛰게 되기 때문이다.
 		r.injectFaults(ctx, r.deps.Now())
 		return
 	}
+	switch {
+	case r.snapFails > 0:
+		r.logf("io 현황 읽기 다시 됨 · %d번 실패 뒤 · %s 걸림", r.snapFails, dur(took))
+	case took > slowSnapshot:
+		r.logf("io 현황 읽기 %s 걸림", dur(took))
+	}
+	r.snapFails = 0
 	r.st.Error = ""
 	now := r.deps.Now()
 	if r.st.Steady != nil {

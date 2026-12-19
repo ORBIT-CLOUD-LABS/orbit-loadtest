@@ -3,6 +3,7 @@ package scenario
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -322,6 +323,51 @@ func TestLoadDefaultsPhaseTimeout(t *testing.T) {
 	s, err := Load(path)
 	require.NoError(t, err)
 	assert.Equal(t, DefaultPhaseTimeoutMinutes, s.PhaseTimeoutMinutes)
+}
+
+// io 현황 읽기가 실패하거나 1분 넘게 걸리면 실행 기록에 남겨, 늦어진 틱을 기록만 보고 찾을 수 있다.
+// 잇따른 빠른 실패는 처음 한 번만 남긴다.
+func TestRunnerLogsSlowAndFailedSnapshot(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "a.campaign", testScenario()))
+	var took time.Duration
+	var fail error
+	e.runner.deps.Snapshot = func(context.Context) (fleet.Snapshot, error) {
+		e.now = e.now.Add(took)
+		return e.snap, fail
+	}
+	count := func(text string) int {
+		n := 0
+		for _, l := range e.runner.State().Log {
+			if strings.Contains(l.Text, text) {
+				n++
+			}
+		}
+		return n
+	}
+
+	took = 20 * time.Second
+	e.runner.Tick(ctx)
+	assert.Zero(t, count("io 현황 읽기"), "1분 안에 읽으면 남기지 않는다")
+
+	took, fail = time.Second, errors.New("connection refused")
+	e.runner.Tick(ctx)
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 실패 · 1초 걸림 · connection refused"), "빠른 실패가 이어지면 처음만 남긴다")
+
+	took, fail = 2*time.Minute, context.DeadlineExceeded
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 실패 · 2분 0초 걸림 · context deadline exceeded"), "1분 넘게 걸린 실패는 남긴다")
+	assert.Contains(t, e.runner.State().Error, "io 현황 읽기 실패")
+
+	took, fail = 70*time.Second, nil
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 다시 됨 · 3번 실패 뒤 · 1분 10초 걸림"))
+	assert.Empty(t, e.runner.State().Error)
+
+	e.runner.Tick(ctx)
+	assert.Equal(t, 1, count("io 현황 읽기 1분 10초 걸림"))
 }
 
 func logHas(st State, text string) bool {
