@@ -214,6 +214,22 @@ func TestSteadyRunnerAutoPauseOnDisk(t *testing.T) {
 	assert.Equal(t, ota.StatusPaused, e.ota.status[1])
 }
 
+// 자동 일시 중지 뒤 다시 시작하면, 현황을 새로 읽기 전의 TickSchedule은 지난 현황으로 다시 멈추지 않는다.
+func TestSteadyScheduleDoesNotAutoPauseOnStaleWatch(t *testing.T) {
+	e, s, _ := steadyEnv(t)
+	ctx := context.Background()
+	require.NoError(t, e.runner.Start(ctx, "s.scenario", s))
+	e.snap.Host.DiskUsedBytes = 95
+	e.now = e.now.Add(15 * time.Second)
+	e.runner.Tick(ctx)
+	require.True(t, e.runner.State().Paused)
+
+	require.NoError(t, e.runner.Resume(ctx))
+	e.now = e.now.Add(15 * time.Second)
+	e.runner.TickSchedule(ctx)
+	assert.False(t, e.runner.State().Paused)
+}
+
 func TestSteadyRunnerCountsByModel(t *testing.T) {
 	e, s, _ := steadyEnv(t)
 	ctx := context.Background()

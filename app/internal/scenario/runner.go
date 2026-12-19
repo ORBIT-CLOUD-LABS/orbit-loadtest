@@ -457,7 +457,10 @@ func (r *Runner) Tick(ctx context.Context) {
 			r.logf("io 현황 읽기 실패 · %s 걸림 · %s", dur(took), err)
 		}
 		// 묶음 시작·장애는 io 현황과 관계없이 정한 때에 한다. 읽기 실패가 이어지면 늦거나 건너뛰게 되기 때문이다.
-		r.schedule(ctx, r.deps.Now())
+		// 읽기가 틱 제한 시간을 다 썼으면 등록·핀이 바로 실패하고 핀은 다시 찍지 않으므로 TickSchedule에 맡긴다.
+		if ctx.Err() == nil {
+			r.schedule(ctx, r.deps.Now())
+		}
 		return
 	}
 	switch {
@@ -497,7 +500,7 @@ func (r *Runner) TickSchedule(ctx context.Context) {
 // 단계별 배포의 다음 단계 시작은 앞 단계 진행에 달려 있어 Tick에서만 한다. r.mu를 잡고 부른다.
 func (r *Runner) schedule(ctx context.Context, now time.Time) {
 	if r.st.Steady != nil {
-		r.advanceSteady(ctx, now)
+		r.advanceSteady(ctx, now, false)
 	}
 	r.injectFaults(ctx, now)
 }
