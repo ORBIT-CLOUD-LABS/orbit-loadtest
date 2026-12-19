@@ -17,7 +17,7 @@ func (a *App) StatusFor(parts []string) (fleet.Snapshot, error) {
 	defer a.statusMu.Unlock()
 	ctx, cancel := context.WithTimeout(a.ctx, 90*time.Second)
 	defer cancel()
-	out, err := a.runner().Run(ctx, fleet.StatusPartsScript(a.config().DockerCLIImage, want))
+	out, err := fleet.ReadStatus(ctx, a.runner(), a.config().DockerCLIImage, want)
 	if err != nil {
 		return fleet.Snapshot{}, err
 	}

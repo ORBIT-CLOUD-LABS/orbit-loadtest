@@ -2,7 +2,9 @@ package fleet
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -317,11 +319,33 @@ func (m *Manager) Status(ctx context.Context) (Snapshot, error) {
 // StatusParts는 parts에 든 조각(PartVehicles 등)만 읽은 현황이다. 차량 목록만 필요할 때
 // 볼륨 상태 파일을 모두 읽지 않아도 된다.
 func (m *Manager) StatusParts(ctx context.Context, parts []string) (Snapshot, error) {
-	out, err := m.Runner.Run(ctx, StatusPartsScript(m.Images.DockerCLI, parts))
+	out, err := ReadStatus(ctx, m.Runner, m.Images.DockerCLI, parts)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("현황 읽기: %w", err)
 	}
 	return ParseStatus(out), nil
+}
+
+// statusReaderCleanup은 끊긴 현황 읽기의 보조 컨테이너를 지우는 데 쓰는 시간이다.
+const statusReaderCleanup = 30 * time.Second
+
+// ReadStatus는 parts에 든 조각을 읽은 현황 출력(StatusPartsScript)이다. 읽기가 실패하면(틱 제한 시간에
+// 끊기는 등) 이 읽기가 띄운 상태 파일 보조 컨테이너를 지운다. 부르던 docker 명령이 죽어도 컨테이너는
+// dockerd 아래에서 볼륨을 끝까지 읽으므로, 남겨 두면 다음 읽기와 디스크를 겹쳐 쓴다(#186).
+// 읽기마다 ID를 새로 만들어, 동시에 도는 다른 읽기(앱, GET /v1/fleet)의 컨테이너는 건드리지 않는다.
+func ReadStatus(ctx context.Context, r remote.Runner, dockerCLI string, parts []string) (string, error) {
+	id := rand.Text()
+	out, err := r.Run(ctx, StatusPartsScript(dockerCLI, parts, id))
+	// ctx가 끝나지 않은 실패(스크립트가 0이 아닌 값으로 끝남, 접속 실패)는 docker run이 끝까지 돌았거나 시작하지 않아 남은 컨테이너가 없다.
+	if err != nil && ctx.Err() != nil && usesStatusReader(parts) {
+		// 끊긴 ctx로는 지우지 못하므로 따로 짧은 제한 시간을 둔다.
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusReaderCleanup)
+		defer cancel()
+		if _, rmErr := r.Run(cctx, removeStatusReaderScript(id)); rmErr != nil {
+			err = errors.Join(err, fmt.Errorf("남은 상태 파일 읽기 컨테이너 지우기: %w", rmErr))
+		}
+	}
+	return out, err
 }
 
 // StopBatch는 묶음을 멈춘다.

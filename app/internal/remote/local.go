@@ -15,13 +15,14 @@ import (
 // SSH 없이 docker 등을 부를 때 쓴다. 스크립트는 SSH와 같게 표준 입력으로 넘긴다.
 type Local struct{}
 
-// localWaitDelay는 ctx가 끝나 sh를 죽인 뒤 출력 파이프가 닫히기를 기다리는 시간이다.
+// localWaitDelay는 ctx가 끝나 sh와 그 하위 프로세스를 죽인 뒤 출력 파이프가 닫히기를 기다리는 시간이다.
 const localWaitDelay = 5 * time.Second
 
 func (Local) command(ctx context.Context, script string) *exec.Cmd {
 	cmd := proc.CommandContext(ctx, "sh", "-s")
 	cmd.Stdin = strings.NewReader(script)
-	// ctx가 끝나 sh를 죽여도 sh가 띄운 docker 등이 출력 파이프를 쥐고 있으면 Wait가 끝나지 않는다.
+	killGroupOnCancel(cmd)
+	// 그룹을 벗어난 프로세스(setsid 등)가 출력 파이프를 쥐고 있어도 Wait가 끝나게 한다.
 	cmd.WaitDelay = localWaitDelay
 	return cmd
 }

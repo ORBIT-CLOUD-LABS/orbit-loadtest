@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/redact"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
@@ -94,6 +95,9 @@ func (e *ScenarioExecutor) Execute(ctx context.Context, run *runqueue.Run) error
 	}
 	d.Save = func(s scenario.State) error { return run.SaveState(s) }
 	d.Log = func(l scenario.LogEntry) { run.Log(l.At, l.Text) }
+	if e.Reports != nil && e.Reports.Notify != nil {
+		d.Alert = jobAlert(run, e.Reports.Notify)
+	}
 	r := NewScenarioRunner(d, saved)
 	e.setCurrent(r)
 	defer e.setCurrent(nil)
@@ -131,6 +135,21 @@ func endedJob(ctx context.Context, run *runqueue.Run) runqueue.Job {
 		j.Status = runqueue.StatusCanceled
 	}
 	return j
+}
+
+// jobAlert는 실행기 알림(scenario.Deps.Alert)을 작업 번호를 붙여 notify(Discord)로 보낸다. 실행기는 잠금을 쥔 채
+// 부르므로 따로 보내고 바로 돌아온다. 보내지 못하면 작업 기록에 남긴다. 판정 요약처럼 가림 필터를 거친다.
+func jobAlert(run *runqueue.Run, notify func(context.Context, string) error) func(string) {
+	return func(text string) {
+		msg := redact.Default().String(fmt.Sprintf("작업 %d · %s", run.Job.ID, text))
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+			defer cancel()
+			if err := notify(ctx, msg); err != nil {
+				run.Logf("알림 보내기 실패 · %s", err)
+			}
+		}()
+	}
 }
 
 // wait는 시나리오가 끝날 때까지 진행을 읽는다. 취소되거나 회차 제한 시간(timeoutMinutes, 작업 시작부터)이

@@ -131,6 +131,11 @@ type AutoPause struct {
 	FailurePercent     int `json:"failurePercent"`
 }
 
+// enabled는 자동 일시 중지 기준을 하나라도 정했는지다. 0은 그 기준을 쓰지 않는 것이다.
+func (a AutoPause) enabled() bool {
+	return a.DiskPercent > 0 || a.StallMinutes > 0 || a.RestartingVehicles > 0 || a.FailurePercent > 0
+}
+
 // New는 빈 시나리오다.
 func New() Scenario {
 	return Scenario{

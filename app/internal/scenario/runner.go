@@ -24,9 +24,14 @@ type OTA interface {
 	CampaignStats(ctx context.Context, id int64) (ota.Stats, error)
 }
 
+// SnapshotParts는 실행기가 쓰는 io 현황 조각이다. 켜진 차량의 차종·상태·버전과 io 디스크만 보므로,
+// 멈춘 묶음의 상태 파일·네트워크·공유 시나리오는 읽지 않는다(fleet.Manager.StatusParts에 넘긴다).
+var SnapshotParts = []string{fleet.PartVehicles, fleet.PartOnlineStates, fleet.PartIO}
+
 // Deps는 실행기가 바깥과 주고받는 것이다. 테스트에서 바꿔 끼운다.
 type Deps struct {
-	OTA      func() (OTA, error)
+	OTA func() (OTA, error)
+	// Snapshot은 io 현황을 새로 읽는다. SnapshotParts 조각만 채워도 된다.
 	Snapshot func(ctx context.Context) (fleet.Snapshot, error)
 	Now      func() time.Time
 	Emit     func(event string, data any)
@@ -36,6 +41,9 @@ type Deps struct {
 	// Log는 실행 기록이 한 줄 붙을 때마다 불린다. State.Log는 최근 200줄만 남으므로 전부 남기려면
 	// 여기서 받는다. 실행기 잠금 안에서 부르므로 실행기를 다시 부르지 않는다. nil이면 부르지 않는다.
 	Log func(LogEntry)
+	// Alert는 사람이 봐야 할 일(io 현황을 오래 못 읽음)을 알린다. 실행 기록에도 같은 글이 남는다.
+	// 실행기 잠금 안에서 부르므로 보내기(Discord 등)는 따로 돌리고 바로 돌아온다. nil이면 부르지 않는다.
+	Alert func(text string)
 	// Fault는 시나리오 장애 하나를 넣는다. 넣으면(또는 거부되면) 돌아오고, 길이가 지나면 되돌리는 것은 넣은 쪽이
 	// 맡는다(실행 서버는 faultrun, 앱 직접 실행은 앱). 앞 장애가 끝나지 않았으면 오류를 돌려준다. owner는 기록에
 	// 남길 넣은 쪽이다. nil이면 장애가 있는 시나리오를 시작하지 않는다.
@@ -60,6 +68,11 @@ const minReports = 20
 
 // rateWindow는 1분당 업데이트 대수를 셀 때 보는 기간이다.
 const rateWindow = 3 * time.Minute
+
+// blindLimit은 io 현황을 이만큼 넘게 새로 읽지 못하면 자동 일시 중지가 판단하지 못하는 상태로 보는 기준이다.
+// 실행 기록·알림(Deps.Alert)에 남기고, 자동 일시 중지 기준을 정한 시나리오면 일시 중지한다(#186).
+// 틱 제한 시간(실행 서버 2분)에 끊기는 읽기 다섯 번쯤이다.
+const blindLimit = 10 * time.Minute
 
 // slowSnapshot은 io 현황 읽기가 이만큼 넘게 걸리면 실패하지 않았어도 실행 기록에 남기는 기준이다.
 // 묶음 시작을 늦었다고 보는 기준(lateLimit)과 같아, 기록만 보고 늦어진 틱을 찾을 수 있다.
@@ -222,6 +235,8 @@ type Runner struct {
 	faults sync.WaitGroup
 	// snapFails는 io 현황 읽기가 잇따라 실패한 횟수다. 실패가 이어질 때 틱마다 기록이 쌓이지 않게 센다.
 	snapFails int
+	// blindSince는 잇따른 실패 가운데 첫 읽기를 시작한 때다. 읽기가 되거나 blindLimit을 넘겨 알리면(checkBlind) 비운다.
+	blindSince time.Time
 	// logged는 지금까지 붙인 실행 기록 줄 수다. State.Log는 최근 200줄만 남아 길이로는 새 기록을 알 수 없어 따로 센다.
 	logged int
 }
@@ -288,7 +303,7 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
-	r.snapFails = 0
+	r.snapFails, r.blindSince = 0, time.Time{}
 	r.logf("시나리오 시작 · %s", s.Title)
 	var err error
 	if s.Kind == KindSteady {
@@ -453,6 +468,9 @@ func (r *Runner) Tick(ctx context.Context) {
 	if err != nil {
 		r.st.Error = "io 현황 읽기 실패: " + err.Error()
 		r.snapFails++
+		if r.snapFails == 1 {
+			r.blindSince = began
+		}
 		if r.snapFails == 1 || took > slowSnapshot {
 			r.logf("io 현황 읽기 실패 · %s 걸림 · %s", dur(took), err)
 		}
@@ -469,7 +487,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	case took > slowSnapshot:
 		r.logf("io 현황 읽기 %s 걸림", dur(took))
 	}
-	r.snapFails = 0
+	r.snapFails, r.blindSince = 0, time.Time{}
 	r.st.Error = ""
 	now := r.deps.Now()
 	if r.st.Steady != nil {
@@ -496,13 +514,41 @@ func (r *Runner) TickSchedule(ctx context.Context) {
 	}
 }
 
-// schedule은 시각만으로 정해지는 일이다: 일정 부하의 구간·구간 핀·다음 묶음 시작(advanceSteady)과 시나리오 장애.
-// 단계별 배포의 다음 단계 시작은 앞 단계 진행에 달려 있어 Tick에서만 한다. r.mu를 잡고 부른다.
+// schedule은 시각만으로 정해지는 일이다: 현황을 오래 못 읽었을 때 알리기(checkBlind), 일정 부하의 구간·구간 핀·
+// 다음 묶음 시작(advanceSteady)과 시나리오 장애. 단계별 배포의 다음 단계 시작은 앞 단계 진행에 달려 있어
+// Tick에서만 한다. r.mu를 잡고 부른다.
 func (r *Runner) schedule(ctx context.Context, now time.Time) {
+	r.checkBlind(ctx, now)
 	if r.st.Steady != nil {
 		r.advanceSteady(ctx, now, false)
 	}
 	r.injectFaults(ctx, now)
+}
+
+// checkBlind는 io 현황 읽기가 blindLimit 넘게 실패하고 있으면 한 번 실행 기록·알림에 남긴다. 자동 일시 중지는
+// 새로 읽은 현황으로만 판단하므로 그동안 멈추지 못한다. 자동 일시 중지 기준을 정한 시나리오면 일시 중지한다.
+// 읽기가 틱 제한 시간을 다 써 끊긴 틱에서도 캠페인을 멈출 수 있게, Tick이 아닌 TickSchedule 쪽(schedule)에서 본다.
+// r.mu를 잡고 부른다.
+func (r *Runner) checkBlind(ctx context.Context, now time.Time) {
+	if r.blindSince.IsZero() || now.Sub(r.blindSince) < blindLimit {
+		return
+	}
+	text := fmt.Sprintf("io 현황을 %s 동안 못 읽음 · 자동 일시 중지를 판단하지 못함", dur(now.Sub(r.blindSince)))
+	// 한 번만 알린다. 실패가 이어지는 동안(snapFails > 1) Tick은 blindSince를 다시 채우지 않는다.
+	r.blindSince = time.Time{}
+	// 멈출 캠페인이 없으면(다음 단계 확인을 기다리는 중 등) 알리기만 한다. 일시 중지로 두면 읽기가 돌아와도
+	// 다음 단계·묶음이 시작되지 않는다.
+	if !r.st.Paused && r.st.Scenario.AutoPause.enabled() && len(r.liveCampaigns()) > 0 {
+		if err := r.pauseAuto(ctx, text, now); err != nil {
+			text += " · 자동 일시 중지 실패: " + err.Error()
+		} else {
+			text = "자동 일시 중지 · " + text
+		}
+	}
+	r.logf("%s", text)
+	if r.deps.Alert != nil {
+		r.deps.Alert(text)
+	}
 }
 
 // tickPhases는 단계별 배포의 진행을 세고, 손 작업 알림·핀·자동 일시 중지·다음 단계 시작을 처리한다. r.mu를 잡고 부른다.
@@ -717,13 +763,20 @@ func (r *Runner) autoPause(ctx context.Context, now time.Time, active bool) {
 	if reason == "" {
 		return
 	}
+	if r.pauseAuto(ctx, reason, now) == nil {
+		r.logf("자동 일시 중지 · %s", reason)
+	}
+}
+
+// pauseAuto는 reason으로 캠페인을 자동 일시 중지한다. 실패하면 상태 오류에 남기고 돌려준다. 기록은 부르는 쪽이 남긴다.
+func (r *Runner) pauseAuto(ctx context.Context, reason string, now time.Time) error {
 	if err := r.setRunning(ctx, ota.StatusPaused); err != nil {
 		r.st.Error = "자동 일시 중지 실패: " + err.Error()
-		return
+		return err
 	}
 	r.st.Paused = true
 	r.st.Pause = &PauseInfo{Reason: reason, Auto: true, At: now}
-	r.logf("자동 일시 중지 · %s", reason)
+	return nil
 }
 
 // setRunning은 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인을 모두 status로 바꾼다.
@@ -734,6 +787,18 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 	if err != nil {
 		return err
 	}
+	var errs []error
+	for _, c := range r.liveCampaigns() {
+		if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// liveCampaigns는 setRunning이 상태를 바꾸는 캠페인이다: 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인,
+// 일정 부하는 진행 시간(EndAt)이 지나지 않은 캠페인. 진행 시간이 지난 캠페인은 서버에서 끝났으므로 뺀다.
+func (r *Runner) liveCampaigns() []CampaignRef {
 	var refs []CampaignRef
 	for _, p := range r.st.Phases {
 		if p.Status == PhaseRunning || p.TimedOut {
@@ -741,7 +806,6 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 		}
 	}
 	if st := r.st.Steady; st != nil {
-		// 진행 시간이 지난 캠페인은 서버에서 끝났으므로 상태를 바꾸지 않는다.
 		now := r.deps.Now()
 		for _, c := range st.Campaigns {
 			if now.Before(c.EndAt) {
@@ -749,13 +813,7 @@ func (r *Runner) setRunning(ctx context.Context, status string) error {
 			}
 		}
 	}
-	var errs []error
-	for _, c := range refs {
-		if err := client.SetCampaignStatus(ctx, c.ID, status); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
-		}
-	}
-	return errors.Join(errs...)
+	return refs
 }
 
 // planNext는 다음 단계 조건을 계산하고, 다 맞고 사람 확인이 필요 없으면 시작한다.
