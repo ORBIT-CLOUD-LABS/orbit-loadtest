@@ -141,7 +141,17 @@ case $1 in
   enable) if [ "$2" = --now ]; then touch "$ST/enabled-$3" "$ST/active-$3"; else touch "$ST/enabled-$2"; fi ;;
   restart) touch "$ST/active-$2" ;;
   daemon-reload) ;;
+  # show -p Result --value <유닛>: 한 번도 돌지 않은 유닛도 실제로는 success
+  show) r=$(cat "$ST/result" 2>/dev/null); echo "${r:-success}" ;;
 esac
+EOF
+# /data 마운트(차량 볼륨 SSD)와 TRIM 기록(journal)
+stub mountpoint <<'EOF'
+[ "${*: -1}" = /data ] && [ -e "$ST/data-mount" ]
+EOF
+stub journalctl <<'EOF'
+cat "$ST/journal" 2>/dev/null
+exit 0
 EOF
 stub docker <<'EOF'
 echo 27.0
@@ -290,6 +300,9 @@ expect_out "[다름] kube_deployment_status_replicas_available cluster label —
 expect_out "[ok] kube_pod_container_info image_spec label"
 expect_called 'kube_pod_container_info{namespace=~"ota|cdn",image_spec!=""}'
 expect_out "[다름] io → metric VM 9093"
+expect_out "  건너뜀: /data 마운트 없음(차량 볼륨이 /에 있으면 기본 fstrim.timer가 맡음)"
+expect_out "디스크 TRIM(/data): 건너뜀 — /data 마운트 없음"
+[ ! -e "$ROOT/etc/systemd/system/orbit-data-fstrim.timer" ] || fail "/data가 없는데 TRIM 타이머를 설치함"
 expect_no_secret
 grep -qF "Authorization: Bearer $GRAF" "$ST/curl-stdin" || fail "Grafana 토큰을 표준 입력으로 넘기지 않음"
 before=$(snapshot)
@@ -371,8 +384,53 @@ echo '["fw","rp-core"]' >"$ST/pairs"
 run "" status
 expect_out "[다름] orbit_vip_owner pair label — 약속: fw rp-core rp-ota rp-cdn / 실제: 빠짐: rp-ota rp-cdn"
 
+CASE="/data가 마운트돼 있으면 TRIM 타이머 설치, 다시 실행하면 그대로"
+reset
+touch "$ST/data-mount"
+run "$ENROLL
+$OTA
+$GRAF
+"
+expect_rc 0
+for u in orbit-data-fstrim.service orbit-data-fstrim.timer; do
+  cmp -s "$ROOT/etc/systemd/system/$u" "$HERE/systemd/$u" || fail "$u가 다름"
+done
+expect_called "systemctl daemon-reload"
+expect_called "systemctl enable --now orbit-data-fstrim.timer"
+expect_out "디스크 TRIM(/data): 켜짐 — 마지막: 아직 없음"
+run ""
+expect_rc 0
+expect_not_called "systemctl enable --now orbit-data-fstrim.timer"
+expect_not_called "systemctl daemon-reload"
+expect_no_out "orbit-data-fstrim.service 설치"
+
+CASE="status는 마지막 TRIM 시각·양과 실패를 보임"
+before=$(snapshot)
+printf '%s\n' '2026-12-19T13:00:02+09:00 io fstrim[4100]: /data: 30.1 GiB (32319628902 bytes) trimmed on /dev/sdd' \
+  '2026-12-19T14:00:03+09:00 io fstrim[4242]: /data: 1.2 GiB (1288490188 bytes) trimmed on /dev/sdd' >"$ST/journal"
+run "" status
+expect_rc 0
+expect_out "디스크 TRIM(/data): 켜짐 — 마지막: 2026-12-19T14:00:03+09:00 /data: 1.2 GiB (1288490188 bytes) trimmed on /dev/sdd"
+expect_no_out "마지막 실행 실패"
+echo exit-code >"$ST/result"
+run "" status
+expect_out "trimmed on /dev/sdd — 마지막 실행 실패(Result=exit-code, journalctl -u orbit-data-fstrim.service)"
+expect_not_called "systemctl enable"
+[ "$(snapshot)" = "$before" ] || fail "status가 파일을 바꿈"
+rm -f "$ST/result"
+
+CASE="TRIM 타이머가 꺼져 있으면 status가 건너뜀으로 보이고 다시 실행하면 켬"
+rm -f "$ST/active-orbit-data-fstrim.timer"
+run "" status
+expect_out "디스크 TRIM(/data): 건너뜀 — 설치 안 됨(다시 실행하면 설치)"
+run ""
+expect_rc 0
+expect_called "systemctl enable --now orbit-data-fstrim.timer"
+expect_not_called "systemctl daemon-reload"
+
 CASE="dry-run은 아무것도 바꾸지 않음"
 reset
+touch "$ST/data-mount"
 before=$(snapshot)
 run "" --dry-run
 expect_rc 0
@@ -380,6 +438,9 @@ expect_out "(dry-run) alice를 docker 그룹에 넣기"
 expect_out "(dry-run) 물을 값: 차량 등록 키"
 expect_out "(dry-run) unit 설치"
 expect_out "(dry-run) orbit-runserver 다시 시작"
+expect_out "(dry-run) orbit-data-fstrim.timer 설치"
+expect_out "(dry-run) /data TRIM 타이머 켜기 (1시간마다)"
+expect_not_called "systemctl enable --now orbit-data-fstrim.timer"
 expect_not_called "usermod"
 expect_not_called "useradd"
 expect_not_called "systemctl restart"

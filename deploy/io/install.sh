@@ -264,6 +264,9 @@ upload "$REPO/app/init/orbit-runserver.service" orbit-runserver.service
 upload "$REPO/watchdog/alert_watchdog.py" alert_watchdog.py
 upload "$REPO/watchdog/systemd/orbit-alert-watchdog.service" orbit-alert-watchdog.service
 upload "$REPO/watchdog/systemd/orbit-alert-watchdog.timer" orbit-alert-watchdog.timer
+# 차량 볼륨 SSD(/data) TRIM 타이머(#189). io는 /data가 마운트돼 있을 때만 설치한다
+upload "$HERE/systemd/orbit-data-fstrim.service" orbit-data-fstrim.service
+upload "$HERE/systemd/orbit-data-fstrim.timer" orbit-data-fstrim.timer
 # 6 분석 호출(#108): 소켓·유닛과 분석 계정 Claude Code 지침·설정. io는 6 분석을 켰을 때만 설치한다
 upload "$REPO/app/init/orbit-analysis.socket" orbit-analysis.socket
 upload "$REPO/app/init/orbit-analysis@.service" orbit-analysis@.service
