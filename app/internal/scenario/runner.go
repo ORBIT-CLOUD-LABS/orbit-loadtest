@@ -235,10 +235,8 @@ type Runner struct {
 	faults sync.WaitGroup
 	// snapFails는 io 현황 읽기가 잇따라 실패한 횟수다. 실패가 이어질 때 틱마다 기록이 쌓이지 않게 센다.
 	snapFails int
-	// blindSince는 잇따른 실패 가운데 첫 읽기를 시작한 때다. 읽기가 되면 비운다.
+	// blindSince는 잇따른 실패 가운데 첫 읽기를 시작한 때다. 읽기가 되거나 blindLimit을 넘겨 알리면(checkBlind) 비운다.
 	blindSince time.Time
-	// blindNoticed는 이번 실패 동안 blindLimit을 넘겨 알렸는지다. 한 번만 알린다.
-	blindNoticed bool
 	// logged는 지금까지 붙인 실행 기록 줄 수다. State.Log는 최근 200줄만 남아 길이로는 새 기록을 알 수 없어 따로 센다.
 	logged int
 }
@@ -305,7 +303,7 @@ func (r *Runner) Start(ctx context.Context, file string, s Scenario) error {
 	}
 	now := r.deps.Now()
 	r.st = State{Running: true, File: file, Scenario: s, StartedAt: now}
-	r.snapFails, r.blindSince, r.blindNoticed = 0, time.Time{}, false
+	r.snapFails, r.blindSince = 0, time.Time{}
 	r.logf("시나리오 시작 · %s", s.Title)
 	var err error
 	if s.Kind == KindSteady {
@@ -489,7 +487,7 @@ func (r *Runner) Tick(ctx context.Context) {
 	case took > slowSnapshot:
 		r.logf("io 현황 읽기 %s 걸림", dur(took))
 	}
-	r.snapFails, r.blindSince, r.blindNoticed = 0, time.Time{}, false
+	r.snapFails, r.blindSince = 0, time.Time{}
 	r.st.Error = ""
 	now := r.deps.Now()
 	if r.st.Steady != nil {
@@ -532,20 +530,18 @@ func (r *Runner) schedule(ctx context.Context, now time.Time) {
 // 읽기가 틱 제한 시간을 다 써 끊긴 틱에서도 캠페인을 멈출 수 있게, Tick이 아닌 TickSchedule 쪽(schedule)에서 본다.
 // r.mu를 잡고 부른다.
 func (r *Runner) checkBlind(ctx context.Context, now time.Time) {
-	if r.blindSince.IsZero() || r.blindNoticed || now.Sub(r.blindSince) < blindLimit {
+	if r.blindSince.IsZero() || now.Sub(r.blindSince) < blindLimit {
 		return
 	}
-	r.blindNoticed = true
 	text := fmt.Sprintf("io 현황을 %s 동안 못 읽음 · 자동 일시 중지를 판단하지 못함", dur(now.Sub(r.blindSince)))
+	// 한 번만 알린다. 실패가 이어지는 동안(snapFails > 1) Tick은 blindSince를 다시 채우지 않는다.
+	r.blindSince = time.Time{}
 	// 멈출 캠페인이 없으면(다음 단계 확인을 기다리는 중 등) 알리기만 한다. 일시 중지로 두면 읽기가 돌아와도
 	// 다음 단계·묶음이 시작되지 않는다.
 	if !r.st.Paused && r.st.Scenario.AutoPause.enabled() && len(r.liveCampaigns()) > 0 {
-		if err := r.setRunning(ctx, ota.StatusPaused); err != nil {
-			r.st.Error = "자동 일시 중지 실패: " + err.Error()
+		if err := r.pauseAuto(ctx, text, now); err != nil {
 			text += " · 자동 일시 중지 실패: " + err.Error()
 		} else {
-			r.st.Paused = true
-			r.st.Pause = &PauseInfo{Reason: text, Auto: true, At: now}
 			text = "자동 일시 중지 · " + text
 		}
 	}
@@ -767,13 +763,20 @@ func (r *Runner) autoPause(ctx context.Context, now time.Time, active bool) {
 	if reason == "" {
 		return
 	}
+	if r.pauseAuto(ctx, reason, now) == nil {
+		r.logf("자동 일시 중지 · %s", reason)
+	}
+}
+
+// pauseAuto는 reason으로 캠페인을 자동 일시 중지한다. 실패하면 상태 오류에 남기고 돌려준다. 기록은 부르는 쪽이 남긴다.
+func (r *Runner) pauseAuto(ctx context.Context, reason string, now time.Time) error {
 	if err := r.setRunning(ctx, ota.StatusPaused); err != nil {
 		r.st.Error = "자동 일시 중지 실패: " + err.Error()
-		return
+		return err
 	}
 	r.st.Paused = true
 	r.st.Pause = &PauseInfo{Reason: reason, Auto: true, At: now}
-	r.logf("자동 일시 중지 · %s", reason)
+	return nil
 }
 
 // setRunning은 진행 중 단계와 제한 시간으로 끝낸 단계의 캠페인을 모두 status로 바꾼다.
