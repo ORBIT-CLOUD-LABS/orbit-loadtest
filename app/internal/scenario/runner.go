@@ -24,9 +24,14 @@ type OTA interface {
 	CampaignStats(ctx context.Context, id int64) (ota.Stats, error)
 }
 
+// SnapshotParts는 실행기가 쓰는 io 현황 조각이다. 켜진 차량의 차종·상태·버전과 io 디스크만 보므로,
+// 멈춘 묶음의 상태 파일·네트워크·공유 시나리오는 읽지 않는다(fleet.Manager.StatusParts에 넘긴다).
+var SnapshotParts = []string{fleet.PartVehicles, fleet.PartOnlineStates, fleet.PartIO}
+
 // Deps는 실행기가 바깥과 주고받는 것이다. 테스트에서 바꿔 끼운다.
 type Deps struct {
-	OTA      func() (OTA, error)
+	OTA func() (OTA, error)
+	// Snapshot은 io 현황을 새로 읽는다. SnapshotParts 조각만 채워도 된다.
 	Snapshot func(ctx context.Context) (fleet.Snapshot, error)
 	Now      func() time.Time
 	Emit     func(event string, data any)

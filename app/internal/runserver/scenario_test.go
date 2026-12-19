@@ -152,3 +152,19 @@ func TestRunScenarioTicksUntilCancelled(t *testing.T) {
 	}
 	assert.Contains(t, r.State().Error, "io 현황 읽기 실패")
 }
+
+// partsRecorder는 읽은 현황 조각을 남긴다.
+type partsRecorder struct{ parts []string }
+
+func (p *partsRecorder) StatusParts(_ context.Context, parts []string) (fleet.Snapshot, error) {
+	p.parts = parts
+	return fleet.Snapshot{}, nil
+}
+
+// 실행기는 켜진 차량의 상태만 읽는다. 멈춘 묶음 볼륨·네트워크·공유 시나리오는 읽지 않는다(#186).
+func TestRunnerSnapshotReadsOnlyRunnerParts(t *testing.T) {
+	p := &partsRecorder{}
+	_, err := RunnerSnapshot(p)(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{fleet.PartVehicles, fleet.PartOnlineStates, fleet.PartIO}, p.parts)
+}

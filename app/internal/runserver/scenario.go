@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/scenario"
 )
 
@@ -33,7 +34,7 @@ type ScenarioDeps struct {
 	OTA scenario.OTA
 	// Grafana는 단계 핀과 작업마다의 회차 핀을 남길 곳이다(Config.Grafana). nil이면 핀을 남기지 않는다.
 	Grafana Annotator
-	// Snapshot은 io 차량 현황을 읽는다. 보통 (*fleet.Manager).Status다.
+	// Snapshot은 io 차량 현황을 읽는다. 보통 scenario.SnapshotParts 조각만 읽는 (*fleet.Manager).StatusParts다.
 	Snapshot SnapshotFunc
 	// Emit은 실행기 이벤트(scenario.EventState, scenario.EventReminder)를 받는다. nil이면 버린다.
 	Emit func(event string, data any)
@@ -46,6 +47,19 @@ type ScenarioDeps struct {
 	Fault func(ctx context.Context, f faults.InfraFault, owner string) error
 	// Now는 지금 시각이다. nil이면 time.Now다.
 	Now func() time.Time
+}
+
+// PartsReader는 io 현황 가운데 몇 조각만 읽는다. fleet.Manager가 채운다.
+type PartsReader interface {
+	StatusParts(ctx context.Context, parts []string) (fleet.Snapshot, error)
+}
+
+// RunnerSnapshot은 실행기가 쓰는 조각(scenario.SnapshotParts)만 읽는 SnapshotFunc다. 현황 전체를 읽으면 멈춘 묶음의
+// 상태 파일까지 읽어, 시험 중 io 디스크를 실행기가 더 바쁘게 만든다(#186).
+func RunnerSnapshot(r PartsReader) SnapshotFunc {
+	return func(ctx context.Context) (fleet.Snapshot, error) {
+		return r.StatusParts(ctx, scenario.SnapshotParts)
+	}
 }
 
 // NewScenarioDeps는 c의 자격증명으로 OTA·Grafana를 채운 ScenarioDeps다. 토큰이 비어 있는 쪽은 nil로 둔다.

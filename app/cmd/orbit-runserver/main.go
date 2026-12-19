@@ -214,7 +214,7 @@ func run() error {
 	}
 	rounds := runserver.NewRounds(cfg, filepath.Join(o.dataDir, "rounds"), m)
 	executor := &runserver.ScenarioExecutor{
-		Deps: runserver.NewScenarioDeps(cfg, m.Status), Reports: reports, Rounds: rounds,
+		Deps: runserver.NewScenarioDeps(cfg, runserver.RunnerSnapshot(m)), Reports: reports, Rounds: rounds,
 	}
 	q, err := runqueue.Open(o.dataDir, executor)
 	if err != nil {

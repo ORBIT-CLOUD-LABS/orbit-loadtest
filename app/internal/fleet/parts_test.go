@@ -21,6 +21,24 @@ func TestStatusPartsScriptReadsOnlyRequestedParts(t *testing.T) {
 	assert.NotContains(t, s, sectionScenario)
 }
 
+// 시나리오 실행기가 읽는 조각은 켜진 차량의 볼륨만 읽는다(#186). 멈춘 묶음 볼륨까지 읽으면 io 디스크 읽기가 늘어난다.
+func TestOnlineStatesReadsOnlyRunningVolumes(t *testing.T) {
+	s := StatusPartsScript("docker:29-cli", []string{PartVehicles, PartOnlineStates}, "r1")
+	assert.Equal(t, 1, strings.Count(s, "echo '"+sectionStates+"'"))
+	assert.Contains(t, s, "--filter status=running --filter status=restarting --format '{{.Names}}' | docker run --rm --label")
+	assert.Contains(t, s, " -i --entrypoint sh")
+	assert.NotContains(t, s, "for d in /v/", "볼륨 폴더 전체를 돌지 않는다")
+	assert.Contains(t, s, "--filter status=running --filter status=restarting | xargs -r docker inspect", "재시작 수도 켜진 차량만 읽는다")
+	assert.Contains(t, s, sectionTargets)
+	shellSyntaxOK(t, s)
+}
+
+func TestStatesWinsOverOnlineStates(t *testing.T) {
+	s := StatusPartsScript("docker:29-cli", []string{PartOnlineStates, PartStates}, "r1")
+	assert.Equal(t, 1, strings.Count(s, "echo '"+sectionStates+"'"), "같은 구역을 두 번 찍지 않는다")
+	assert.Contains(t, s, "for d in /v/", "전체를 읽는 쪽을 남긴다")
+}
+
 // cutRunner는 첫 실행(현황 읽기)을 실패시키고, 실행마다 스크립트와 그때 ctx가 끝났는지를 남긴다.
 type cutRunner struct {
 	scripts []string
