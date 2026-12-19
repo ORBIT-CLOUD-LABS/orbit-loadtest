@@ -76,6 +76,17 @@ func (g *rangeGrafana) rounds() []pinRecord {
 	return out
 }
 
+// closedRounds는 회차 핀 n개가 모두 끝날 때까지 기다려 돌려준다. 큐는 작업 상태를 남긴 뒤에 핀을 끝낸다(Ended).
+func closedRounds(t *testing.T, g *rangeGrafana, n int) []pinRecord {
+	t.Helper()
+	var pins []pinRecord
+	require.Eventually(t, func() bool {
+		pins = g.rounds()
+		return len(pins) == n && !slices.ContainsFunc(pins, func(p pinRecord) bool { return p.end.IsZero() })
+	}, 5*time.Second, 10*time.Millisecond, "회차 핀 %d개가 끝나지 않음", n)
+	return pins
+}
+
 func newPinExecutor(o *jobOTA, f *jobFleet, g *rangeGrafana) *ScenarioExecutor {
 	e := newExecutor(o, f)
 	e.Deps.Grafana = g
@@ -117,8 +128,7 @@ func TestJobPinOpensAtStartAndClosesWithResult(t *testing.T) {
 
 	f.setVersion("1.1.0")
 	waitJob(t, q, j.ID, runqueue.StatusDone)
-	closed := g.rounds()
-	require.Len(t, closed, 1)
+	closed := closedRounds(t, g, 1)
 	assert.Equal(t, "[POINT] 회차 · 작업 1 · a · kim · 끝 done", closed[0].text)
 	assert.False(t, closed[0].end.Before(closed[0].start))
 	log, err := q.Log(j.ID)
@@ -147,8 +157,7 @@ func TestJobPinCanceledAndFailed(t *testing.T) {
 	require.NoError(t, err)
 	waitJob(t, q, j2.ID, runqueue.StatusFailed)
 
-	pins := g.rounds()
-	require.Len(t, pins, 2)
+	pins := closedRounds(t, g, 2)
 	assert.Equal(t, "[POINT] 회차 · 작업 1 · a · kim · 끝 canceled", pins[0].text)
 	assert.Equal(t, "[POINT] 회차 · 작업 2 · b · "+RunID(j2)+" · schedule · 끝 failed", pins[1].text)
 	assert.False(t, pins[1].end.IsZero())
@@ -176,8 +185,7 @@ func TestJobPinStaysOneAcrossRestart(t *testing.T) {
 	got := waitJob(t, q2, j.ID, runqueue.StatusDone)
 	assert.Equal(t, 1, got.Resumes)
 
-	pins = g.rounds()
-	require.Len(t, pins, 1, "다시 떠도 같은 핀을 이어 쓴다")
+	pins = closedRounds(t, g, 1) // 다시 떠도 같은 핀을 이어 쓴다
 	assert.True(t, pins[0].start.Equal(got.StartedAt))
 	assert.Equal(t, "[POINT] 회차 · 작업 1 · a · kim · 끝 done", pins[0].text)
 }
@@ -197,10 +205,8 @@ func TestJobPinFailureDoesNotStopJob(t *testing.T) {
 	f.setVersion("1.1.0")
 	got := waitJob(t, q, j.ID, runqueue.StatusDone)
 
-	pins := g.rounds()
-	require.Len(t, pins, 1, "시작 때 못 만들었으면 끝날 때 한 번에 만든다")
+	pins := closedRounds(t, g, 1) // 시작 때 못 만들었으면 끝날 때 한 번에 만든다
 	assert.True(t, pins[0].start.Equal(got.StartedAt))
-	assert.False(t, pins[0].end.IsZero())
 	assert.Equal(t, "[POINT] 회차 · 작업 1 · a · kim · 끝 done", pins[0].text)
 	log, err := q.Log(j.ID)
 	require.NoError(t, err)
@@ -234,9 +240,31 @@ func TestJobPinClosesAfterAutoRoundCleanup(t *testing.T) {
 	f.setVersion("1.0.1")
 	got := waitJob(t, q, j.ID, runqueue.StatusDone)
 
-	pins := g.rounds()
-	require.Len(t, pins, 1)
+	pins := closedRounds(t, g, 1)
 	assert.Equal(t, "[POINT] 회차 · 작업 1 · a · "+RunID(j)+" · schedule · 끝 done", pins[0].text)
 	assert.True(t, pins[0].start.Equal(got.StartedAt), "펌웨어 만들기·서명 전, 작업이 시작된 시각부터 덮는다")
 	assert.Equal(t, log.snapshot(), atClose, "정리(Edge 캐시 확인)까지 끝난 뒤에 핀을 끝낸다")
+}
+
+func TestJobPinMatchesQueueStatusWhenCancelArrivesWhileClosing(t *testing.T) {
+	o, f, g := &jobOTA{}, &jobFleet{version: "1.0.0"}, &rangeGrafana{}
+	q, err := runqueue.Open(t.TempDir(), newPinExecutor(o, f, g))
+	require.NoError(t, err)
+	stop := runQueue(q)
+	defer stop()
+
+	var once sync.Once
+	cancelErr := make(chan error, 1)
+	// 정리까지 마치고 핀을 끝내는 사이에 중지를 누른다(첫 작업 ID는 1).
+	g.onUpdate = func() { once.Do(func() { _, err := q.Cancel(1); cancelErr <- err }) }
+	j, err := q.Submit("a", "kim", scenarioPayload(t))
+	require.NoError(t, err)
+	waitRegistered(t, o)
+	f.setVersion("1.1.0")
+	got := waitJob(t, q, j.ID, runqueue.StatusDone)
+	assert.ErrorIs(t, <-cancelErr, runqueue.ErrFinished, "핀을 끝낼 때는 큐가 이미 상태를 남겼다")
+
+	pins := closedRounds(t, g, 1)
+	assert.Equal(t, "[POINT] 회차 · 작업 1 · a · kim · 끝 done", pins[0].text, "큐가 남긴 상태와 같다")
+	assert.True(t, pins[0].end.Equal(got.EndedAt), "끝 시각은 큐가 남긴 끝 시각이다")
 }
