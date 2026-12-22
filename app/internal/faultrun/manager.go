@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
@@ -32,9 +33,10 @@ const (
 )
 
 var (
-	// ErrBusy는 앞 장애가 아직 끝나지 않았을 때다. 장애 스크립트도 한 번에 하나만 받는다.
-	ErrBusy = errors.New("앞 인프라 장애가 아직 끝나지 않았습니다")
-	// ErrBlocked는 복구에 실패한 장애를 확인하지 않았을 때다.
+	// ErrBusy는 같은 장비나 같은 쌍의 반대쪽에 넣은 장애가 아직 끝나지 않았을 때다(catalog.Target.Conflict).
+	// 장애 스크립트도 같은 규칙으로 거부한다.
+	ErrBusy = errors.New("함께 넣을 수 없는 인프라 장애가 아직 끝나지 않았습니다")
+	// ErrBlocked는 복구에 실패한 장애를 확인하지 않았을 때다. 장비가 달라도 새 장애를 모두 막는다.
 	ErrBlocked = errors.New("복구에 실패한 인프라 장애가 있어 다음 장애를 넣지 않습니다. 대상을 확인한 뒤 다시 복구하거나 확인 처리해 주십시오")
 	// ErrNothingToResolve는 다시 복구·확인할 실패한 장애가 없을 때다.
 	ErrNothingToResolve = errors.New("복구에 실패한 인프라 장애가 없습니다")
@@ -52,7 +54,8 @@ type Injector interface {
 type PinFunc func(ctx context.Context, category, text string, at time.Time) error
 
 // Manager는 인프라 장애를 넣고, 길이가 지나면 복구 짝을 부르고, 감지·복구 시각을 기록한다.
-// 한 번에 장애 하나만 받는다. Open으로 기록을 읽고 끝나지 않은 장애를 이어 간 뒤 쓴다.
+// 장비마다 장애 하나를 받고, 장비가 다르면 함께 받는다(같은 쌍의 반대쪽은 앞 장애가 끝나야 받는다).
+// Open으로 기록을 읽고 끝나지 않은 장애를 이어 간 뒤 쓴다.
 type Manager struct {
 	Injector Injector
 	// Signals가 nil이면 감지·복구 끝을 신호로 재지 않는다(복구 짝이 끝난 시각을 복구 끝으로 적는다).
@@ -104,7 +107,7 @@ func (m *Manager) Open(ctx context.Context) error {
 // Inject는 장애를 넣는다. 넣기 전 감지 신호를 적어 두고, 넣으면 핀을 남기고 길이가 지나면 복구 짝을
 // 부르는 일을 뒤에서 이어 간다. 넣기만 기다리고 돌아온다. 장애 스크립트가 거부하면 들어가지 않은
 // 것이라 기록만 남긴다. 거부가 아닌 실패는 반쯤 들어갔을 수 있어 바로 복구 짝을 부른다.
-// 앞 장애가 끝나지 않았으면 ErrBusy, 복구에 실패한 장애가 있으면 ErrBlocked다.
+// 같은 장비나 같은 쌍 반대쪽의 장애가 끝나지 않았으면 ErrBusy, 복구에 실패한 장애가 있으면 ErrBlocked다.
 func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string) (Record, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), injectTimeout)
 	defer cancel()
@@ -150,19 +153,30 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 	return rec, nil
 }
 
-// reserve는 앞 장애가 없고 막혀 있지 않으면 넣는 중인 기록을 만든다.
+// reserve는 막혀 있지 않고 함께 넣을 수 없는 장애가 없으면 넣는 중인 기록을 만든다.
 func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.base == nil {
 		return 0, ErrNotOpen
 	}
+	// 복구에 실패한 장애가 있으면 장비가 달라도 넣지 않는다. 끝나지 않은 장애보다 먼저 본다.
 	for _, r := range m.recs {
-		switch {
-		case !r.State.Finished():
-			return 0, fmt.Errorf("%w: %s (%s)", ErrBusy, r.Label, r.State)
-		case r.Blocking():
+		if r.Blocking() {
 			return 0, fmt.Errorf("%w (%s: %s)", ErrBlocked, r.Label, r.Error)
+		}
+	}
+	for _, r := range m.recs {
+		if r.State.Finished() {
+			continue
+		}
+		// 목록에서 빠진 대상의 기록은 어느 장비인지 몰라 끝날 때까지 새 장애를 모두 막는다.
+		why := "끝나지 않은 장애의 대상이 목록에 없습니다"
+		if o, ok := catalog.FindTarget(r.Target); ok {
+			why = f.Target.Conflict(o)
+		}
+		if why != "" {
+			return 0, fmt.Errorf("%w: %s: %s (%s)", ErrBusy, why, r.Label, r.State)
 		}
 	}
 	var id int64 = 1
@@ -416,29 +430,39 @@ func (m *Manager) resolve(change func(r *Record)) (Record, error) {
 	return Record{}, ErrNothingToResolve
 }
 
-// Status는 지금 장애, 다음 장애를 막고 있는 장애, 최근 기록(새것부터)이다.
+// Status는 끝나지 않은 장애, 새 장애를 막고 있는 장애, 최근 기록이다. 목록은 모두 새것부터다.
 type Status struct {
+	// Actives는 끝나지 않은 장애 모두, Active는 그 가운데 가장 나중에 넣은 것이다.
 	Active  *Record  `json:"active,omitempty"`
-	Blocked *Record  `json:"blocked,omitempty"`
-	Recent  []Record `json:"recent"`
+	Actives []Record `json:"actives"`
+	// BlockedAll은 복구에 실패해 새 장애를 막고 있는 장애 모두, Blocked는 그 가운데 가장 나중에 넣은 것이다.
+	Blocked    *Record  `json:"blocked,omitempty"`
+	BlockedAll []Record `json:"blockedAll"`
+	Recent     []Record `json:"recent"`
 }
 
 // Status는 지금 상태를 읽는다.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := Status{Recent: []Record{}}
+	s := Status{Actives: []Record{}, BlockedAll: []Record{}, Recent: []Record{}}
 	for i := len(m.recs) - 1; i >= 0; i-- {
 		r := m.recs[i]
-		if !r.State.Finished() && s.Active == nil {
-			s.Active = &r
+		if !r.State.Finished() {
+			s.Actives = append(s.Actives, r)
 		}
-		if r.Blocking() && s.Blocked == nil {
-			s.Blocked = &r
+		if r.Blocking() {
+			s.BlockedAll = append(s.BlockedAll, r)
 		}
 		if len(s.Recent) < recentShown {
 			s.Recent = append(s.Recent, r)
 		}
+	}
+	if len(s.Actives) > 0 {
+		s.Active = &s.Actives[0]
+	}
+	if len(s.BlockedAll) > 0 {
+		s.Blocked = &s.BlockedAll[0]
 	}
 	return s
 }
