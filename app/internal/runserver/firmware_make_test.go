@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
@@ -98,8 +99,7 @@ func TestMakeFirmwareRejectsBadRequestBeforeCreating(t *testing.T) {
 		assert.Error(t, err)
 	}
 	assert.Empty(t, c.posted)
-	_, err := os.Stat(parent)
-	assert.ErrorIs(t, err, os.ErrNotExist, "잘못된 요청은 아무것도 만들지 않는다")
+	assert.NoDirExists(t, parent, "잘못된 요청은 아무것도 만들지 않는다")
 }
 
 func TestRoundsMakeFirmware(t *testing.T) {
@@ -128,12 +128,52 @@ func TestRoundsMakeFirmware(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNoFirmwareCredentials)
 }
 
+// 만들기는 한 번에 하나만 돈다. 도는 동안 시작한 자동 회차는 정리 대기 표시를 남기기 전에 기다린다.
+func TestRoundsMakeFirmwareOneAtATime(t *testing.T) {
+	rs, log, _ := newRounds(t, vehicle("a1", "K6-A", "1.0.0", "running"), vehicle("b1", "K6-B", "1.0.0", "running"))
+	rs.firmwareMu.Lock() // 앞 만들기가 도는 중
+	_, err := rs.MakeFirmware(context.Background(), request(""))
+	assert.ErrorIs(t, err, ErrFirmwareBusy)
+	assert.Empty(t, log.calls)
+
+	prepared := make(chan error, 1)
+	go func() {
+		_, _, err := rs.Prepare(context.Background(), "RUN", twoModelScenario(), AutoRound{SizeMB: 1}, noLog)
+		prepared <- err
+	}()
+	select {
+	case err := <-prepared:
+		t.Fatalf("만들기가 끝나기 전에 회차 준비가 끝났다: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	assert.NoFileExists(t, rs.pendingPath(), "만들기가 도는 동안에는 정리 대기 표시를 남기지 않는다")
+
+	rs.firmwareMu.Unlock()
+	require.NoError(t, <-prepared)
+	_, err = rs.MakeFirmware(context.Background(), request(""))
+	assert.ErrorIs(t, err, ErrRoundPending)
+}
+
+// 만드는 중에 서버가 꺼져 남은 임시 폴더는 다음 만들기가 지운다. 회차 폴더는 건드리지 않는다.
+func TestRoundsMakeFirmwareRemovesStaleFiles(t *testing.T) {
+	rs, _, _ := newRounds(t)
+	stale := filepath.Join(rs.Dir, firmwareTempPrefix+"123")
+	require.NoError(t, os.MkdirAll(stale, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(stale, "K6-A-1.0.0.bin"), []byte("x"), 0o644))
+	round := filepath.Join(rs.Dir, "RUN", firmwareDir)
+	require.NoError(t, os.MkdirAll(round, 0o755))
+
+	_, err := rs.MakeFirmware(context.Background(), request(""))
+	require.NoError(t, err)
+	assert.NoDirExists(t, stale)
+	assert.DirExists(t, round)
+}
+
 func TestMakeFirmwareNeedsCredentials(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "data")
 	_, err := MakeFirmware(context.Background(), request(""), parent, nil, &fakeArtifacts{})
 	assert.ErrorIs(t, err, ErrNoFirmwareCredentials)
 	_, err = MakeFirmware(context.Background(), request(""), parent, newFakeVault(t), nil)
 	assert.ErrorIs(t, err, ErrNoFirmwareCredentials)
-	_, err = os.Stat(parent)
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	assert.NoDirExists(t, parent)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -21,7 +22,8 @@ const FirmwareTimeout = 10 * time.Minute
 // 파일마다 결과를 돌려준다. *runserver.Rounds가 채운다.
 //
 // 자격증명이 없으면 runserver.ErrNoFirmwareCredentials, 앞 자동 회차 정리가 끝나지 않았으면
-// runserver.ErrRoundPending이다. 한 파일의 등록 실패는 오류가 아니라 결과(failed)에 담긴다.
+// runserver.ErrRoundPending, 앞 만들기가 돌고 있으면 runserver.ErrFirmwareBusy다. 한 파일의 등록 실패는
+// 오류가 아니라 결과(failed)에 담긴다.
 type FirmwareMaker interface {
 	MakeFirmware(ctx context.Context, r firmware.Request) ([]runserver.Registration, error)
 }
@@ -60,16 +62,38 @@ func (s *Server) makeFirmware(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), FirmwareTimeout)
 	defer cancel()
 	out, err := s.Firmware.MakeFirmware(ctx, fr)
+	logFirmware(fr, out, err)
 	switch {
 	case errors.Is(err, runserver.ErrNoFirmwareCredentials):
 		writeError(w, http.StatusServiceUnavailable, err)
-	case errors.Is(err, runserver.ErrRoundPending):
+	case errors.Is(err, runserver.ErrRoundPending), errors.Is(err, runserver.ErrFirmwareBusy):
 		writeError(w, http.StatusConflict, err)
 	case err != nil:
 		writeError(w, http.StatusBadGateway, err)
 	default:
 		writeJSON(w, http.StatusOK, out)
 	}
+}
+
+// logFirmware는 만들기 결과를 서버 로그에 남긴다. 이 API로 등록한 펌웨어는 서버가 지우지 않으므로,
+// 요청이 도중에 끊겨 응답을 받지 못해도 무엇이 서버에 남았는지 로그로 찾을 수 있어야 한다.
+func logFirmware(r firmware.Request, out []runserver.Registration, err error) {
+	if err != nil {
+		slog.Error("펌웨어 만들기 실패", "models", r.Models, "versions", r.Versions, "size_mb", r.SizeMB, "err", err)
+		return
+	}
+	var registered, skipped, failed []string
+	for _, x := range out {
+		switch x.State {
+		case runserver.FirmwareRegistered:
+			registered = append(registered, fmt.Sprintf("%s(#%d)", x.Name, x.ArtifactID))
+		case runserver.FirmwareSkipped:
+			skipped = append(skipped, x.Name)
+		default:
+			failed = append(failed, x.Name+": "+x.Error)
+		}
+	}
+	slog.Info("펌웨어 만들기 끝", "size_mb", r.SizeMB, "registered", registered, "skipped", skipped, "failed", failed)
 }
 
 // runningAutoRound는 지금 돌고 있는 작업이 자동 회차면 그 작업이다. 자동 회차는 준비를 시작한 뒤에야

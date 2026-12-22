@@ -93,6 +93,10 @@ func TestMakeFirmwareErrors(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, res.StatusCode, "앞 회차 정리 대기")
 	assert.Contains(t, string(b), "RUN")
 
+	f.server.Firmware = &fakeFirmware{err: runserver.ErrFirmwareBusy}
+	res, _ = f.do(t, "POST", "/v1/firmware", firmwareReq())
+	assert.Equal(t, http.StatusConflict, res.StatusCode, "앞 만들기가 도는 중")
+
 	f.server.Firmware = &fakeFirmware{err: errors.New("펌웨어 만들기·서명: Vault 응답 없음")}
 	res, b = f.do(t, "POST", "/v1/firmware", firmwareReq())
 	assert.Equal(t, http.StatusBadGateway, res.StatusCode)
