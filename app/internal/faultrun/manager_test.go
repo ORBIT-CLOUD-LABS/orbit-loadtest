@@ -133,9 +133,7 @@ func newManager(t *testing.T, w *world, p *pins) *Manager {
 
 func vmOff(t *testing.T, sec int) faults.InfraFault {
 	t.Helper()
-	f, err := faults.NewInfraFault("infra.vm-poweroff", "rp-cdn-1", sec)
-	require.NoError(t, err)
-	return f
+	return infra(t, "infra.vm-poweroff", "rp-cdn-1", sec)
 }
 
 func wait(t *testing.T, m *Manager, id int64) Record {
@@ -266,7 +264,7 @@ func TestResolvesFailedFaultsByID(t *testing.T) {
 
 	st := m.Status()
 	require.Len(t, st.BlockedAll, 2)
-	assert.Equal(t, rp.ID, st.BlockedAll[0].ID, "새것부터")
+	assert.Equal(t, fw.ID, st.BlockedAll[0].ID, "넣은 순서")
 	require.NotNil(t, st.Blocked)
 	assert.Equal(t, rp.ID, st.Blocked.ID)
 
@@ -387,9 +385,10 @@ func TestInjectsTogetherOnDifferentDevices(t *testing.T) {
 
 	st := m.Status()
 	require.Len(t, st.Actives, 4)
-	assert.Equal(t, "ota-main-2", st.Actives[0].Target, "새것부터")
-	assert.Equal(t, "fw-1", st.Actives[3].Target)
+	assert.Equal(t, "fw-1", st.Actives[0].Target, "넣은 순서")
+	assert.Equal(t, "ota-main-2", st.Actives[3].Target)
 	require.NotNil(t, st.Active)
+	assert.Equal(t, "ota-main-2", st.Active.Target, "가장 나중에 넣은 것")
 	assert.Equal(t, int64(4), st.Active.ID)
 	assert.Empty(t, st.BlockedAll)
 

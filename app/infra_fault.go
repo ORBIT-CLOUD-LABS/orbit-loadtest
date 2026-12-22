@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -205,31 +204,27 @@ func (a *App) RecoverInfraFault(part, target string) (string, error) {
 
 // RetryInfraFault는 복구에 실패한 장애(기록 번호 id)의 복구를 실행 서버가 다시 하게 한다.
 func (a *App) RetryInfraFault(id int64) (string, error) {
+	return a.resolveInfraFault(id, (*runclient.Client).RetryInfra, " 다시 복구 중(실행 서버)")
+}
+
+// resolveInfraFault는 복구에 실패한 장애 id를 실행 서버에서 resolve로 풀고, 그 장애의 이름에 done을 붙여 돌려준다.
+func (a *App) resolveInfraFault(id int64, resolve func(*runclient.Client, context.Context, int64) (faultrun.Record, error), done string) (string, error) {
 	var rec faultrun.Record
 	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
 		var err error
-		rec, err = cl.RetryInfra(ctx, id)
+		rec, err = resolve(cl, ctx, id)
 		return err
 	})
 	if err != nil {
 		return "", err
 	}
-	return rec.Label + " 다시 복구 중(실행 서버)", nil
+	return rec.Label + done, nil
 }
 
 // DismissInfraFault는 복구에 실패한 장애(기록 번호 id)를 확인 처리한다. 대상을 손으로 원래대로 돌려놓은 뒤
 // 부른다. 복구에 실패한 장애가 더 남아 있지 않으면 실행 서버가 새 장애를 다시 받는다.
 func (a *App) DismissInfraFault(id int64) (string, error) {
-	var rec faultrun.Record
-	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
-		var err error
-		rec, err = cl.DismissInfra(ctx, id)
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	return rec.Label + " 확인 처리함", nil
+	return a.resolveInfraFault(id, (*runclient.Client).DismissInfra, " 확인 처리함")
 }
 
 // InfraFaultStatus는 지금 장애를 모두 한 줄로 읽는다. 앱 직접 실행이면 astra 장애 스크립트의 상태(없으면 none),
@@ -250,10 +245,10 @@ func (a *App) InfraFaultStatus() (string, error) {
 // infraStatusText는 끝나지 않은 장애와 복구에 실패한 장애를 모두(넣은 순서) 적는다. 없으면 none이다.
 func infraStatusText(v InfraFaultView) string {
 	var parts []string
-	for _, r := range slices.Backward(v.Actives) {
+	for _, r := range v.Actives {
 		parts = append(parts, fmt.Sprintf("진행 중 %s (%s)", r.Label, r.State))
 	}
-	for _, r := range slices.Backward(v.BlockedAll) {
+	for _, r := range v.BlockedAll {
 		parts = append(parts, fmt.Sprintf("복구 실패로 막힘 %s: %s", r.Label, r.Error))
 	}
 	if len(parts) == 0 {

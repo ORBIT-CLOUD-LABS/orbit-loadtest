@@ -23,11 +23,11 @@ func TestRecoveryNote(t *testing.T) {
 
 func TestInfraStatusText(t *testing.T) {
 	assert.Equal(t, "none", infraStatusText(InfraFaultView{Server: true}))
-	// 목록은 새것부터 오고, 글은 넣은 순서로 모두 적는다
+	// 목록은 넣은 순서로 오고, 글도 그 순서로 모두 적는다
 	v := InfraFaultView{Status: faultrun.Status{
 		Actives: []faultrun.Record{
-			{Label: "서비스 멈춤 rp-ota-1:nginx 120초", State: faultrun.StateSettling},
 			{Label: "VM 강제 종료 fw-1 60초", State: faultrun.StateInjected},
+			{Label: "서비스 멈춤 rp-ota-1:nginx 120초", State: faultrun.StateSettling},
 		},
 		BlockedAll: []faultrun.Record{{Label: "서비스 멈춤 rp-cdn-2:nginx 30초", Error: "서비스 시작 실패"}},
 	}}

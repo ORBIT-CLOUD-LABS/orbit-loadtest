@@ -1826,8 +1826,8 @@ async function refreshInfra() {
     return faultLog(`인프라 장애 상태: ${v.error}`, true);
   }
   (v.recent || []).slice().reverse().forEach(noteInfraChange);
-  // 목록은 새것부터 온다. 화면에는 넣은 순서로 보인다.
-  const actives = (v.actives || []).slice().reverse(), blocked = (v.blockedAll || []).slice().reverse();
+  // 두 목록은 넣은 순서로 온다.
+  const actives = v.actives || [], blocked = v.blockedAll || [];
   $("#infra-active").hidden = !actives.length;
   $("#infra-active").textContent = `진행 중 ${actives.length}개: ` + actives.map((r) => `${r.label} (${infraStepText[r.state] || r.state})`).join(" · ");
   // 복구에 실패한 장애가 여럿일 수 있어 장애마다 기록 번호로 따로 푼다.

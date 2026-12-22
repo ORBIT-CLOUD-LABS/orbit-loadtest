@@ -114,6 +114,7 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 
 // InjectAlone은 끝나지 않은 장애가 하나도 없을 때만 넣는다. 장비가 달라도 앞 장애가 끝나지 않았으면 ErrBusy다.
 // 시나리오와 회차의 장애가 쓴다: 한 회차의 감지·복구 시각을 다른 장애와 섞이지 않게 재려고 한 번에 하나만 넣는다.
+// 넣을 때만 본다. 그 뒤 사람이 다른 장비에 넣는 장애(Inject)는 막지 않는다.
 func (m *Manager) InjectAlone(ctx context.Context, f faults.InfraFault, owner string) (Record, error) {
 	return m.inject(ctx, f, owner, true)
 }
@@ -183,13 +184,17 @@ func (m *Manager) reserve(f faults.InfraFault, owner string, alone bool) (int64,
 			return 0, fmt.Errorf("%w (%s: %s)", ErrBlocked, r.Label, r.Error)
 		}
 	}
+	// 같은 쌍 같은 쪽의 끝나지 않은 장애와는 감지 신호가 섞여 감지·복구 시각이 따로 넣을 때와 다를 수 있다.
+	// 이 기록의 비고에 앞 장애를 남긴다. 앞 장애의 비고에는 이 장애가 들어간 뒤에 남긴다(noteOverlap).
+	note := ""
 	for _, r := range m.recs {
 		if r.State.Finished() {
 			continue
 		}
 		// 목록에서 빠진 대상의 기록은 어느 장비인지 몰라 끝날 때까지 새 장애를 모두 막는다.
 		why := "끝나지 않은 장애의 대상이 목록에 없습니다"
-		if o, ok := catalog.FindTarget(r.Target); ok {
+		o, ok := catalog.FindTarget(r.Target)
+		if ok {
 			why = f.Target.Conflict(o)
 		}
 		if why == "" && alone {
@@ -197,6 +202,9 @@ func (m *Manager) reserve(f faults.InfraFault, owner string, alone bool) (int64,
 		}
 		if why != "" {
 			return 0, fmt.Errorf("%w: %s: %s (%s)", ErrBusy, why, r.Label, r.State)
+		}
+		if f.Target.SameSide(o) {
+			note = joinNote(note, overlapNote(r.ID, r.Label))
 		}
 	}
 	var id int64 = 1
@@ -207,14 +215,6 @@ func (m *Manager) reserve(f faults.InfraFault, owner string, alone bool) (int64,
 	if m.RunID != nil {
 		run = m.RunID()
 	}
-	// 같은 쌍 같은 쪽의 끝나지 않은 장애와는 감지 신호가 섞여 감지·복구 시각이 따로 넣을 때와 다를 수 있다.
-	// 이 기록의 비고에 앞 장애를 남긴다. 앞 장애의 비고에는 이 장애가 들어간 뒤에 남긴다(noteOverlap).
-	note := ""
-	for _, r := range m.recs {
-		if !r.State.Finished() && sameSide(r.Target, f.Target.Name) {
-			note = joinNote(note, overlapNote(r.ID, r.Label))
-		}
-	}
 	m.recs = append(m.recs, Record{
 		ID: id, RunID: run, Owner: owner,
 		Part: f.Part.ID, Recovery: f.Recovery.ID, Kind: f.Part.Name, Target: f.Target.Name,
@@ -224,15 +224,14 @@ func (m *Manager) reserve(f faults.InfraFault, owner string, alone bool) (int64,
 	return id, nil
 }
 
-// sameSide는 두 대상이 같은 쌍의 같은 쪽인지다. 그런 대상은 감지 신호(쌍의 VIP 주인·노드, 클러스터의 파드 수)를
-// 함께 흔든다. 목록에 없는 대상은 거짓이다.
+// sameSide는 기록에 적힌 두 대상 이름이 같은 쌍의 같은 쪽인지다(catalog.Target.SameSide). 목록에 없는 대상은 거짓이다.
 func sameSide(a, b string) bool {
 	ta, ok := catalog.FindTarget(a)
 	if !ok {
 		return false
 	}
 	tb, ok := catalog.FindTarget(b)
-	return ok && ta.Pair != "" && ta.Pair == tb.Pair && ta.Side == tb.Side
+	return ok && ta.SameSide(tb)
 }
 
 func overlapNote(id int64, label string) string {
@@ -524,15 +523,16 @@ func (m *Manager) resolve(id int64, change func(r *Record)) (Record, error) {
 	return Record{}, ErrNothingToResolve
 }
 
-// Status는 끝나지 않은 장애, 새 장애를 막고 있는 장애, 최근 기록이다. 목록은 모두 새것부터다.
+// Status는 끝나지 않은 장애, 새 장애를 막고 있는 장애, 최근 기록이다.
 type Status struct {
-	// Actives는 끝나지 않은 장애 모두, Active는 그 가운데 가장 나중에 넣은 것이다.
+	// Actives는 끝나지 않은 장애 모두(넣은 순서), Active는 그 가운데 가장 나중에 넣은 것이다.
 	Active  *Record  `json:"active,omitempty"`
 	Actives []Record `json:"actives"`
-	// BlockedAll은 복구에 실패해 새 장애를 막고 있는 장애 모두, Blocked는 그 가운데 가장 나중에 넣은 것이다.
+	// BlockedAll은 복구에 실패해 새 장애를 막고 있는 장애 모두(넣은 순서), Blocked는 그 가운데 가장 나중에 넣은 것이다.
 	Blocked    *Record  `json:"blocked,omitempty"`
 	BlockedAll []Record `json:"blockedAll"`
-	Recent     []Record `json:"recent"`
+	// Recent는 최근 기록이다(새것부터).
+	Recent []Record `json:"recent"`
 }
 
 // Status는 지금 상태를 읽는다.
@@ -540,23 +540,22 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	s := Status{Actives: []Record{}, BlockedAll: []Record{}, Recent: []Record{}}
-	for i := len(m.recs) - 1; i >= 0; i-- {
-		r := m.recs[i]
+	for _, r := range m.recs {
 		if !r.State.Finished() {
 			s.Actives = append(s.Actives, r)
 		}
 		if r.Blocking() {
 			s.BlockedAll = append(s.BlockedAll, r)
 		}
-		if len(s.Recent) < recentShown {
-			s.Recent = append(s.Recent, r)
-		}
 	}
-	if len(s.Actives) > 0 {
-		s.Active = &s.Actives[0]
+	for i := len(m.recs) - 1; i >= 0 && len(s.Recent) < recentShown; i-- {
+		s.Recent = append(s.Recent, m.recs[i])
 	}
-	if len(s.BlockedAll) > 0 {
-		s.Blocked = &s.BlockedAll[0]
+	if n := len(s.Actives); n > 0 {
+		s.Active = &s.Actives[n-1]
+	}
+	if n := len(s.BlockedAll); n > 0 {
+		s.Blocked = &s.BlockedAll[n-1]
 	}
 	return s
 }

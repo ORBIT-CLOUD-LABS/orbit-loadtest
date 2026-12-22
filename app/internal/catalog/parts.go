@@ -192,10 +192,16 @@ func (t Target) Conflict(o Target) string {
 	switch {
 	case t.Slot() == o.Slot():
 		return fmt.Sprintf("같은 장비(%s)에 끝나지 않은 장애가 있습니다", t.Slot())
-	case t.Pair != "" && t.Pair == o.Pair && t.Side != o.Side:
+	case t.Pair != "" && t.Pair == o.Pair && !t.SameSide(o):
 		return fmt.Sprintf("같은 쌍(%s)의 반대쪽(%s)에 끝나지 않은 장애가 있습니다", t.Pair, o.Name)
 	}
 	return ""
+}
+
+// SameSide는 t와 o가 같은 쌍의 같은 쪽인지다. 그런 대상은 감지 신호(쌍의 VIP 주인·노드, 클러스터의 파드 수)를
+// 함께 흔든다. 쌍이 없는 대상은 거짓이다.
+func (t Target) SameSide(o Target) bool {
+	return t.Pair != "" && t.Pair == o.Pair && t.Side == o.Side
 }
 
 // Untouchable은 장애를 넣지 않는 대상이다. 이름 앞부분이 같으면 막는다(vault-1, astra:nginx 등).
