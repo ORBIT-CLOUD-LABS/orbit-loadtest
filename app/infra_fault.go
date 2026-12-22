@@ -190,6 +190,10 @@ func fillInfraLists(st faultrun.Status) faultrun.Status {
 // RecoverInfraFault는 앱 직접 실행에서 그 장비의 지금 장애(part, target)의 복구 짝을 바로 부른다.
 // 실행 서버 모드에서 복구에 실패한 장애는 RetryInfraFault로 다시 복구한다.
 func (a *App) RecoverInfraFault(part, target string) (string, error) {
+	if a.config().UseRunServer {
+		// 실행 서버가 길이 뒤 되돌리고 시각을 기록한다. 앱이 장애 스크립트를 따로 부르면 그 기록과 어긋난다.
+		return "", errors.New("실행 서버 모드에서는 실행 서버가 되돌립니다. 복구에 실패한 장애는 인프라 카드의 '다시 복구'로 다시 복구해 주십시오")
+	}
 	f, err := faults.FindInfraFault(part, target)
 	if err != nil {
 		return "", err
