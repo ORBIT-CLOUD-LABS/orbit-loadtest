@@ -1,0 +1,113 @@
+package runserver
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/ota"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// statArtifacts는 올릴 때 파일이 디스크에 있었는지 적는 등록 API 가짜다.
+type statArtifacts struct {
+	fakeArtifacts
+	onDisk []bool
+}
+
+func (f *statArtifacts) RegisterArtifact(ctx context.Context, a ota.NewArtifact) (int64, error) {
+	_, err := os.Stat(a.Path)
+	f.onDisk = append(f.onDisk, err == nil)
+	return f.fakeArtifacts.RegisterArtifact(ctx, a)
+}
+
+func assertEmptyDir(t *testing.T, dir string) {
+	t.Helper()
+	left, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, left, "임시 펌웨어 폴더가 남았다")
+}
+
+func TestMakeFirmwareRegistersAndRemovesFiles(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "data")
+	c := &statArtifacts{fakeArtifacts: fakeArtifacts{
+		have: []ota.Artifact{{Model: "K6-A", Version: "1.0.0", Status: "ACTIVE"}},
+	}}
+	out, err := MakeFirmware(context.Background(), request(""), parent, newFakeVault(t), c)
+	require.NoError(t, err)
+	assert.Equal(t, []Registration{
+		{Name: "K6-A-1.0.0.bin", Model: "K6-A", Version: "1.0.0", State: FirmwareSkipped},
+		{Name: "K6-B-1.0.0.bin", Model: "K6-B", Version: "1.0.0", State: FirmwareRegistered, ArtifactID: 1},
+	}, out)
+	assert.Equal(t, []string{"K6-B 1.0.0"}, c.posted)
+	assert.Equal(t, []bool{true}, c.onDisk, "올리는 동안에는 파일이 있어야 한다")
+	assertEmptyDir(t, parent)
+}
+
+func TestMakeFirmwareReportsFailedFile(t *testing.T) {
+	parent := t.TempDir()
+	c := &fakeArtifacts{regErr: map[string]error{"K6-A 1.0.0": &ota.APIError{Code: "HASH_MISMATCH"}}}
+	out, err := MakeFirmware(context.Background(), request(""), parent, newFakeVault(t), c)
+	require.NoError(t, err, "파일 하나의 실패는 결과에 담는다")
+	require.Len(t, out, 2)
+	assert.Equal(t, FirmwareFailed, out[0].State)
+	assert.Contains(t, out[0].Error, "sha256")
+	assert.Equal(t, FirmwareRegistered, out[1].State)
+	assertEmptyDir(t, parent)
+}
+
+func TestMakeFirmwareSignFailureUploadsNothing(t *testing.T) {
+	parent := t.TempDir()
+	v := newFakeVault(t)
+	v.wrongKey = true
+	c := &fakeArtifacts{}
+	_, err := MakeFirmware(context.Background(), request(""), parent, v, c)
+	assert.ErrorContains(t, err, "펌웨어 만들기·서명")
+	assert.Empty(t, c.posted)
+	assertEmptyDir(t, parent)
+}
+
+// listFailArtifacts는 등록된 펌웨어 조회가 실패하는 등록 API 가짜다.
+type listFailArtifacts struct{ fakeArtifacts }
+
+func (*listFailArtifacts) Artifacts(context.Context, string) ([]ota.Artifact, error) {
+	return nil, errors.New("OTA 서버 응답 없음")
+}
+
+func TestMakeFirmwareRegisterErrorRemovesFiles(t *testing.T) {
+	parent := t.TempDir()
+	_, err := MakeFirmware(context.Background(), request(""), parent, newFakeVault(t), &listFailArtifacts{})
+	assert.ErrorContains(t, err, "펌웨어 등록")
+	assertEmptyDir(t, parent)
+}
+
+func TestMakeFirmwareRejectsBadRequestBeforeCreating(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "data")
+	c := &fakeArtifacts{}
+	bad := []firmware.Request{
+		{Models: []string{"K6-A"}, Versions: []string{"1.0"}, SizeMB: 1},
+		{Models: []string{"K6-A"}, Versions: []string{"1.0.0"}, SizeMB: firmware.MaxSizeMB + 1},
+		{Versions: []string{"1.0.0"}, SizeMB: 1},
+	}
+	for _, r := range bad {
+		_, err := MakeFirmware(context.Background(), r, parent, newFakeVault(t), c)
+		assert.Error(t, err)
+	}
+	assert.Empty(t, c.posted)
+	_, err := os.Stat(parent)
+	assert.ErrorIs(t, err, os.ErrNotExist, "잘못된 요청은 아무것도 만들지 않는다")
+}
+
+func TestMakeFirmwareNeedsCredentials(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "data")
+	_, err := MakeFirmware(context.Background(), request(""), parent, nil, &fakeArtifacts{})
+	assert.ErrorIs(t, err, ErrNoFirmwareCredentials)
+	_, err = MakeFirmware(context.Background(), request(""), parent, newFakeVault(t), nil)
+	assert.ErrorIs(t, err, ErrNoFirmwareCredentials)
+	_, err = os.Stat(parent)
+	assert.ErrorIs(t, err, os.ErrNotExist)
+}
