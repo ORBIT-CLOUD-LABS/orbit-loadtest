@@ -229,7 +229,7 @@
 astra에 새 장애 스크립트를 적용하고([astra에 올리기](../infra-fault/README.md#astra에-올리기)) io 실행 서버를 다시 설치한 뒤 확인한다.
 
 - [ ] astra에 스크립트를 적용한 뒤 `ssh orbit-fault status`가 되고, `/var/lib/orbit-fault`에 `active.d`·`last.d`·`lock.d`가 생기며 예전 `active`·`last` 파일이 남지 않는다
-- [ ] `ssh orbit-fault list`의 대상 줄에 쌍과 쪽이 붙는다(`target fw-1 vm fw main`)
+- [ ] `ssh orbit-fault list`의 대상 줄에 쌍·쪽·장비가 붙는다(`target fw-1 vm fw main fw-1`)
 - [ ] 앱(실행 서버 모드)에서 fw-1, rp-ota-1, ota-main 노드 하나에 장애를 함께 넣으면 셋 다 받아들여지고, 각자 정한 시간 뒤에 복구되며 기록지에 세 줄이 남는다
 - [ ] 장애가 진행 중일 때 같은 장비(`fw-1`에 다른 종류)나 같은 쌍의 반대쪽(`fw-2`)에 넣으면 이유와 함께 거부된다
 - [ ] 같은 클러스터의 노드 둘에 겹쳐 넣으면 두 장애의 기록지 비고에 `같은 쌍 같은 쪽 장애와 겹침`이 남고, 먼저 되돌린 노드가 복구 실패로 끝나지 않는다

@@ -448,9 +448,9 @@ do_list() {
   for t in $WORKLOADS; do list_target "$t" workload; done
 }
 
-# list_target <대상> <갈래>: list의 대상 줄("target 이름 갈래 쌍 쪽")
+# list_target <대상> <갈래>: list의 대상 줄("target 이름 갈래 쌍 쪽 장비")
 list_target() {
-  echo "target $1 $2 $(target_pair "$1") $(target_side "$1")"
+  echo "target $1 $2 $(target_pair "$1") $(target_side "$1") $(target_slot "$1")"
 }
 
 # 풀리지 않은 장애를 장비 이름 순서로 모두 적는다. 장애마다 "fault ..." 줄로 시작한다

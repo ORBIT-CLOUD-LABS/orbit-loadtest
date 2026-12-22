@@ -383,8 +383,9 @@ reset
 call "list"
 expect_rc 0
 [[ $out == *"fault infra.service-stop recovery.service-start service"* ]] || fail "list에 장애가 없음: $out"
-for line in "target fw-2 vm fw sub" "target rp-core-1:keepalived service rp-core main" "target ota-main-3:k3s service ota main" \
-  "target cdn-sub-1 vm cdn sub" "target cdn-sub/edge workload cdn sub"; do
+for line in "target fw-2 vm fw sub fw-2" "target rp-core-1:keepalived service rp-core main rp-core-1" \
+  "target ota-main-3:k3s service ota main ota-main-3" "target cdn-sub-1 vm cdn sub cdn-sub-1" \
+  "target cdn-sub/edge workload cdn sub cdn-sub/edge"; do
   grep -qxF -- "$line" <<<"$out" || fail "list에 대상 줄이 없음: $line"
 done
 [[ $out != *vault* ]] || fail "list에 vault가 있음"

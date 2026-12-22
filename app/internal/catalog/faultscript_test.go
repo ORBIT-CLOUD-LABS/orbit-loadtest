@@ -42,20 +42,20 @@ func runScriptIn(t *testing.T, dir, command string) (string, error) {
 	return string(out), err
 }
 
-// scriptList는 스크립트의 `list` 출력이다(fault <부품> <복구> <대상 갈래>, target <이름> <갈래> <쌍> <쪽>).
-func scriptList(t *testing.T) (faults map[string][2]string, targets map[string][3]string) {
+// scriptList는 스크립트의 `list` 출력이다(fault <부품> <복구> <대상 갈래>, target <이름> <갈래> <쌍> <쪽> <장비>).
+func scriptList(t *testing.T) (faults map[string][2]string, targets map[string][4]string) {
 	t.Helper()
 	out, err := runScript(t, "list")
 	require.NoError(t, err, out)
 
-	faults, targets = map[string][2]string{}, map[string][3]string{}
+	faults, targets = map[string][2]string{}, map[string][4]string{}
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		f := strings.Fields(line)
 		switch {
 		case len(f) == 4 && f[0] == "fault":
 			faults[f[1]] = [2]string{f[2], f[3]}
-		case len(f) == 5 && f[0] == "target":
-			targets[f[1]] = [3]string{f[2], f[3], f[4]}
+		case len(f) == 6 && f[0] == "target":
+			targets[f[1]] = [4]string{f[2], f[3], f[4], f[5]}
 		default:
 			t.Fatalf("모르는 줄: %q", line)
 		}
@@ -76,9 +76,9 @@ func TestFaultScriptTakesCatalogInfraParts(t *testing.T) {
 
 func TestFaultScriptTakesCatalogTargets(t *testing.T) {
 	_, targets := scriptList(t)
-	want := map[string][3]string{}
+	want := map[string][4]string{}
 	for _, tg := range Targets() {
-		want[tg.Name] = [3]string{string(tg.Class), tg.Pair, string(tg.Side)}
+		want[tg.Name] = [4]string{string(tg.Class), tg.Pair, string(tg.Side), tg.Slot()}
 	}
 	assert.Equal(t, want, targets)
 }
@@ -99,11 +99,9 @@ func TestFaultScriptRejectsWhatCatalogConflicts(t *testing.T) {
 		"ota-main-1", "ota-main/orbit-server", "ota-sub/traefik",
 	}
 	for _, an := range names {
-		a, ok := FindTarget(an)
-		require.True(t, ok, an)
+		a := target(t, an)
 		for _, bn := range names {
-			b, ok := FindTarget(bn)
-			require.True(t, ok, bn)
+			b := target(t, bn)
 			t.Run(an+" 뒤 "+bn, func(t *testing.T) {
 				t.Parallel()
 				// a에 풀리지 않은 장애를 적어 두고 b에 넣어 본다
