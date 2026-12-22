@@ -1819,18 +1819,24 @@ async function refreshInfra() {
   infraServer = v.server;
   $("#infra-recover").hidden = v.server;
   $("#infra-export").hidden = !v.server;
-  if (!v.server) { $("#infra-warn").hidden = true; $("#infra-apply").disabled = false; return; }
+  if (!v.server) { $("#infra-warn").hidden = true; $("#infra-active").hidden = true; $("#infra-apply").disabled = false; return; }
   if (v.error) {
     // 잠깐 못 붙은 것일 수 있다. 진행 중이던 장애의 복구 실패를 놓치지 않게 다시 읽는다.
     if (infraActive) infraTimer = setTimeout(refreshInfra, infraPollMs);
     return faultLog(`인프라 장애 상태: ${v.error}`, true);
   }
   (v.recent || []).slice().reverse().forEach(noteInfraChange);
-  const b = v.blocked;
-  $("#infra-warn").hidden = !b;
-  if (b) $("#infra-warn-text").textContent = `${b.label}: ${b.error}`;
-  infraActive = !!v.active;
-  $("#infra-apply").disabled = !!(b || infraActive);
+  // 목록은 새것부터 온다. 화면에는 넣은 순서로 보인다.
+  const actives = (v.actives || []).slice().reverse(), blocked = (v.blockedAll || []).slice().reverse();
+  $("#infra-active").hidden = !actives.length;
+  $("#infra-active").textContent = `진행 중 ${actives.length}개: ` + actives.map((r) => `${r.label} (${infraStepText[r.state] || r.state})`).join(" · ");
+  // 복구에 실패한 장애가 여럿일 수 있어 장애마다 기록 번호로 따로 푼다.
+  $("#infra-warn").hidden = !blocked.length;
+  $("#infra-warn-list").innerHTML = blocked.map((r) => `<p>${esc(r.label)}: ${esc(r.error)}</p>`
+    + `<div class="row"><button data-infra-retry="${r.id}">다시 복구</button><button data-infra-dismiss="${r.id}">손으로 되돌렸음 (막힘 풀기)</button></div>`).join("");
+  infraActive = actives.length > 0;
+  // 장비가 다르면 함께 넣을 수 있으므로 진행 중이어도 잠그지 않는다. 복구 실패가 있을 때만 잠근다.
+  $("#infra-apply").disabled = blocked.length > 0;
   if (infraActive) infraTimer = setTimeout(refreshInfra, infraPollMs);
 }
 function infraKind() { return infraOpts.kinds.find((k) => k.id === $("#infra-kind").value); }
@@ -1851,20 +1857,24 @@ $("#infra-apply").addEventListener("click", async () => {
   let impact;
   try { impact = await api().InfraFaultImpact(k.id, target, sec); } catch (e) { return faultLog(`인프라 장애: ${errText(e)}`, true); }
   if (!(await ask(`${impact}\n\n${label}를 넣을까요?`, "넣기"))) return;
+  // 실행 서버 모드는 넣기만 기다리므로 그동안만 잠근다. 앱 직접 실행은 복구 짝을 부를 때까지 돌아오지 않으므로
+  // 잠그지 않아야 그동안 다른 장비에 넣을 수 있다(함께 넣을 수 없는 장애는 장애 스크립트가 거부한다).
   const btn = $("#infra-apply");
-  btn.disabled = true;
+  if (infraServer) btn.disabled = true;
   faultLog(`인프라 장애 ${label}: 진행 중…`);
   try { await api().InjectInfraFault(k.id, target, sec); } catch (e) { /* 오류 줄은 이벤트로 남는다 */ }
   finally { btn.disabled = false; }
-  if (infraServer) refreshInfra();
+  if (infraServer) refreshInfra(); // 복구 실패가 있으면 여기서 다시 잠근다
 });
-$("#infra-retry").addEventListener("click", async () => {
-  try { faultLog(`인프라: ${await api().RecoverInfraFault("", "")}`); } catch (e) { faultLog(`인프라 다시 복구: ${errText(e)}`, true); }
-  refreshInfra();
-});
-$("#infra-dismiss").addEventListener("click", async () => {
-  if (!(await ask("대상을 손으로 원래대로 돌려놓았나요? 확인하면 실행 서버가 다음 장애를 다시 받습니다.", "막힘 풀기"))) return;
-  try { faultLog(`인프라: ${await api().DismissInfraFault()}`); } catch (e) { faultLog(`인프라 막힘 풀기: ${errText(e)}`, true); }
+$("#infra-warn-list").addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("button");
+  if (!btn) return;
+  if (btn.dataset.infraRetry) {
+    try { faultLog(`인프라: ${await api().RetryInfraFault(Number(btn.dataset.infraRetry))}`); } catch (e) { faultLog(`인프라 다시 복구: ${errText(e)}`, true); }
+  } else if (btn.dataset.infraDismiss) {
+    if (!(await ask("대상을 손으로 원래대로 돌려놓았나요? 복구에 실패한 장애를 모두 풀면 실행 서버가 새 장애를 다시 받습니다.", "막힘 풀기"))) return;
+    try { faultLog(`인프라: ${await api().DismissInfraFault(Number(btn.dataset.infraDismiss))}`); } catch (e) { faultLog(`인프라 막힘 풀기: ${errText(e)}`, true); }
+  } else return;
   refreshInfra();
 });
 $("#infra-export").addEventListener("click", async () => {
@@ -1876,7 +1886,7 @@ $("#infra-export").addEventListener("click", async () => {
 $("#infra-recover").addEventListener("click", async () => {
   const k = infraKind(), target = $("#infra-target").value;
   if (!k || !target) return;
-  if (!(await ask(`${target}에 ${k.recoveryName}을(를) 부를까요? 지금 장애의 복구 짝·대상이 아니면 스크립트가 거부합니다.`, "되돌리기"))) return;
+  if (!(await ask(`${target}에 ${k.recoveryName}을(를) 부를까요? 그 장비의 지금 장애의 복구 짝·대상이 아니면 스크립트가 거부합니다.`, "되돌리기"))) return;
   try { faultLog(`인프라 ${k.recoveryName} ${target}: ${await api().RecoverInfraFault(k.id, target)}`); } catch (e) { faultLog(`인프라 ${k.recoveryName} ${target}: ${errText(e)}`, true); }
 });
 $("#infra-status").addEventListener("click", async () => {
