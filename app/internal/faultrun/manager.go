@@ -127,7 +127,12 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 	} else {
 		baseline = &s
 	}
-	m.update(id, func(r *Record) { r.Baseline, r.Note, r.Called = baseline, note, true })
+	m.update(id, func(r *Record) {
+		r.Baseline, r.Called = baseline, true
+		if note != "" {
+			r.Note = joinNote(r.Note, note) // 예약할 때 적은 겹침 비고 뒤에 붙인다
+		}
+	})
 
 	out, err := m.Injector.StartInfra(ctx, f)
 	now := m.now()
@@ -187,13 +192,52 @@ func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
 	if m.RunID != nil {
 		run = m.RunID()
 	}
+	// 같은 쌍 같은 쪽의 끝나지 않은 장애와는 감지 신호가 섞여 감지·복구 시각이 따로 넣을 때와 다를 수 있다.
+	// 두 기록의 비고에 서로를 남긴다.
+	note := ""
+	for i := range m.recs {
+		if r := &m.recs[i]; !r.State.Finished() && sameSide(r.Target, f.Target.Name) {
+			note = joinNote(note, overlapNote(r.ID, r.Label))
+			r.Note = joinNote(r.Note, overlapNote(id, f.Label()))
+		}
+	}
 	m.recs = append(m.recs, Record{
 		ID: id, RunID: run, Owner: owner,
 		Part: f.Part.ID, Recovery: f.Recovery.ID, Kind: f.Part.Name, Target: f.Target.Name,
-		Label: f.Label(), DurationSec: f.DurationSec, State: StateInjecting,
+		Label: f.Label(), DurationSec: f.DurationSec, State: StateInjecting, Note: note,
 	})
 	m.saveLocked()
 	return id, nil
+}
+
+// sameSide는 두 대상이 같은 쌍의 같은 쪽인지다. 그런 대상은 감지 신호(쌍의 VIP 주인·노드, 클러스터의 파드 수)를
+// 함께 흔든다. 목록에 없는 대상은 거짓이다.
+func sameSide(a, b string) bool {
+	ta, ok := catalog.FindTarget(a)
+	if !ok {
+		return false
+	}
+	tb, ok := catalog.FindTarget(b)
+	return ok && ta.Pair != "" && ta.Pair == tb.Pair && ta.Side == tb.Side
+}
+
+func overlapNote(id int64, label string) string {
+	return fmt.Sprintf("같은 쌍 같은 쪽 장애와 겹침: #%d %s", id, label)
+}
+
+// overlapHeld는 기록 id와 같은 쌍 같은 쪽에, 아직 복구 짝이 끝나지 않은(대상이 내려가 있는) 다른 장애가 있는지다.
+// 그동안은 id의 복구 짝이 끝났어도 감지 신호가 넣기 전으로 돌아올 수 없다.
+func (m *Manager) overlapHeld(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(id)
+	if i < 0 {
+		return false
+	}
+	return slices.ContainsFunc(m.recs, func(r Record) bool {
+		down := r.State == StateInjecting || r.State == StateInjected || r.State == StateRecovering
+		return r.ID != id && down && sameSide(r.Target, m.recs[i].Target)
+	})
 }
 
 func (m *Manager) goDrive(id int64) {
@@ -312,7 +356,8 @@ func (m *Manager) markDetected(id int64, f faults.InfraFault, s, base Snapshot, 
 }
 
 // settle은 복구 짝이 끝난 뒤 감지 신호가 넣기 전으로 돌아오기를 기다린다. 돌아온 시각을 복구 끝으로
-// 적는다. 넣기 전 신호가 없으면 복구 짝이 끝난 시각을 복구 끝으로 적는다.
+// 적는다. 넣기 전 신호가 없으면 복구 짝이 끝난 시각을 복구 끝으로 적는다. 같은 쌍 같은 쪽의 다른 장애가
+// 내려가 있는 동안은 기다리는 시간을 재지 않는다(overlapHeld).
 func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	rec, _ := m.get(id)
 	// 핀을 먼저 남긴다. 기록이 끝나면 기다리던 쪽(Wait)이 바로 다음으로 넘어가기 때문이다.
@@ -368,6 +413,11 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 		}
 		if ctx.Err() != nil {
 			return // 서버가 끝나는 중이다. 다시 뜨면 다시 기다린다.
+		}
+		// 같은 쌍 같은 쪽의 다른 장애가 아직 내려가 있으면 신호가 돌아올 수 없으므로, 그 장애의 복구 짝이
+		// 끝난 때부터 기다리는 시간을 다시 잰다.
+		if m.overlapHeld(id) {
+			deadline = at.Add(settle)
 		}
 		// 기다리는 시간이 끝날 때 주인이 자리 잡기를 기다리는 중이면 hold만큼 더 기다린다.
 		limit := deadline
