@@ -4,12 +4,13 @@
 #
 # 받는 명령(SSH_ORIGINAL_COMMAND, 공백으로 나눈 단어):
 #   list                 받는 동작과 대상
-#   status               풀리지 않은 장애
-#   <장애 부품> <대상>   장애 넣기. 풀리지 않은 장애가 있으면 거부
-#   <복구 부품> <대상>   지금 장애 되돌리기. 지금 장애의 복구 짝·대상과 같아야 함.
-#                        지금 장애가 없으면 마지막으로 되돌린 장애의 복구 짝·대상과 같을 때만
+#   status               풀리지 않은 장애 모두
+#   <장애 부품> <대상>   장애 넣기. 같은 장비나 같은 쌍 반대쪽에 풀리지 않은 장애가 있으면 거부
+#   <복구 부품> <대상>   그 장비의 지금 장애 되돌리기. 지금 장애의 복구 짝·대상과 같아야 함.
+#                        지금 장애가 없으면 그 장비에서 마지막으로 되돌린 장애의 복구 짝·대상과 같을 때만
 #                        정한 시간(설정 rerun_minutes) 안에서 다시 복구한다
-# 부품 ID와 대상 이름은 app/internal/catalog와 같다(catalog/faultscript_test.go가 대조).
+# 장애는 장비마다 하나다. VM과 그 VM의 서비스는 같은 장비로 본다. 장비가 다르면 함께 넣을 수 있다.
+# 부품 ID와 대상 이름, 대상의 쌍·쪽·장비는 app/internal/catalog와 같다(catalog/faultscript_test.go가 대조).
 #
 # 인자: $1 = 부른 쪽 이름(authorized_keys의 command="... io"). 기록에 남긴다.
 # shellcheck disable=SC2086 # 목록 변수($VMS 등)는 공백으로 나눠 넘긴다
@@ -20,9 +21,18 @@ CALLER=${1:-unknown}
 STATE_DIR=${ORBIT_FAULT_STATE_DIR:-/var/lib/orbit-fault}
 LOG_FILE=${ORBIT_FAULT_LOG:-/var/log/orbit-fault/fault.log}
 CONF_DIR=${ORBIT_FAULT_CONF_DIR:-/etc/orbit-fault}
-STATE_FILE=$STATE_DIR/active
-# 마지막으로 되돌린 장애. 복구가 끝나면 active를 여기로 옮기고, 새 장애를 넣으면 지운다
-LAST_FILE=$STATE_DIR/last
+# 장비마다 파일 하나(이름은 slot_key). 풀리지 않은 장애는 active.d에 둔다
+ACTIVE_DIR=$STATE_DIR/active.d
+# 장비마다 마지막으로 되돌린 장애. 복구가 끝나면 active.d의 파일을 여기로 옮기고, 그 장비에 새 장애를 넣으면 지운다
+LAST_DIR=$STATE_DIR/last.d
+# 장비마다 잠금. 장애를 넣거나 되돌리는 동안 잡는다
+LOCK_DIR=$STATE_DIR/lock.d
+# 상태를 보고 고치는 동안만 잠깐 잡는 잠금과 기다리는 시간(초). 복구가 오래 걸려도 다른 장비를 막지 않는다
+STATE_LOCK=$STATE_DIR/lock
+STATE_LOCK_WAIT=30
+# 이번 호출이 다루는 장비의 파일. do_part가 정한다
+STATE_FILE=
+LAST_FILE=
 # 설정 파일(한 줄에 "<키> <값>"). 없으면 기본값을 쓴다
 CONF_FILE=${ORBIT_FAULT_CONF:-$CONF_DIR/orbit-fault.conf}
 # 마지막 장애를 되돌린 뒤 같은 복구를 다시 받는 시간(분). 0이면 받지 않는다
@@ -81,6 +91,43 @@ target_class() {
   elif in_list "$1" $WORKLOADS; then echo workload
   else return 1
   fi
+}
+
+# target_host <대상>: 대상의 VM·클러스터 부분(rp-cdn-2:nginx → rp-cdn-2, ota-main/edge → ota-main)
+target_host() {
+  echo "${1%%[:/]*}"
+}
+
+# target_pair <대상>: 한쪽이 내려가면 다른 쪽이 받는 쌍(catalog Target.Pair)
+target_pair() {
+  case $(target_host "$1") in
+    fw-*) echo fw ;;
+    rp-core-*) echo rp-core ;;
+    rp-ota-*) echo rp-ota ;;
+    rp-cdn-*) echo rp-cdn ;;
+    ota-*) echo ota ;;
+    cdn-*) echo cdn ;;
+  esac
+}
+
+# target_side <대상>: 쌍 안의 자리(catalog Target.Side). fw·rp는 1이 main, 클러스터는 이름의 main·sub
+target_side() {
+  case $(target_host "$1") in
+    fw-1 | rp-*-1 | *-main | *-main-*) echo main ;;
+    *) echo sub ;;
+  esac
+}
+
+# target_slot <대상>: 장애를 하나만 받는 장비(catalog Target.Slot). VM의 서비스는 그 VM이고, 나머지는 대상 그대로다
+target_slot() {
+  echo "${1%%:*}"
+}
+
+# slot_key <대상>: 장비별 상태·잠금 파일 이름. 워크로드의 '/'는 파일 이름에 못 써서 '_'로 바꾼다
+slot_key() {
+  local slot
+  slot=$(target_slot "$1")
+  echo "${slot//\//_}"
 }
 
 # part_row <부품>: 장애·복구 어느 쪽 ID든 그 부품의 줄("장애 복구 갈래")
@@ -150,7 +197,7 @@ kube() {
 
 # --- 상태와 기록 ---
 
-# state_get <키> [파일]: 상태 파일(기본 active)에서 그 키의 값
+# state_get <키> [파일]: 상태 파일(기본은 이번 장비의 지금 장애)에서 그 키의 값
 state_get() {
   awk -v k="$1" '$1 == k { sub(/^[^ ]+ /, ""); print; exit }' "${2:-$STATE_FILE}"
 }
@@ -180,6 +227,39 @@ reject() {
   record rejected "$1"
   echo "거부: $1" >&2
   exit 2
+}
+
+# open_state: 장비별 상태·잠금 폴더를 만든다
+open_state() {
+  mkdir -p "$ACTIVE_DIR" "$LAST_DIR" "$LOCK_DIR"
+}
+
+# lock_state: 상태 잠금을 잡는다. unlock_state로 놓는다(끝나면 저절로 놓인다)
+lock_state() {
+  exec 8>"$STATE_LOCK"
+  flock -w "$STATE_LOCK_WAIT" 8 || reject "다른 호출이 상태를 보는 중이라 ${STATE_LOCK_WAIT}초를 기다리다 그만둠"
+}
+
+unlock_state() {
+  exec 8>&-
+}
+
+# conflict <대상>: 그 대상에 장애를 넣지 못하는 이유. 같은 장비나 같은 쌍 반대쪽에 풀리지 않은 장애가 있을 때다.
+# 넣을 수 있으면 아무것도 적지 않는다. 상태 잠금을 잡고 부른다
+conflict() {
+  local t=$1 f other
+  for f in "$ACTIVE_DIR"/*; do
+    [ -e "$f" ] || continue
+    other=$(state_get target "$f")
+    if [ "$(target_slot "$other")" = "$(target_slot "$t")" ]; then
+      echo "같은 장비에 풀리지 않은 장애가 있음: $(state_get fault "$f") $other"
+      return
+    fi
+    if [ "$(target_pair "$other")" = "$(target_pair "$t")" ] && [ "$(target_side "$other")" != "$(target_side "$t")" ]; then
+      echo "같은 쌍($(target_pair "$t")) 반대쪽에 풀리지 않은 장애가 있음: $(state_get fault "$f") $other"
+      return
+    fi
+  done
 }
 
 # --- 장애와 복구 ---
@@ -214,7 +294,7 @@ run_fault() {
   esac
 }
 
-# run_recovery <복구 부품> <대상> <상태 파일>: 상태 파일(active 또는 last)에 적은 값으로 되돌린다.
+# run_recovery <복구 부품> <대상> <상태 파일>: 상태 파일(지금 장애 또는 마지막 장애)에 적은 값으로 되돌린다.
 # 복구는 여러 번 불러도 같은 결과가 되게 한다(장애가 반쯤 들어갔을 때도, 되돌린 뒤 다시 불러도 되게)
 run_recovery() {
   local part=$1 t=$2 file=$3 mac d n
@@ -243,9 +323,12 @@ run_recovery() {
 }
 
 start_fault() {
-  local part=$1 recovery=$2 t=$3
-  [ ! -e "$STATE_FILE" ] || reject "풀리지 않은 장애가 있음: $(state_get fault) $(state_get target)"
-  rm -f "$LAST_FILE"   # 새 장애를 넣으면 이전 장애는 다시 복구하지 않는다
+  local part=$1 recovery=$2 t=$3 why
+  # 둘이 함께 불러도 쌍의 양쪽에 들어가지 않게, 확인하고 상태를 적을 때까지 상태 잠금을 잡는다
+  lock_state
+  why=$(conflict "$t")
+  [ -z "$why" ] || reject "$why"
+  rm -f "$LAST_FILE"   # 새 장애를 넣으면 이 장비의 이전 장애는 다시 복구하지 않는다
   {
     echo "fault $part"
     echo "target $t"
@@ -253,6 +336,7 @@ start_fault() {
     echo "caller $CALLER"
     echo "started $(date +%Y-%m-%dT%H:%M:%S%z)"
   } >"$STATE_FILE"
+  unlock_state
   if run_fault "$part" "$t"; then
     record ok
     echo "ok $part $t (복구: $recovery $t)"
@@ -309,15 +393,19 @@ rerun_last() {
 }
 
 do_part() {
-  local part=$1 t=$2 row fault recovery want class
+  local part=$1 t=$2 row fault recovery want class key
   row=$(part_row "$part")
   [ -n "$row" ] || reject "목록에 없는 동작: $part"
   read -r fault recovery want <<<"$row"
   class=$(target_class "$t") || reject "목록에 없는 대상: $t"
   [ "$class" = "$want" ] || reject "${part}는 ${class} 대상을 받지 않음: $t"
-  # 동시에 둘이 부르면 하나만 상태를 본다
-  exec 9>"$STATE_DIR/lock"
-  flock -n 9 || reject "다른 호출이 실행 중"
+  key=$(slot_key "$t")
+  STATE_FILE=$ACTIVE_DIR/$key
+  LAST_FILE=$LAST_DIR/$key
+  open_state
+  # 같은 장비를 둘이 함께 부르면 하나만 받는다. 넣기·되돌리기가 끝날 때까지 잡는다
+  exec 9>"$LOCK_DIR/$key"
+  flock -n 9 || reject "같은 장비에 다른 호출이 실행 중: $(target_slot "$t")"
   if [ "$part" = "$fault" ]; then
     start_fault "$fault" "$recovery" "$t"
   else
@@ -333,8 +421,16 @@ do_list() {
   for t in $WORKLOADS; do echo "target $t workload"; done
 }
 
+# 풀리지 않은 장애를 장비 이름 순서로 모두 적는다. 장애마다 "fault ..." 줄로 시작한다
 do_status() {
-  if [ -e "$STATE_FILE" ]; then cat "$STATE_FILE"; else echo none; fi
+  local f found=
+  open_state
+  for f in "$ACTIVE_DIR"/*; do
+    [ -e "$f" ] || continue
+    cat "$f"
+    found=1
+  done
+  [ -n "$found" ] || echo none
 }
 
 # --- 시작 ---

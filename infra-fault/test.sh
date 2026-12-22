@@ -48,8 +48,11 @@ expect_called() { grep -qF -- "$1" "$WORK/calls" || fail "부르지 않음: $1. 
 expect_no_action() {
   if grep -qvE '^(logger|flock) ' "$WORK/calls"; then fail "거부했는데 실행함: $(cat "$WORK/calls")"; fi
 }
-expect_state() { grep -qF -- "$1" "$WORK/state/active" 2>/dev/null || fail "상태에 없음: $1"; }
-expect_no_state() { [ ! -e "$WORK/state/active" ] || fail "상태가 남음: $(cat "$WORK/state/active")"; }
+# expect_state <장비 파일 이름> <줄>: 그 장비의 지금 장애에 줄이 있다
+expect_state() { grep -qF -- "$2" "$WORK/state/active.d/$1" 2>/dev/null || fail "$1 상태에 없음: $2"; }
+# expect_no_state: 풀리지 않은 장애가 하나도 없다
+expect_no_state() { [ -z "$(ls "$WORK/state/active.d" 2>/dev/null)" ] || fail "상태가 남음: $(ls "$WORK/state/active.d")"; }
+last_file() { echo "$WORK/state/last.d/$1"; }
 expect_log() { grep -qF -- "$1" "$WORK/log/fault.log" || fail "기록에 없음: $1. 기록: $(cat "$WORK/log/fault.log")"; }
 
 CASE="서비스 멈춤과 복구"
@@ -58,15 +61,22 @@ call "infra.service-stop rp-cdn-2:nginx"
 expect_rc 0
 expect_called "ssh -i /etc/orbit-fault/id_ed25519 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10 orbit-fault@rp-cdn-2 sudo -n systemctl stop nginx"
 expect_called "logger -t orbit-fault -- caller=io from=10.0.0.9"
-expect_state "recovery recovery.service-start"
+expect_state rp-cdn-2 "recovery recovery.service-start"
 expect_log 'caller=io from=10.0.0.9 command="infra.service-stop rp-cdn-2:nginx" result=ok'
 call "status"
 expect_rc 0
 [[ $out == *"target rp-cdn-2:nginx"* ]] || fail "status에 대상이 없음: $out"
-call "infra.vm-poweroff fw-1"
+call "infra.vm-poweroff rp-cdn-2"
 expect_rc 2
 expect_no_action
-expect_log 'result=rejected detail="풀리지 않은 장애가 있음: infra.service-stop rp-cdn-2:nginx"'
+expect_log 'result=rejected detail="같은 장비에 풀리지 않은 장애가 있음: infra.service-stop rp-cdn-2:nginx"'
+call "infra.service-stop rp-cdn-2:keepalived"
+expect_rc 2
+expect_no_action
+call "infra.service-stop rp-cdn-1:nginx"
+expect_rc 2
+expect_no_action
+expect_log 'result=rejected detail="같은 쌍(rp-cdn) 반대쪽에 풀리지 않은 장애가 있음: infra.service-stop rp-cdn-2:nginx"'
 call "recovery.vm-start rp-cdn-2"
 expect_rc 2
 expect_no_action
@@ -111,7 +121,7 @@ reset
 call "infra.vm-nic-down ota-main-1"
 expect_rc 0
 expect_called "virsh -c qemu+ssh://orbit-fault@sol/system?keyfile=/etc/orbit-fault/id_ed25519 domif-setlink ota-main-1 52:54:00:aa:bb:01 down"
-expect_state "mac 52:54:00:aa:bb:01"
+expect_state ota-main-1 "mac 52:54:00:aa:bb:01"
 call "recovery.vm-nic-up ota-main-1"
 expect_rc 0
 expect_called "domif-setlink ota-main-1 52:54:00:aa:bb:01 up"
@@ -135,7 +145,7 @@ call "infra.deployment-zero cdn-main/edge"
 expect_rc 0
 for d in edge-seoul edge-daejeon edge-busan; do
   expect_called "kubectl --kubeconfig /etc/orbit-fault/kube/orbit-cdn-main.yaml -n cdn scale deployment/$d --replicas=0"
-  expect_state "replicas $d 3"
+  expect_state cdn-main_edge "replicas $d 3"
 done
 call "recovery.deployment-restore cdn-main/edge"
 expect_rc 0
@@ -149,10 +159,11 @@ reset
 echo ssh >"$WORK/fail"
 call "infra.service-stop fw-2:keepalived"
 expect_rc 1
-expect_state "fault infra.service-stop"
+expect_state fw-2 "fault infra.service-stop"
 expect_log 'result=failed'
 call "infra.vm-poweroff fw-1"
 expect_rc 2
+expect_log '같은 쌍(fw) 반대쪽에 풀리지 않은 장애가 있음: infra.service-stop fw-2:keepalived'
 rm -f "$WORK/fail"
 call "recovery.service-start fw-2:keepalived"
 expect_rc 0
@@ -164,7 +175,7 @@ call "infra.service-stop rp-cdn-2:nginx"
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 0
 expect_no_state
-grep -qE '^recovered [0-9]+$' "$WORK/state/last" || fail "마지막 장애에 되돌린 시각이 없음: $(cat "$WORK/state/last")"
+grep -qE '^recovered [0-9]+$' "$(last_file rp-cdn-2)" || fail "마지막 장애에 되돌린 시각이 없음: $(cat "$(last_file rp-cdn-2)")"
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 0
 expect_called "orbit-fault@rp-cdn-2 sudo -n systemctl start nginx"
@@ -210,7 +221,7 @@ CASE="정한 시간이 지나면 다시 복구를 거부"
 reset
 call "infra.service-stop rp-cdn-2:nginx"
 call "recovery.service-start rp-cdn-2:nginx"
-sed -i.bak "s/^recovered .*/recovered $(($(date +%s) - 61 * 60))/" "$WORK/state/last"
+sed -i.bak "s/^recovered .*/recovered $(($(date +%s) - 61 * 60))/" "$(last_file rp-cdn-2)"
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 2
 expect_no_action
@@ -220,7 +231,7 @@ call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 0
 expect_called "orbit-fault@rp-cdn-2 sudo -n systemctl start nginx"
 echo "rerun_minutes 0" >"$WORK/conf"
-sed -i.bak "s/^recovered .*/recovered $(date +%s)/" "$WORK/state/last"
+sed -i.bak "s/^recovered .*/recovered $(date +%s)/" "$(last_file rp-cdn-2)"
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 2
 expect_no_action
@@ -235,22 +246,90 @@ CASE="새 장애를 넣으면 이전 장애는 다시 복구하지 않는다"
 reset
 call "infra.service-stop rp-cdn-2:nginx"
 call "recovery.service-start rp-cdn-2:nginx"
-call "infra.vm-poweroff fw-1"
+call "infra.vm-poweroff rp-cdn-2"
 expect_rc 0
-call "recovery.vm-start fw-1"
+call "recovery.vm-start rp-cdn-2"
 expect_rc 0
 call "recovery.service-start rp-cdn-2:nginx"
 expect_rc 2
 expect_no_action
-expect_log 'detail="되돌릴 장애가 없음. 마지막 장애의 복구가 아님. 마지막: recovery.vm-start fw-1"'
+expect_log 'detail="되돌릴 장애가 없음. 마지막 장애의 복구가 아님. 마지막: recovery.vm-start rp-cdn-2"'
 reset
 call "infra.service-stop rp-cdn-2:nginx"
 call "recovery.service-start rp-cdn-2:nginx"
 echo ssh >"$WORK/fail"
-call "infra.service-stop rp-cdn-1:nginx"
+call "infra.service-stop rp-cdn-2:keepalived"
 expect_rc 1
 rm -f "$WORK/fail"
-[ ! -e "$WORK/state/last" ] || fail "새 장애가 실패해도 마지막 장애를 지워야 함"
+grep -qF "fault infra.service-stop" "$(last_file rp-cdn-2)" 2>/dev/null && fail "새 장애가 실패해도 이 장비의 마지막 장애를 지워야 함"
+
+CASE="다른 장비의 새 장애는 마지막 장애를 지우지 않는다"
+reset
+call "infra.service-stop rp-cdn-2:nginx"
+call "recovery.service-start rp-cdn-2:nginx"
+call "infra.vm-poweroff fw-1"
+expect_rc 0
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+[[ $out == *"다시 복구"* ]] || fail "출력에 다시 복구가 없음: $out"
+call "recovery.vm-start fw-1"
+expect_rc 0
+expect_no_state
+
+CASE="장비가 다르면 함께 넣고 따로 되돌린다"
+reset
+call "infra.vm-poweroff fw-1"
+expect_rc 0
+call "infra.service-stop rp-ota-1:nginx"
+expect_rc 0
+call "infra.vm-nic-down ota-main-1"
+expect_rc 0
+expect_state fw-1 "fault infra.vm-poweroff"
+expect_state rp-ota-1 "target rp-ota-1:nginx"
+expect_state ota-main-1 "mac 52:54:00:aa:bb:01"
+call "status"
+expect_rc 0
+[ "$(grep -c '^fault ' <<<"$out")" = 3 ] || fail "status에 장애 셋이 없음: $out"
+for t in fw-1 rp-ota-1:nginx ota-main-1; do
+  [[ $out == *"target $t"* ]] || fail "status에 $t 없음: $out"
+done
+# 같은 쌍 같은 쪽의 다른 장비는 받는다
+call "infra.vm-poweroff ota-main-2"
+expect_rc 0
+call "infra.pod-delete ota-main/orbit-server"
+expect_rc 0
+expect_state ota-main_orbit-server "pod pod/orbit-server-abc"
+for cmd in "infra.vm-poweroff fw-2" "infra.service-stop fw-2:keepalived" "infra.vm-poweroff rp-ota-2" \
+  "infra.service-stop ota-sub-3:k3s" "infra.deployment-zero ota-sub/traefik"; do
+  call "$cmd"
+  expect_rc 2
+  expect_no_action
+  expect_log "반대쪽에 풀리지 않은 장애가 있음"
+done
+for cmd in "infra.vm-nic-down fw-1" "infra.service-stop ota-main-1:k3s" "infra.deployment-zero ota-main/orbit-server"; do
+  call "$cmd"
+  expect_rc 2
+  expect_no_action
+  expect_log "같은 장비에 풀리지 않은 장애가 있음"
+done
+call "recovery.service-start rp-ota-1:nginx"
+expect_rc 0
+expect_state fw-1 "fault infra.vm-poweroff"
+call "infra.vm-poweroff rp-ota-2"
+expect_rc 0
+call "recovery.vm-start rp-ota-2"
+expect_rc 0
+call "recovery.vm-start fw-1"
+expect_rc 0
+call "recovery.vm-nic-up ota-main-1"
+expect_rc 0
+call "recovery.vm-start ota-main-2"
+expect_rc 0
+call "recovery.pod-ready ota-main/orbit-server"
+expect_rc 0
+expect_no_state
+call "status"
+[ "$out" = none ] || fail "모두 되돌린 뒤 status가 none이 아님: $out"
 
 CASE="list"
 reset
