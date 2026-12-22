@@ -224,6 +224,16 @@
 - [ ] fw-1 VM 60초 종료 장애 뒤 VIP가 fw-2에 남아도(nopreempt) 복구 끝으로 기록되고, 핀·기록지 비고에 `VIP fw 주인 … → …(nopreempt)`가 남으며 다음 장애를 막지 않는다 (#145)
 - [ ] fw·rp 노드 하나를 끄면 그 노드의 `orbit_vip_owner` 줄이 Prometheus 즉시 조회에서 바로 사라진다(직접 수집의 staleness). 돌아오지 않으면 10분 뒤 복구 실패로 남는다 (#145)
 
+### 장비가 다른 인프라 장애 함께 넣기 (#196)
+
+astra에 새 장애 스크립트를 적용하고([astra에 올리기](../infra-fault/README.md#astra에-올리기)) io 실행 서버를 다시 설치한 뒤 확인한다.
+
+- [ ] astra에 스크립트를 적용한 뒤 `ssh orbit-fault status`가 되고, `/var/lib/orbit-fault`에 `active.d`·`last.d`·`lock.d`가 생기며 예전 `active`·`last` 파일이 남지 않는다
+- [ ] `ssh orbit-fault list`의 대상 줄에 쌍과 쪽이 붙는다(`target fw-1 vm fw main`)
+- [ ] 앱(실행 서버 모드)에서 fw-1, rp-ota-1, ota-main 노드 하나에 장애를 함께 넣으면 셋 다 받아들여지고, 각자 정한 시간 뒤에 복구되며 기록지에 세 줄이 남는다
+- [ ] 장애가 진행 중일 때 같은 장비(`fw-1`에 다른 종류)나 같은 쌍의 반대쪽(`fw-2`)에 넣으면 이유와 함께 거부된다
+- [ ] 같은 클러스터의 노드 둘에 겹쳐 넣으면 두 장애의 기록지 비고에 `같은 쌍 같은 쪽 장애와 겹침`이 남고, 먼저 되돌린 노드가 복구 실패로 끝나지 않는다
+
 ### 차량 볼륨 SSD TRIM (#189)
 
 - [ ] `install.sh <io>` 뒤 `systemctl list-timers orbit-data-fstrim.timer`에 다음 정각이 나오고, 정각마다 `journalctl -u orbit-data-fstrim.service`에 `/data: <양> trimmed on /dev/sdd`가 남는다. `status`의 `디스크 TRIM(/data)` 줄에 마지막 시각이 나온다 ([TRIM](io-setup.md#trim))
@@ -247,7 +257,7 @@
 - [ ] nginx를 멈추고 자동 복구가 서비스를 돌려놓지 못하면, 10분 뒤 복구 요청이 만들어져 실행되고 핀(`[RECOVERY]`)과 보고서에 남는다 (#132)
 - [ ] io에서 `ssh orbit-fault infra.service-stop rp-cdn-2:nginx` → `recovery.service-start rp-cdn-2:nginx` 뒤 같은 복구를 한 번 더 부르면 `ok ... (다시 복구)`이고 `fault.log`·`journalctl -t orbit-fault`에 `detail="다시 복구: ..."`가 남는다 ([다시 복구](../infra-fault/README.md#다시-복구)) (#143)
 - [ ] nginx 멈춤 → 자동 복구 성공 → 서비스가 돌아오지 않은 상태에서 Claude가 고른 `recovery.service-start rp-cdn-2:nginx`가 실행되고 핀·보고서에 남는다 (#143)
-- [ ] 다른 장애를 넣은 뒤에는 이전 장애의 복구가 거부된다 (#143)
+- [ ] 같은 장비에 다른 장애를 넣은 뒤에는 그 장비의 이전 장애의 복구가 거부된다 (#143, 장비별로 바뀜 #196)
 
 ### 시나리오 장애 (#101)
 

@@ -309,9 +309,9 @@ API 판 2(#107)부터 소켓으로 바뀌었다. 판 1 실행 서버(`127.0.0.1:
 | `POST /v1/fleet` | io에 차량 묶음 띄우기. 본문은 관리 앱 띄우기 값과 같은 `fleet.Spec`(`{"title": "LoadTest", "count": 100, "agentVersion": "1.4.0", ...}`, `agentVersion`은 비울 수 없음). 이미지·네트워크 준비가 끝나 첫 차량을 띄울 때까지 기다린 뒤 202로 진행(`batch`가 묶음 이름)을 돌려주고, 나머지는 서버가 뒤에서 띄운다. 이어지는 진행은 `GET /v1/fleet`, 끝 결과는 서버 로그(`차량 띄우기 끝`)로 본다. 2분 안에 준비가 끝나지 않으면 묶음 이름만 담아 답하고 띄우기는 이어 간다. 값이 틀리면 400(io를 바꾸지 않음), 준비 실패는 502, 일정이 켜져 있거나 다른 쪽이 차량 묶음 잠금을 잡고 있으면(앞 띄우기, 돌고 있는 시나리오 작업, 일정의 묶음 전환) 409. 띄우기는 끝날 때까지 잠금을 잡으므로, 그동안 넣은 작업은 띄우기가 끝난 뒤 시작하고(작업 로그에 기다린 이유) 켠 일정은 묶음 전환을 2분마다 다시 본다 |
 | `POST /v1/firmware` | 펌웨어 만들기·서명·등록. 본문 `{"models": ["PORTER"], "versions": ["1.0.1", "1.0.2"], "sizeMb": 2}`(차종×버전의 모든 짝, 크기 1~2,048MB). 서버가 자동 회차와 같은 자격증명(Vault AppRole, OTA 관리자 토큰)으로 파일을 만들어 서명하고 OTA 서버에 올린 뒤 io의 임시 파일(`rounds/firmware-*`)을 지운다(만드는 중에 서버가 꺼져 남은 것은 다음 요청이 지운다). 200으로 파일마다 결과(`[{"name": "PORTER-1.0.1.bin", "model": "PORTER", "version": "1.0.1", "state": "registered", "artifactId": 123}]`)를 돌려준다: 이미 등록된(폐기 안 된) 차종·버전은 다시 올리지 않고 `skipped`, 올리지 못한 파일은 `failed`와 이유(`error`)이고 나머지는 계속 올린다. 값이 틀리면 400(아무것도 만들지 않음), AppRole이 없는 서버는 503, 자동 회차가 돌거나 정리가 끝나지 않았거나(`rounds/pending`) 앞 펌웨어 만들기가 돌고 있으면 409(만들기는 한 번에 하나만 돌고, 그동안 시작한 자동 회차는 만들기가 끝난 뒤 자기 펌웨어를 등록한다), 만들기·서명이나 서버 펌웨어 조회가 실패하면 502. 요청은 10분까지 기다리고, 그 안에 끝나지 않으면 남은 파일이 `failed`로 온다. **이 API로 만든 펌웨어는 서버가 지우지 않는다.** 요청이 도중에 끊겨 응답을 받지 못했으면 등록된 파일은 서버 로그(`펌웨어 만들기 끝`)로 본다. 자동 회차는 자기가 만들 차종·버전이 이미 서버에 있으면 시작하지 않으므로(아래 "자동 회차" 2번), 회차 대상 차종에 차량의 지금 버전보다 높은 버전을 남겨 두면 다음 자동 회차가 실패한다. 다 쓴 펌웨어는 관리 앱 펌웨어 화면 `서버 펌웨어`에서 지운다 |
 | `POST /v1/faults` | 장애 걸기·풀기. 본문 `{"action": "netem" 또는 "clear-netem", "ids": [...], "netem": {"delayMs": 200}, "clearAfterSec": 300}` |
-| `POST /v1/infra-faults` | 인프라 장애 넣기. 본문 `{"owner": "<이름>", "part": "infra.vm-poweroff", "target": "rp-cdn-1", "durationSec": 60}`. 넣기만 기다리고 202로 기록을 돌려준다. 길이 뒤 복구·감지·핀은 서버가 이어 간다. 앞 장애가 끝나지 않았거나 복구 실패로 막혀 있으면 409 |
-| `GET /v1/infra-faults` | 진행 중인 장애(`active`), 복구 실패로 다음 장애를 막고 있는 장애(`blocked`), 최근 기록 20개 |
-| `POST /v1/infra-faults/retry`, `/dismiss` | 복구 실패한 장애의 복구 짝 다시 부르기, 손으로 되돌린 뒤 막힘 풀기 |
+| `POST /v1/infra-faults` | 인프라 장애 넣기. 본문 `{"owner": "<이름>", "part": "infra.vm-poweroff", "target": "rp-cdn-1", "durationSec": 60}`. 넣기만 기다리고 202로 기록을 돌려준다. 길이 뒤 복구·감지·핀은 서버가 이어 간다. 장비가 다르면 앞 장애가 끝나지 않아도 받는다. 같은 장비(VM과 그 VM의 서비스는 같은 장비)나 같은 쌍의 반대쪽에 끝나지 않은 장애가 있거나, 복구 실패로 막혀 있으면 이유와 함께 409 |
+| `GET /v1/infra-faults` | 끝나지 않은 장애 모두(`actives`), 복구 실패로 새 장애를 막고 있는 장애 모두(`blockedAll`), 최근 기록 20개. 모두 새것부터다. `active`·`blocked`는 각 목록의 첫 장애다 |
+| `POST /v1/infra-faults/retry`, `/dismiss` | 복구 실패한 장애의 복구 짝 다시 부르기, 손으로 되돌린 뒤 막힘 풀기. 복구에 실패한 장애가 여럿이면 `?id=<기록 번호>`로 고르고, 없으면 가장 나중에 넣은 것이다. 그런 장애가 없으면 409. 모두 풀어야 새 장애를 받는다 |
 | `GET /v1/infra-faults/sheet`, `/sheet.csv`, `/sheet.md` | 장애 기록지 전체(회차 밖에서 넣은 장애 포함). JSON, CSV, Markdown 표 |
 | `GET /v1/jobs/{id}/faults.csv`, `/faults.md` | 그 회차의 장애 기록지 |
 | `GET /v1/jobs/{id}/record`, `/attachments/{name}` | 장애 검증 기록지(Markdown), 첨부 폴더의 패널 사진(PNG)·사진 목록(`shots.md`) |
@@ -326,7 +326,7 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 
 `clearAfterSec` 풀기 예약은 서비스의 자식 프로세스라, 그 사이에 서비스를 다시 시작하면 사라진다. 다시 시작한 뒤에는 `clear-netem`으로 푼다.
 
-인프라 장애 복구 타이머는 `infra-faults.json`에 남겨 서비스를 다시 시작해도 이어 간다. 길이가 지났으면 뜨자마자 복구 짝을 부르고, 넣는 도중 꺼졌으면 들어갔는지 몰라 바로 되돌린다(복구 짝은 여러 번 불러도 같다). 복구 짝이 실패하거나 복구 짝 뒤 10분 안에 감지 신호(VIP 주인·파드 수)가 넣기 전으로 돌아오지 않으면 `인프라 복구 실패` 핀을 남기고 다음 인프라 장애를 거절한다. 대상을 확인해 `retry`로 다시 복구하거나, 손으로 되돌린 뒤 `dismiss`로 푼다. 감지 신호는 Grafana 토큰으로 Prometheus를 읽으므로, 토큰이 없으면 감지·복구 끝을 신호로 재지 않고 복구 짝이 끝난 시각을 복구 끝으로 적는다.
+인프라 장애 복구 타이머는 `infra-faults.json`에 남겨 서비스를 다시 시작해도 이어 간다. 길이가 지났으면 뜨자마자 복구 짝을 부르고, 넣는 도중 꺼졌으면 들어갔는지 몰라 바로 되돌린다(복구 짝은 여러 번 불러도 같다). 복구 짝이 실패하거나 복구 짝 뒤 10분 안에 감지 신호(VIP 주인·파드 수)가 넣기 전으로 돌아오지 않으면 `인프라 복구 실패` 핀을 남기고 장비와 관계없이 새 인프라 장애를 모두 거절한다(이미 넣은 다른 장애는 그대로 이어 간다). 대상을 확인해 `retry`로 다시 복구하거나, 손으로 되돌린 뒤 `dismiss`로 푼다. 같은 쌍 같은 쪽의 장비에 겹쳐 넣은 장애는 두 기록의 비고에 겹친 장애를 남기고, 겹친 장애의 복구 짝이 끝난 때부터 10분을 다시 잰다(그 전에는 감지 신호가 넣기 전으로 돌아올 수 없다). 감지 신호는 Grafana 토큰으로 Prometheus를 읽으므로, 토큰이 없으면 감지·복구 끝을 신호로 재지 않고 복구 짝이 끝난 시각을 복구 끝으로 적는다.
 
 #### 자동 회차
 
@@ -355,7 +355,7 @@ curl -sS 127.0.0.1:8740/v1/jobs/1/report -o report.md
 
 기준 시험 시나리오에는 시나리오 장애(`app/README.md` "시나리오 장애", 예: 유지 20·35·50분)를 적을 수 있다. 실행기가 정한 때에 같은 `faultrun`으로 하나씩 넣으므로 인프라 장애 키가 없는 서버에서는 그 기준 시험을 시작하지 않고 기준 시험을 끈다. 상시 시험 틀에는 시나리오 장애를 두지 않는다(두면 계획을 `rejected/`로 옮김).
 
-회차는 장애를 하나까지만 넣는다(시나리오 장애가 있는 회차에는 회차 장애를 넣지 않는다). 계획의 시각(시작에서 분, 또는 진행률 %)이 되면 인프라 장애 자동 복구(`/v1/infra-faults`와 같은 `faultrun`, 넣은 쪽 `일정 <RUN_ID>`)로 넣고, 길이가 지나 복구가 끝날 때까지 회차 정리를 기다린다. 서버가 다시 떠 회차를 이어 가도 같은 장애를 두 번 넣지 않는다. 복구에 실패하면 그 회차는 실패로 끝나 일정이 꺼지고, 막힘(`GET /v1/infra-faults`의 `blocked`)을 `retry`·`dismiss`로 풀기 전에는 일정을 다시 켜도 새 회차를 시작하지 않고 Discord로 알린다. 인프라 장애 키(`-fault-host`·`-fault-key-file`)가 없는 서버나 차량 장애 계획은 큐에 넣지 않고 `rejected/`로 옮긴다(직접 넣은 장애 작업은 실행기가 시작하지 않고 실패로 끝낸다). 회차가 제한 시간(`roundTimeoutMinutes`)을 넘으면 캠페인을 비활성으로 바꾸고 회차를 끝낸 뒤 정리 순서대로 이어 간다. 정리의 휴지 단계에서 `restMinutes`(기본 10분) 동안 쉬며 잔잔해지기를 기다리고, 시작·끝에 `[POINT] 휴지 시작 · <RUN_ID>`·`[POINT] 휴지 끝 · <RUN_ID>` 핀(태그 `pin:rest`)을 남긴다. 상시 시험 회차가 휴지 안에 잔잔해지지 않으면 복구 흐름(`app/README.md` "상시 시험 복구")을 탄다.
+회차는 장애를 하나까지만 넣는다(시나리오 장애가 있는 회차에는 회차 장애를 넣지 않는다). 계획의 시각(시작에서 분, 또는 진행률 %)이 되면 인프라 장애 자동 복구(`/v1/infra-faults`와 같은 `faultrun`, 넣은 쪽 `일정 <RUN_ID>`)로 넣고, 길이가 지나 복구가 끝날 때까지 회차 정리를 기다린다. 서버가 다시 떠 회차를 이어 가도 같은 장애를 두 번 넣지 않는다. 복구에 실패하면 그 회차는 실패로 끝나 일정이 꺼지고, 막힘(`GET /v1/infra-faults`의 `blockedAll`)을 `retry`·`dismiss`로 풀기 전에는 일정을 다시 켜도 새 회차를 시작하지 않고 Discord로 알린다. 인프라 장애 키(`-fault-host`·`-fault-key-file`)가 없는 서버나 차량 장애 계획은 큐에 넣지 않고 `rejected/`로 옮긴다(직접 넣은 장애 작업은 실행기가 시작하지 않고 실패로 끝낸다). 회차가 제한 시간(`roundTimeoutMinutes`)을 넘으면 캠페인을 비활성으로 바꾸고 회차를 끝낸 뒤 정리 순서대로 이어 간다. 정리의 휴지 단계에서 `restMinutes`(기본 10분) 동안 쉬며 잔잔해지기를 기다리고, 시작·끝에 `[POINT] 휴지 시작 · <RUN_ID>`·`[POINT] 휴지 끝 · <RUN_ID>` 핀(태그 `pin:rest`)을 남긴다. 상시 시험 회차가 휴지 안에 잔잔해지지 않으면 복구 흐름(`app/README.md` "상시 시험 복구")을 탄다.
 
 회차 시작·끝·중단을 Discord로 알린다. 회차가 실패하거나 취소되면 일정을 모두 끈다(확인한 뒤 다시 켠다). 상시 시험 회차가 끝나면 Claude 분석(#108, 아래 "실행 서버가 분석 계정을 부르는 길")을 부르고, 분석 요약(판정, 요약, 다음에 볼 것, 분석 문서 위치)을 Discord로 보낸 뒤 Claude가 쓴 목록 추가 요청(`standing.catalogRequestDir`)을 검사해 통과한 것만 목록 파일에 `신규`로 넣는다(하루 상한 `standing.maxCatalogAddsPerDay`, 결과는 Discord, 요청은 `done/`·`rejected/`로 옮김). 상시 시험은 Claude 분석 호출이 실패하거나 다음 계획 파일이 없으면 상시 시험만 멈추고 알린다. 계획 파일이 생기면 이어 가고, 기준 시험은 그대로 돈다. 복구 흐름이 사람을 부르면 상시 시험은 사람이 다시 켤 때까지 멈춘다. 돌린 계획은 `done/`으로 옮기고, 신규 항목을 쓴 회차가 끝나면 목록 파일(`catalogFile`)에 결과(`검증됨`·`사용 안 함`)를 남긴다.
 
@@ -709,7 +709,8 @@ io에서:
 ```bash
 ssh orbit-fault list
 ssh orbit-fault infra.service-stop rp-cdn-2:nginx       # → ok infra.service-stop rp-cdn-2:nginx (복구: ...)
-ssh orbit-fault status                                  # → 지금 장애
+ssh orbit-fault status                                  # → 지금 장애 모두
+ssh orbit-fault infra.service-stop rp-cdn-1:nginx       # → 거부: 같은 쌍(rp-cdn) 반대쪽에 풀리지 않은 장애가 있음
 ssh orbit-fault recovery.service-start rp-cdn-2:nginx   # → ok
 ssh orbit-fault recovery.service-start rp-cdn-2:nginx   # → ok ... (다시 복구)
 ssh orbit-fault                                         # → 거부 (셸 없음)
@@ -725,7 +726,7 @@ journalctl -t orbit-fault --since -10min
 sudo -u orbit-fault ssh -o BatchMode=yes <io 주소> true   # → Permission denied (astra에는 공개키만 있음)
 ```
 
-장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 `sudo rm /var/lib/orbit-fault/active`로 지운다. 실행 서버가 넣은 장애면 그 뒤 관리 앱 인프라 카드의 `손으로 되돌렸음`(또는 `POST /v1/infra-faults/dismiss`)으로 실행 서버의 막힘도 푼다.
+장애를 되돌리지 못하고 상태만 남았으면(`status`가 `none`이 아님) 대상을 손으로 확인·복구한 뒤 그 장비의 상태 파일을 `sudo rm /var/lib/orbit-fault/active.d/<장비>`로 지운다(파일 이름은 [장비마다 장애 하나](../infra-fault/README.md#장비마다-장애-하나), 예: `rp-cdn-2`, `ota-main_orbit-server`). 실행 서버가 넣은 장애면 그 뒤 관리 앱 인프라 카드에서 그 장애의 `손으로 되돌렸음`(또는 `POST /v1/infra-faults/dismiss?id=<기록 번호>`)으로 실행 서버의 막힘도 푼다.
 
 ## 알림 경로 감시
 
