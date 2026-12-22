@@ -24,7 +24,7 @@ type fakeRuns struct {
 	finish  chan faultrun.State
 }
 
-func (f *fakeRuns) Inject(_ context.Context, fault faults.InfraFault, owner string) (faultrun.Record, error) {
+func (f *fakeRuns) InjectAlone(_ context.Context, fault faults.InfraFault, owner string) (faultrun.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.injects++

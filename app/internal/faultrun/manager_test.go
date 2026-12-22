@@ -409,6 +409,27 @@ func TestInjectsTogetherOnDifferentDevices(t *testing.T) {
 	assert.Len(t, w.Calls(), 4, "거부한 장애는 스크립트를 부르지 않는다")
 }
 
+// 시나리오·회차 장애는 장비가 달라도 앞 장애가 끝나야 넣는다. 사람이 넣는 장애는 그 뒤에도 함께 넣을 수 있다.
+func TestInjectAloneRefusesWhileAnyFaultIsUnfinished(t *testing.T) {
+	w := &world{}
+	m := newManager(t, w, &pins{})
+	m.Signals = nil
+	m.Now = time.Now // 길이(1시간)를 실제로 기다리게 둔다
+
+	first, err := m.InjectAlone(context.Background(), infra(t, "infra.vm-poweroff", "fw-1", 3600), "시나리오 1단계 장애 1")
+	require.NoError(t, err)
+	assert.Equal(t, StateInjected, first.State)
+
+	_, err = m.InjectAlone(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 60), "시나리오 2단계 장애 1")
+	require.ErrorIs(t, err, ErrBusy)
+	assert.Contains(t, err.Error(), "한 번에 하나만 넣는 장애")
+	assert.Len(t, w.Calls(), 1, "거부한 장애는 스크립트를 부르지 않는다")
+
+	_, err = m.Inject(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 3600), "tester")
+	assert.NoError(t, err)
+	assert.Len(t, m.Status().Actives, 2)
+}
+
 // 각자 정한 길이 뒤에 따로 되돌린다.
 func TestTogetherFaultsRecoverAfterOwnDuration(t *testing.T) {
 	w := &world{}

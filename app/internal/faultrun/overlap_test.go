@@ -17,11 +17,16 @@ type cluster struct {
 	mu    sync.Mutex
 	down  map[string]bool
 	stuck bool
+	// reject가 있으면 장애 스크립트가 넣기를 거부한다.
+	reject error
 }
 
 func (c *cluster) StartInfra(_ context.Context, f faults.InfraFault) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.reject != nil {
+		return "", c.reject
+	}
 	if c.down == nil {
 		c.down = map[string]bool{}
 	}
@@ -71,6 +76,23 @@ func TestSameSideOverlapIsNotedAndSettleRestarts(t *testing.T) {
 	assert.True(t, first.RecoveryStarted.Before(second.RecoveryStarted))
 	assert.True(t, first.Recovered.After(second.RecoveryStarted), "나중 노드가 켜진 뒤에야 넣기 전으로 돌아온다")
 	assert.Greater(t, first.Recovered.Sub(first.RecoveryStarted), m.Settle, "기다리는 시간을 다시 쟀다")
+}
+
+// 장애 스크립트가 거부해 들어가지 않은 장애는 겹친 것이 아니므로 앞 장애의 비고에 남기지 않는다.
+func TestRejectedFaultLeavesNoOverlapNote(t *testing.T) {
+	c := &cluster{}
+	m := newClusterManager(t, c)
+
+	first, err := m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "ota-main-1", 20), "tester")
+	require.NoError(t, err)
+	c.mu.Lock()
+	c.reject = exitErr(t, 2)
+	c.mu.Unlock()
+	second, err := m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "ota-main-2", 20), "tester")
+	require.Error(t, err)
+	require.Equal(t, StateRejected, second.State)
+
+	assert.NotContains(t, wait(t, m, first.ID).Note, "겹침")
 }
 
 // 겹친 장애가 모두 복구 짝을 끝낸 뒤에도 돌아오지 않으면 둘 다 기다리는 시간 뒤 실패로 끝난다.

@@ -109,9 +109,19 @@ func (m *Manager) Open(ctx context.Context) error {
 // 것이라 기록만 남긴다. 거부가 아닌 실패는 반쯤 들어갔을 수 있어 바로 복구 짝을 부른다.
 // 같은 장비나 같은 쌍 반대쪽의 장애가 끝나지 않았으면 ErrBusy, 복구에 실패한 장애가 있으면 ErrBlocked다.
 func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string) (Record, error) {
+	return m.inject(ctx, f, owner, false)
+}
+
+// InjectAlone은 끝나지 않은 장애가 하나도 없을 때만 넣는다. 장비가 달라도 앞 장애가 끝나지 않았으면 ErrBusy다.
+// 시나리오와 회차의 장애가 쓴다: 한 회차의 감지·복구 시각을 다른 장애와 섞이지 않게 재려고 한 번에 하나만 넣는다.
+func (m *Manager) InjectAlone(ctx context.Context, f faults.InfraFault, owner string) (Record, error) {
+	return m.inject(ctx, f, owner, true)
+}
+
+func (m *Manager) inject(ctx context.Context, f faults.InfraFault, owner string, alone bool) (Record, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), injectTimeout)
 	defer cancel()
-	id, err := m.reserve(f, owner)
+	id, err := m.reserve(f, owner, alone)
 	if err != nil {
 		return Record{}, err
 	}
@@ -150,6 +160,7 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 			r.Note = joinNote(r.Note, "넣기 실패로 바로 되돌림: "+err.Error())
 		}
 	})
+	m.noteOverlap(id)
 	m.pin(rec, f, "장애 넣음", "", now)
 	m.goDrive(id)
 	if err != nil {
@@ -159,7 +170,8 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 }
 
 // reserve는 막혀 있지 않고 함께 넣을 수 없는 장애가 없으면 넣는 중인 기록을 만든다.
-func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
+// alone이면 장비와 관계없이 끝나지 않은 장애가 있으면 만들지 않는다.
+func (m *Manager) reserve(f faults.InfraFault, owner string, alone bool) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.base == nil {
@@ -180,6 +192,9 @@ func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
 		if o, ok := catalog.FindTarget(r.Target); ok {
 			why = f.Target.Conflict(o)
 		}
+		if why == "" && alone {
+			why = "한 번에 하나만 넣는 장애(시나리오·회차)라 앞 장애가 끝나야 넣습니다"
+		}
 		if why != "" {
 			return 0, fmt.Errorf("%w: %s: %s (%s)", ErrBusy, why, r.Label, r.State)
 		}
@@ -193,12 +208,11 @@ func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
 		run = m.RunID()
 	}
 	// 같은 쌍 같은 쪽의 끝나지 않은 장애와는 감지 신호가 섞여 감지·복구 시각이 따로 넣을 때와 다를 수 있다.
-	// 두 기록의 비고에 서로를 남긴다.
+	// 이 기록의 비고에 앞 장애를 남긴다. 앞 장애의 비고에는 이 장애가 들어간 뒤에 남긴다(noteOverlap).
 	note := ""
-	for i := range m.recs {
-		if r := &m.recs[i]; !r.State.Finished() && sameSide(r.Target, f.Target.Name) {
+	for _, r := range m.recs {
+		if !r.State.Finished() && sameSide(r.Target, f.Target.Name) {
 			note = joinNote(note, overlapNote(r.ID, r.Label))
-			r.Note = joinNote(r.Note, overlapNote(id, f.Label()))
 		}
 	}
 	m.recs = append(m.recs, Record{
@@ -223,6 +237,28 @@ func sameSide(a, b string) bool {
 
 func overlapNote(id int64, label string) string {
 	return fmt.Sprintf("같은 쌍 같은 쪽 장애와 겹침: #%d %s", id, label)
+}
+
+// noteOverlap은 장애 id가 들어간 뒤, 먼저 넣어 아직 끝나지 않은 같은 쌍 같은 쪽 장애의 비고에 id를 남긴다.
+// 장애 스크립트가 거부해 들어가지 않은 장애는 겹친 것이 아니므로 넣기 전(reserve)에는 남기지 않는다.
+// id보다 나중에 넣은 장애는 자기가 들어갈 때 id의 비고에 남긴다.
+func (m *Manager) noteOverlap(id int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(id)
+	if i < 0 {
+		return
+	}
+	me, noted := m.recs[i], false
+	for j := range m.recs {
+		if r := &m.recs[j]; r.ID < id && !r.State.Finished() && sameSide(r.Target, me.Target) {
+			r.Note = joinNote(r.Note, overlapNote(me.ID, me.Label))
+			noted = true
+		}
+	}
+	if noted {
+		m.saveLocked()
+	}
 }
 
 // overlapHeld는 기록 id와 같은 쌍 같은 쪽에, 아직 복구 짝이 끝나지 않은(대상이 내려가 있는) 다른 장애가 있는지다.
@@ -276,6 +312,7 @@ func (m *Manager) drive(id int64) {
 			r.State, r.RecoverAt = StateInjected, now
 			r.Note = joinNote(r.Note, "넣는 도중 실행 서버가 꺼져 바로 되돌림")
 		})
+		m.noteOverlap(id) // 들어갔을 수 있으므로 겹친 장애의 비고에도 남긴다
 	}
 
 	// 감지는 복구 짝이 끝날 때까지 따로 본다. 파드 강제 삭제처럼 바로 복구를 부르는 장애도 감지를 놓치지 않게

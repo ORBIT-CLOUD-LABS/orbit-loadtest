@@ -66,7 +66,8 @@ type faultSpan struct {
 }
 
 // validateFaults는 where(“2단계”, “유지 구간”)의 장애 항목을 본다. window가 0보다 크면 넣는 때가 그 안이어야 한다.
-// 같은 기준의 장애끼리 시간이 겹치면 막는다. 장애 스크립트가 한 번에 하나만 받아 뒤 장애가 거부되기 때문이다.
+// 같은 기준의 장애끼리 시간이 겹치면 막는다. 시나리오 장애는 한 번에 하나만 넣어(faultrun.InjectAlone) 뒤 장애가
+// 거부되기 때문이다.
 func validateFaults(where string, list []catalog.Step, window time.Duration) []string {
 	var p []string
 	var spans []faultSpan
