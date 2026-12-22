@@ -229,9 +229,25 @@ reject() {
   exit 2
 }
 
-# open_state: 장비별 상태·잠금 폴더를 만든다
+# open_state: 장비별 상태·잠금 폴더를 만들고, 장애를 하나만 받던 때의 상태 파일(active, last)이 남아 있으면
+# 장비별 파일로 옮긴다. 스크립트를 바꾼 뒤 처음 부를 때 한 번 일어난다
 open_state() {
   mkdir -p "$ACTIVE_DIR" "$LAST_DIR" "$LOCK_DIR"
+  [ -f "$STATE_DIR/active" ] || [ -f "$STATE_DIR/last" ] || return 0
+  lock_state
+  migrate_old active "$ACTIVE_DIR"
+  migrate_old last "$LAST_DIR"
+  unlock_state
+}
+
+# migrate_old <예전 파일 이름> <장비별 폴더>: 예전 상태 파일을 그 대상의 장비 파일로 옮긴다. 상태 잠금을 잡고 부른다.
+# 대상을 읽지 못하면 어느 장비의 장애인지 몰라 거부한다(사람이 확인한 뒤 지운다)
+migrate_old() {
+  local file=$STATE_DIR/$1 t
+  [ -f "$file" ] || return 0   # 잠금을 기다리는 동안 다른 호출이 옮겼다
+  t=$(state_get target "$file")
+  target_class "$t" >/dev/null || reject "예전 상태 파일 ${1}의 대상을 읽지 못해 장비별 파일로 옮기지 못함. 확인한 뒤 지운다"
+  mv -f "$file" "$2/$(slot_key "$t")"
 }
 
 # lock_state: 상태 잠금을 잡는다. unlock_state로 놓는다(끝나면 저절로 놓인다)

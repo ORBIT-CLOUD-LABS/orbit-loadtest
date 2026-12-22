@@ -261,7 +261,7 @@ echo ssh >"$WORK/fail"
 call "infra.service-stop rp-cdn-2:keepalived"
 expect_rc 1
 rm -f "$WORK/fail"
-grep -qF "fault infra.service-stop" "$(last_file rp-cdn-2)" 2>/dev/null && fail "새 장애가 실패해도 이 장비의 마지막 장애를 지워야 함"
+[ ! -e "$(last_file rp-cdn-2)" ] || fail "새 장애가 실패해도 이 장비의 마지막 장애를 지워야 함"
 
 CASE="다른 장비의 새 장애는 마지막 장애를 지우지 않는다"
 reset
@@ -330,6 +330,46 @@ expect_rc 0
 expect_no_state
 call "status"
 [ "$out" = none ] || fail "모두 되돌린 뒤 status가 none이 아님: $out"
+
+CASE="예전 상태 파일(active)을 장비별 파일로 옮긴다"
+reset
+printf 'fault infra.service-stop\ntarget rp-cdn-2:nginx\nrecovery recovery.service-start\ncaller io\nstarted 2026-12-16T15:00:00+0900\n' >"$WORK/state/active"
+call "status"
+expect_rc 0
+[[ $out == *"target rp-cdn-2:nginx"* ]] || fail "옮긴 장애가 status에 없음: $out"
+[ ! -e "$WORK/state/active" ] || fail "예전 active가 남음"
+expect_state rp-cdn-2 "recovery recovery.service-start"
+call "infra.vm-poweroff rp-cdn-1"
+expect_rc 2
+expect_no_action
+expect_log "같은 쌍(rp-cdn) 반대쪽에 풀리지 않은 장애가 있음"
+call "infra.vm-poweroff fw-1"
+expect_rc 0
+call "recovery.service-start rp-cdn-2:nginx"
+expect_rc 0
+expect_called "orbit-fault@rp-cdn-2 sudo -n systemctl start nginx"
+call "recovery.vm-start fw-1"
+expect_rc 0
+expect_no_state
+
+CASE="예전 마지막 장애(last)를 옮겨 다시 복구를 받는다"
+reset
+printf 'fault infra.deployment-zero\ntarget cdn-main/edge\nrecovery recovery.deployment-restore\nreplicas edge-seoul 2\nrecovered %s\n' "$(date +%s)" >"$WORK/state/last"
+call "recovery.deployment-restore cdn-main/edge"
+expect_rc 0
+expect_called "-n cdn scale deployment/edge-seoul --replicas=2"
+[[ $out == *"다시 복구"* ]] || fail "출력에 다시 복구가 없음: $out"
+[ ! -e "$WORK/state/last" ] || fail "예전 last가 남음"
+[ -e "$(last_file cdn-main_edge)" ] || fail "장비별 마지막 장애가 없음"
+
+CASE="예전 상태 파일의 대상을 읽지 못하면 거부하고 그대로 둔다"
+reset
+echo "fault infra.vm-poweroff" >"$WORK/state/active"
+call "infra.vm-poweroff fw-1"
+expect_rc 2
+expect_no_action
+expect_log "예전 상태 파일 active의 대상을 읽지 못해"
+[ -e "$WORK/state/active" ] || fail "읽지 못한 예전 active를 지움"
 
 CASE="list"
 reset
