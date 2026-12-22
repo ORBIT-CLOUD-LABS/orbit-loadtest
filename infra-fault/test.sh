@@ -376,7 +376,10 @@ reset
 call "list"
 expect_rc 0
 [[ $out == *"fault infra.service-stop recovery.service-start service"* ]] || fail "list에 장애가 없음: $out"
-[[ $out == *"target ota-main-3:k3s service"* ]] || fail "list에 대상이 없음: $out"
+for line in "target fw-2 vm fw sub" "target rp-core-1:keepalived service rp-core main" "target ota-main-3:k3s service ota main" \
+  "target cdn-sub-1 vm cdn sub" "target cdn-sub/edge workload cdn sub"; do
+  grep -qxF -- "$line" <<<"$out" || fail "list에 대상 줄이 없음: $line"
+done
 [[ $out != *vault* ]] || fail "list에 vault가 있음"
 
 if [ "$FAILS" -eq 0 ]; then echo "ok"; else echo "${FAILS}개 실패"; exit 1; fi
