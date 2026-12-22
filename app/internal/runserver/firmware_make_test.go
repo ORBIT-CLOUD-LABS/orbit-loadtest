@@ -102,6 +102,32 @@ func TestMakeFirmwareRejectsBadRequestBeforeCreating(t *testing.T) {
 	assert.ErrorIs(t, err, os.ErrNotExist, "잘못된 요청은 아무것도 만들지 않는다")
 }
 
+func TestRoundsMakeFirmware(t *testing.T) {
+	rs, log, _ := newRounds(t)
+	out, err := rs.MakeFirmware(context.Background(), request(""))
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	assert.Equal(t, FirmwareRegistered, out[0].State)
+	assert.Equal(t, []string{"register K6-A 1.0.0", "register K6-B 1.0.0"}, log.calls)
+	assertEmptyDir(t, rs.Dir)
+
+	// 자동 회차가 돌거나 정리가 끝나지 않았으면 만들지 않는다.
+	require.NoError(t, os.WriteFile(rs.pendingPath(), []byte("RUN\n"), 0o644))
+	_, err = rs.MakeFirmware(context.Background(), request(""))
+	assert.ErrorIs(t, err, ErrRoundPending)
+	assert.ErrorContains(t, err, "RUN")
+	assert.Len(t, log.calls, 2)
+
+	// Edge 토큰이 없어 자동 회차를 못 돌리는 서버도 서명·OTA만 있으면 만든다.
+	rs, _, _ = newRounds(t)
+	rs.Edge = nil
+	_, err = rs.MakeFirmware(context.Background(), request(""))
+	require.NoError(t, err)
+	rs.Signer = nil
+	_, err = rs.MakeFirmware(context.Background(), request(""))
+	assert.ErrorIs(t, err, ErrNoFirmwareCredentials)
+}
+
 func TestMakeFirmwareNeedsCredentials(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "data")
 	_, err := MakeFirmware(context.Background(), request(""), parent, nil, &fakeArtifacts{})
