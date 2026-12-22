@@ -222,7 +222,8 @@ func run() error {
 	}
 	q.Gate = fleetGate(fleetLock)
 	injector := faults.Injector{Runner: runner, Netshoot: o.images.Netshoot, Infra: infra}
-	api := &runapi.Server{Queue: q, Control: executor, Reports: reports, Fleet: m, Faults: injector, Version: version}
+	// 펌웨어 만들기(POST /v1/firmware)는 자동 회차와 같은 서명(AppRole)·OTA 자격증명을 쓴다.
+	api := &runapi.Server{Queue: q, Control: executor, Reports: reports, Fleet: m, Faults: injector, Firmware: rounds, Version: version}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
