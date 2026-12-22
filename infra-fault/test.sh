@@ -370,6 +370,13 @@ expect_rc 2
 expect_no_action
 expect_log "예전 상태 파일 active의 대상을 읽지 못해"
 [ -e "$WORK/state/active" ] || fail "읽지 못한 예전 active를 지움"
+# 복구 호출은 거부(2)가 아니라 실패(1)다. 거부면 실행 서버가 이미 되돌린 것으로 본다
+call "recovery.vm-start fw-1"
+expect_rc 1
+expect_no_action
+expect_log 'command="recovery.vm-start fw-1" result=failed detail="예전 상태 파일 active의 대상을 읽지 못해'
+call "status"
+expect_rc 2
 
 CASE="list"
 reset

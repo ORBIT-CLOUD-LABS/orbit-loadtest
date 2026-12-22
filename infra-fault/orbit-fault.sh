@@ -229,6 +229,16 @@ reject() {
   exit 2
 }
 
+# state_error <이유>: 상태를 보거나 옮기지 못했을 때 끝낸다. 복구 호출(STATE_ERROR=fail)은 실패(종료 코드 1)로,
+# 나머지는 거부(2)로 끝낸다. 복구 호출을 거부하면 부른 쪽(실행 서버)이 이미 되돌린 것으로 보기 때문이다
+STATE_ERROR=reject
+state_error() {
+  [ "$STATE_ERROR" = fail ] || reject "$1"
+  record failed "$1"
+  echo "실패: $1" >&2
+  exit 1
+}
+
 # open_state: 장비별 상태·잠금 폴더를 만들고, 장애를 하나만 받던 때의 상태 파일(active, last)이 남아 있으면
 # 장비별 파일로 옮긴다. 스크립트를 바꾼 뒤 처음 부를 때 한 번 일어난다
 open_state() {
@@ -246,14 +256,14 @@ migrate_old() {
   local file=$STATE_DIR/$1 t
   [ -f "$file" ] || return 0   # 잠금을 기다리는 동안 다른 호출이 옮겼다
   t=$(state_get target "$file")
-  target_class "$t" >/dev/null || reject "예전 상태 파일 ${1}의 대상을 읽지 못해 장비별 파일로 옮기지 못함. 확인한 뒤 지운다"
+  target_class "$t" >/dev/null || state_error "예전 상태 파일 ${1}의 대상을 읽지 못해 장비별 파일로 옮기지 못함. 확인한 뒤 지운다"
   mv -f "$file" "$2/$(slot_key "$t")"
 }
 
 # lock_state: 상태 잠금을 잡는다. unlock_state로 놓는다(끝나면 저절로 놓인다)
 lock_state() {
   exec 8>"$STATE_LOCK"
-  flock -w "$STATE_LOCK_WAIT" 8 || reject "다른 호출이 상태를 보는 중이라 ${STATE_LOCK_WAIT}초를 기다리다 그만둠"
+  flock -w "$STATE_LOCK_WAIT" 8 || state_error "다른 호출이 상태를 보는 중이라 ${STATE_LOCK_WAIT}초를 기다리다 그만둠"
 }
 
 unlock_state() {
@@ -418,6 +428,7 @@ do_part() {
   key=$(slot_key "$t")
   STATE_FILE=$ACTIVE_DIR/$key
   LAST_FILE=$LAST_DIR/$key
+  [ "$part" = "$fault" ] || STATE_ERROR=fail
   open_state
   # 같은 장비를 둘이 함께 부르면 하나만 받는다. 넣기·되돌리기가 끝날 때까지 잡는다
   exec 9>"$LOCK_DIR/$key"
