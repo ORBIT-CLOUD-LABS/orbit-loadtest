@@ -2,6 +2,7 @@ package runclient
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -50,8 +51,15 @@ func TestInjectInfraRecoversOnServer(t *testing.T) {
 	assert.Equal(t, "rp-cdn-2:nginx", sheet[0].Target)
 	assert.False(t, sheet[0].Recovered.IsZero())
 
-	_, err = c.RetryInfra(ctx)
+	assert.Empty(t, st.Actives)
+	assert.Empty(t, st.BlockedAll)
+
 	var apiErr *APIError
+	_, err = c.RetryInfra(ctx, 0)
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusConflict, apiErr.Status, "실패한 장애가 없으면 다시 복구할 것이 없다")
+	_, err = c.DismissInfra(ctx, rec.ID)
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusConflict, apiErr.Status, "기록 번호로 골라도 실패한 장애가 아니면 풀 것이 없다")
+	assert.Contains(t, apiErr.Error(), fmt.Sprintf("기록 %d", rec.ID))
 }

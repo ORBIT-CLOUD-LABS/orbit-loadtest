@@ -241,14 +241,60 @@ func TestRecoveryFailureBlocksNextFault(t *testing.T) {
 	w.mu.Lock()
 	w.recoverErr = nil
 	w.mu.Unlock()
-	rec, err = m.Retry()
+	rec, err = m.Retry(0)
 	require.NoError(t, err)
 	rec = wait(t, m, rec.ID)
 	assert.Equal(t, StateDone, rec.State, rec.Error)
 	assert.Contains(t, rec.Note, "다시 복구: VM 켜기 실패")
 	assert.Nil(t, m.Status().Blocked)
-	_, err = m.Retry()
+	_, err = m.Retry(0)
 	assert.ErrorIs(t, err, ErrNothingToResolve)
+}
+
+// 함께 넣은 장애가 둘 다 복구에 실패하면 기록 번호로 하나씩 푼다. 다 풀어야 새 장애를 받는다.
+func TestResolvesFailedFaultsByID(t *testing.T) {
+	w := &world{recoverErr: errors.New("ssh: 연결 거부")}
+	m := newManager(t, w, &pins{})
+	m.Signals = nil
+
+	fw, err := m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "fw-1", 20), "tester")
+	require.NoError(t, err)
+	rp, err := m.Inject(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 20), "tester")
+	require.NoError(t, err)
+	require.Equal(t, StateFailed, wait(t, m, fw.ID).State)
+	require.Equal(t, StateFailed, wait(t, m, rp.ID).State)
+
+	st := m.Status()
+	require.Len(t, st.BlockedAll, 2)
+	assert.Equal(t, rp.ID, st.BlockedAll[0].ID, "새것부터")
+	require.NotNil(t, st.Blocked)
+	assert.Equal(t, rp.ID, st.Blocked.ID)
+
+	_, err = m.Retry(99)
+	assert.ErrorIs(t, err, ErrNothingToResolve, "없는 기록")
+
+	w.mu.Lock()
+	w.recoverErr = nil
+	w.mu.Unlock()
+	rec, err := m.Retry(fw.ID)
+	require.NoError(t, err)
+	assert.Equal(t, fw.ID, rec.ID)
+	assert.Equal(t, StateDone, wait(t, m, fw.ID).State)
+
+	st = m.Status()
+	require.Len(t, st.BlockedAll, 1)
+	assert.Equal(t, rp.ID, st.BlockedAll[0].ID)
+	_, err = m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "cdn-main-1", 1), "tester")
+	assert.ErrorIs(t, err, ErrBlocked, "하나라도 남으면 막는다")
+	_, err = m.Dismiss(fw.ID)
+	assert.ErrorIs(t, err, ErrNothingToResolve, "이미 푼 기록")
+
+	rec, err = m.Dismiss(rp.ID)
+	require.NoError(t, err)
+	assert.True(t, rec.Dismissed)
+	assert.Empty(t, m.Status().BlockedAll)
+	_, err = m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "cdn-main-1", 1), "tester")
+	assert.NoError(t, err)
 }
 
 func TestNotRestoredInTimeFailsAndDismissUnblocks(t *testing.T) {
@@ -263,7 +309,7 @@ func TestNotRestoredInTimeFailsAndDismissUnblocks(t *testing.T) {
 	assert.True(t, rec.Recovered.IsZero())
 	assert.Contains(t, rec.Sheet().Note, "원래대로 돌아오지 않음")
 
-	rec, err = m.Dismiss()
+	rec, err = m.Dismiss(0)
 	require.NoError(t, err)
 	assert.True(t, rec.Dismissed)
 	assert.Nil(t, m.Status().Blocked)

@@ -395,9 +395,10 @@ func (m *Manager) fail(id int64, msg string) {
 	m.update(id, func(r *Record) { r.State, r.Error = StateFailed, msg })
 }
 
-// Retry는 복구에 실패한 장애의 복구 짝을 다시 부르고 신호가 돌아오기를 다시 기다린다. 뒤에서 이어 간다.
-func (m *Manager) Retry() (Record, error) {
-	rec, err := m.resolve(func(r *Record) {
+// Retry는 복구에 실패한 장애 id의 복구 짝을 다시 부르고 신호가 돌아오기를 다시 기다린다. 뒤에서 이어 간다.
+// id가 0이면 복구에 실패한 장애 가운데 가장 나중에 넣은 것이다.
+func (m *Manager) Retry(id int64) (Record, error) {
+	rec, err := m.resolve(id, func(r *Record) {
 		r.Note = joinNote(r.Note, "다시 복구: "+r.Error)
 		r.State, r.Error = StateRecovering, ""
 	})
@@ -408,24 +409,30 @@ func (m *Manager) Retry() (Record, error) {
 	return rec, nil
 }
 
-// Dismiss는 복구에 실패한 장애를 사람이 확인한 것으로 두고 다음 장애를 다시 받는다. 대상은 손으로
-// 원래대로 돌려놓은 뒤 부른다.
-func (m *Manager) Dismiss() (Record, error) {
-	return m.resolve(func(r *Record) { r.Dismissed = true })
+// Dismiss는 복구에 실패한 장애 id를 사람이 확인한 것으로 둔다. 대상은 손으로 원래대로 돌려놓은 뒤 부른다.
+// id가 0이면 복구에 실패한 장애 가운데 가장 나중에 넣은 것이다. 복구에 실패한 장애가 더 남아 있으면
+// 그것도 풀어야 새 장애를 다시 받는다.
+func (m *Manager) Dismiss(id int64) (Record, error) {
+	return m.resolve(id, func(r *Record) { r.Dismissed = true })
 }
 
-func (m *Manager) resolve(change func(r *Record)) (Record, error) {
+// resolve는 복구에 실패한 장애 id(0이면 가장 나중에 넣은 것)를 change로 바꾼다. 그런 장애가 없으면
+// ErrNothingToResolve다.
+func (m *Manager) resolve(id int64, change func(r *Record)) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.base == nil {
 		return Record{}, ErrNotOpen
 	}
 	for i := len(m.recs) - 1; i >= 0; i-- {
-		if m.recs[i].Blocking() {
-			change(&m.recs[i])
+		if r := &m.recs[i]; r.Blocking() && (id == 0 || r.ID == id) {
+			change(r)
 			m.saveLocked()
-			return m.recs[i], nil
+			return *r, nil
 		}
+	}
+	if id != 0 {
+		return Record{}, fmt.Errorf("%w: 기록 %d", ErrNothingToResolve, id)
 	}
 	return Record{}, ErrNothingToResolve
 }

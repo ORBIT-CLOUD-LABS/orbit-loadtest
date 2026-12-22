@@ -171,7 +171,7 @@ func (a *App) RecoverInfraFault(part, target string) (string, error) {
 		var rec faultrun.Record
 		err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
 			var err error
-			rec, err = cl.RetryInfra(ctx)
+			rec, err = cl.RetryInfra(ctx, 0)
 			return err
 		})
 		if err != nil {
@@ -194,7 +194,7 @@ func (a *App) DismissInfraFault() (string, error) {
 	var rec faultrun.Record
 	err := a.withRunServer(runServerReadTimeout, func(ctx context.Context, cl *runclient.Client) error {
 		var err error
-		rec, err = cl.DismissInfra(ctx)
+		rec, err = cl.DismissInfra(ctx, 0)
 		return err
 	})
 	if err != nil {

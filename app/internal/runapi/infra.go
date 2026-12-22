@@ -3,7 +3,9 @@ package runapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,8 +18,8 @@ import (
 type InfraFaults interface {
 	Inject(ctx context.Context, f faults.InfraFault, owner string) (faultrun.Record, error)
 	Status() faultrun.Status
-	Retry() (faultrun.Record, error)
-	Dismiss() (faultrun.Record, error)
+	Retry(id int64) (faultrun.Record, error)
+	Dismiss(id int64) (faultrun.Record, error)
 	Sheet(from, to time.Time) []runreport.FaultRecord
 }
 
@@ -37,12 +39,12 @@ func (s *Server) infraRoutes(mux *http.ServeMux) {
 		writeJSON(w, http.StatusOK, s.Infra.Status())
 	}))
 	mux.HandleFunc("POST /v1/infra-faults", s.withInfra(s.injectInfra))
-	mux.HandleFunc("POST /v1/infra-faults/retry", s.withInfra(func(w http.ResponseWriter, _ *http.Request) {
-		writeResolve(w, http.StatusAccepted)(s.Infra.Retry())
-	}))
-	mux.HandleFunc("POST /v1/infra-faults/dismiss", s.withInfra(func(w http.ResponseWriter, _ *http.Request) {
-		writeResolve(w, http.StatusOK)(s.Infra.Dismiss())
-	}))
+	mux.HandleFunc("POST /v1/infra-faults/retry", s.withInfra(s.resolveInfra(http.StatusAccepted, func(id int64) (faultrun.Record, error) {
+		return s.Infra.Retry(id)
+	})))
+	mux.HandleFunc("POST /v1/infra-faults/dismiss", s.withInfra(s.resolveInfra(http.StatusOK, func(id int64) (faultrun.Record, error) {
+		return s.Infra.Dismiss(id)
+	})))
 	mux.HandleFunc("GET /v1/infra-faults/sheet", s.withInfra(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, s.Infra.Sheet(time.Time{}, time.Time{}))
 	}))
@@ -73,6 +75,7 @@ func (s *Server) withInfra(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // injectInfra는 장애를 넣고 돌아온다. 길이 뒤 복구는 실행 서버가 이어 가므로 앱을 닫아도 된다.
+// 같은 장비나 같은 쌍 반대쪽의 장애가 끝나지 않았거나 복구에 실패한 장애가 있으면 이유와 함께 409다.
 // 넣다가 실패하면(거부가 아니면) 서버가 바로 되돌리며, 기록과 함께 502로 답한다.
 func (s *Server) injectInfra(w http.ResponseWriter, r *http.Request) {
 	var req InfraFaultRequest
@@ -100,9 +103,20 @@ func (s *Server) injectInfra(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// writeResolve는 다시 복구·확인 결과를 답한다. 실패한 장애가 없으면 409다.
-func writeResolve(w http.ResponseWriter, ok int) func(faultrun.Record, error) {
-	return func(rec faultrun.Record, err error) {
+// resolveInfra는 복구에 실패한 장애를 다시 복구·확인(resolve)하고 결과를 답한다. 장애는 `?id=<기록 번호>`로
+// 고르고, 없으면 가장 나중에 넣은 것이다(복구에 실패한 장애가 여럿일 수 있다). 그런 장애가 없으면 409다.
+func (s *Server) resolveInfra(ok int, resolve func(id int64) (faultrun.Record, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var id int64
+		if v := r.URL.Query().Get("id"); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < 1 {
+				writeError(w, http.StatusBadRequest, fmt.Errorf("id는 장애 기록 번호(1 이상)입니다: %q", v))
+				return
+			}
+			id = n
+		}
+		rec, err := resolve(id)
 		switch {
 		case errors.Is(err, faultrun.ErrNothingToResolve), errors.Is(err, faultrun.ErrNotOpen):
 			writeError(w, http.StatusConflict, err)
