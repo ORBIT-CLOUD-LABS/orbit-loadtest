@@ -133,9 +133,7 @@ func newManager(t *testing.T, w *world, p *pins) *Manager {
 
 func vmOff(t *testing.T, sec int) faults.InfraFault {
 	t.Helper()
-	f, err := faults.NewInfraFault("infra.vm-poweroff", "rp-cdn-1", sec)
-	require.NoError(t, err)
-	return f
+	return infra(t, "infra.vm-poweroff", "rp-cdn-1", sec)
 }
 
 func wait(t *testing.T, m *Manager, id int64) Record {
@@ -233,19 +231,68 @@ func TestRecoveryFailureBlocksNextFault(t *testing.T) {
 
 	_, err = m.Inject(context.Background(), vmOff(t, 1), "tester")
 	assert.ErrorIs(t, err, ErrBlocked)
+	_, err = m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "fw-1", 1), "tester")
+	assert.ErrorIs(t, err, ErrBlocked, "장비가 달라도 막는다")
+	assert.Len(t, m.Status().BlockedAll, 1)
 
 	// 다시 복구하면 풀린다
 	w.mu.Lock()
 	w.recoverErr = nil
 	w.mu.Unlock()
-	rec, err = m.Retry()
+	rec, err = m.Retry(0)
 	require.NoError(t, err)
 	rec = wait(t, m, rec.ID)
 	assert.Equal(t, StateDone, rec.State, rec.Error)
 	assert.Contains(t, rec.Note, "다시 복구: VM 켜기 실패")
 	assert.Nil(t, m.Status().Blocked)
-	_, err = m.Retry()
+	_, err = m.Retry(0)
 	assert.ErrorIs(t, err, ErrNothingToResolve)
+}
+
+// 함께 넣은 장애가 둘 다 복구에 실패하면 기록 번호로 하나씩 푼다. 다 풀어야 새 장애를 받는다.
+func TestResolvesFailedFaultsByID(t *testing.T) {
+	w := &world{recoverErr: errors.New("ssh: 연결 거부")}
+	m := newManager(t, w, &pins{})
+	m.Signals = nil
+
+	fw, err := m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "fw-1", 20), "tester")
+	require.NoError(t, err)
+	rp, err := m.Inject(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 20), "tester")
+	require.NoError(t, err)
+	require.Equal(t, StateFailed, wait(t, m, fw.ID).State)
+	require.Equal(t, StateFailed, wait(t, m, rp.ID).State)
+
+	st := m.Status()
+	require.Len(t, st.BlockedAll, 2)
+	assert.Equal(t, fw.ID, st.BlockedAll[0].ID, "넣은 순서")
+	require.NotNil(t, st.Blocked)
+	assert.Equal(t, rp.ID, st.Blocked.ID)
+
+	_, err = m.Retry(99)
+	assert.ErrorIs(t, err, ErrNothingToResolve, "없는 기록")
+
+	w.mu.Lock()
+	w.recoverErr = nil
+	w.mu.Unlock()
+	rec, err := m.Retry(fw.ID)
+	require.NoError(t, err)
+	assert.Equal(t, fw.ID, rec.ID)
+	assert.Equal(t, StateDone, wait(t, m, fw.ID).State)
+
+	st = m.Status()
+	require.Len(t, st.BlockedAll, 1)
+	assert.Equal(t, rp.ID, st.BlockedAll[0].ID)
+	_, err = m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "cdn-main-1", 1), "tester")
+	assert.ErrorIs(t, err, ErrBlocked, "하나라도 남으면 막는다")
+	_, err = m.Dismiss(fw.ID)
+	assert.ErrorIs(t, err, ErrNothingToResolve, "이미 푼 기록")
+
+	rec, err = m.Dismiss(rp.ID)
+	require.NoError(t, err)
+	assert.True(t, rec.Dismissed)
+	assert.Empty(t, m.Status().BlockedAll)
+	_, err = m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "cdn-main-1", 1), "tester")
+	assert.NoError(t, err)
 }
 
 func TestNotRestoredInTimeFailsAndDismissUnblocks(t *testing.T) {
@@ -260,7 +307,7 @@ func TestNotRestoredInTimeFailsAndDismissUnblocks(t *testing.T) {
 	assert.True(t, rec.Recovered.IsZero())
 	assert.Contains(t, rec.Sheet().Note, "원래대로 돌아오지 않음")
 
-	rec, err = m.Dismiss()
+	rec, err = m.Dismiss(0)
 	require.NoError(t, err)
 	assert.True(t, rec.Dismissed)
 	assert.Nil(t, m.Status().Blocked)
@@ -306,6 +353,101 @@ func TestBusyWhileActive(t *testing.T) {
 	_, err = m.Inject(context.Background(), vmOff(t, 60), "tester")
 	assert.ErrorIs(t, err, ErrBusy)
 	assert.NotNil(t, m.Status().Active)
+}
+
+func infra(t *testing.T, part, target string, sec int) faults.InfraFault {
+	t.Helper()
+	f, err := faults.NewInfraFault(part, target, sec)
+	require.NoError(t, err)
+	return f
+}
+
+// 최종 시연처럼 방화벽, 리버스 프록시 하나, 클러스터 노드 하나에 함께 넣는다.
+func TestInjectsTogetherOnDifferentDevices(t *testing.T) {
+	w := &world{}
+	m := newManager(t, w, &pins{})
+	m.Signals = nil
+	m.Now = time.Now // 길이(1시간)를 실제로 기다리게 둔다
+
+	var ids []int64
+	for _, f := range []faults.InfraFault{
+		infra(t, "infra.vm-poweroff", "fw-1", 3600),
+		infra(t, "infra.service-stop", "rp-ota-1:nginx", 3600),
+		infra(t, "infra.vm-nic-down", "ota-main-1", 3600),
+		infra(t, "infra.vm-poweroff", "ota-main-2", 3600), // 같은 쌍 같은 쪽의 다른 장비
+	} {
+		rec, err := m.Inject(context.Background(), f, "tester")
+		require.NoError(t, err, f.Label())
+		assert.Equal(t, StateInjected, rec.State)
+		ids = append(ids, rec.ID)
+	}
+	assert.Equal(t, []int64{1, 2, 3, 4}, ids)
+
+	st := m.Status()
+	require.Len(t, st.Actives, 4)
+	assert.Equal(t, "fw-1", st.Actives[0].Target, "넣은 순서")
+	assert.Equal(t, "ota-main-2", st.Actives[3].Target)
+	require.NotNil(t, st.Active)
+	assert.Equal(t, "ota-main-2", st.Active.Target, "가장 나중에 넣은 것")
+	assert.Equal(t, int64(4), st.Active.ID)
+	assert.Empty(t, st.BlockedAll)
+
+	for _, c := range []struct{ part, target, why string }{
+		{"infra.vm-nic-down", "fw-1", "같은 장비(fw-1)"},
+		{"infra.vm-poweroff", "rp-ota-1", "같은 장비(rp-ota-1)"},
+		{"infra.service-stop", "rp-ota-1:keepalived", "같은 장비(rp-ota-1)"},
+		{"infra.vm-poweroff", "fw-2", "같은 쌍(fw)의 반대쪽(fw-1)"},
+		{"infra.service-stop", "rp-ota-2:nginx", "같은 쌍(rp-ota)의 반대쪽(rp-ota-1:nginx)"},
+		{"infra.deployment-zero", "ota-sub/orbit-server", "같은 쌍(ota)의 반대쪽"},
+	} {
+		_, err := m.Inject(context.Background(), infra(t, c.part, c.target, 60), "tester")
+		require.ErrorIs(t, err, ErrBusy, c.target)
+		assert.Contains(t, err.Error(), c.why, c.target)
+	}
+	assert.Len(t, m.Status().Actives, 4, "거부한 장애는 기록하지 않는다")
+	assert.Len(t, w.Calls(), 4, "거부한 장애는 스크립트를 부르지 않는다")
+}
+
+// 시나리오·회차 장애는 장비가 달라도 앞 장애가 끝나야 넣는다. 사람이 넣는 장애는 그 뒤에도 함께 넣을 수 있다.
+func TestInjectAloneRefusesWhileAnyFaultIsUnfinished(t *testing.T) {
+	w := &world{}
+	m := newManager(t, w, &pins{})
+	m.Signals = nil
+	m.Now = time.Now // 길이(1시간)를 실제로 기다리게 둔다
+
+	first, err := m.InjectAlone(context.Background(), infra(t, "infra.vm-poweroff", "fw-1", 3600), "시나리오 1단계 장애 1")
+	require.NoError(t, err)
+	assert.Equal(t, StateInjected, first.State)
+
+	_, err = m.InjectAlone(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 60), "시나리오 2단계 장애 1")
+	require.ErrorIs(t, err, ErrBusy)
+	assert.Contains(t, err.Error(), "한 번에 하나만 넣는 장애")
+	assert.Len(t, w.Calls(), 1, "거부한 장애는 스크립트를 부르지 않는다")
+
+	_, err = m.Inject(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 3600), "tester")
+	assert.NoError(t, err)
+	assert.Len(t, m.Status().Actives, 2)
+}
+
+// 각자 정한 길이 뒤에 따로 되돌린다.
+func TestTogetherFaultsRecoverAfterOwnDuration(t *testing.T) {
+	w := &world{}
+	m := newManager(t, w, &pins{})
+	m.Signals = nil
+
+	long, err := m.Inject(context.Background(), infra(t, "infra.vm-poweroff", "fw-1", 120), "tester")
+	require.NoError(t, err)
+	short, err := m.Inject(context.Background(), infra(t, "infra.service-stop", "rp-ota-1:nginx", 20), "tester")
+	require.NoError(t, err)
+
+	short = wait(t, m, short.ID)
+	long = wait(t, m, long.ID)
+	require.Equal(t, StateDone, short.State, short.Error)
+	require.Equal(t, StateDone, long.State, long.Error)
+	assert.True(t, short.Recovered.Before(long.RecoveryStarted), "짧은 장애가 먼저 끝난다")
+	assert.False(t, long.RecoveryStarted.Before(long.RecoverAt))
+	assert.ElementsMatch(t, []string{"infra.vm-poweroff", "infra.service-stop", "recovery.service-start", "recovery.vm-start"}, w.Calls())
+	assert.Empty(t, m.Status().Actives)
 }
 
 func TestOpenResumesUnfinishedFault(t *testing.T) {

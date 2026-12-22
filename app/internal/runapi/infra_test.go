@@ -3,6 +3,7 @@ package runapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ type fakeInfra struct {
 	injected []string
 	err      error
 	resolve  error
+	// resolved는 다시 복구·확인을 부른 순서다("retry 3", "dismiss 0").
+	resolved []string
 }
 
 func (f *fakeInfra) Inject(_ context.Context, fault faults.InfraFault, owner string) (faultrun.Record, error) {
@@ -34,11 +37,13 @@ func (f *fakeInfra) Status() faultrun.Status {
 	return faultrun.Status{Blocked: &faultrun.Record{ID: 1, State: faultrun.StateFailed, Error: "VM 켜기 실패"}, Recent: []faultrun.Record{}}
 }
 
-func (f *fakeInfra) Retry() (faultrun.Record, error) {
+func (f *fakeInfra) Retry(id int64) (faultrun.Record, error) {
+	f.resolved = append(f.resolved, fmt.Sprint("retry ", id))
 	return faultrun.Record{ID: 1, State: faultrun.StateRecovering}, f.resolve
 }
 
-func (f *fakeInfra) Dismiss() (faultrun.Record, error) {
+func (f *fakeInfra) Dismiss(id int64) (faultrun.Record, error) {
+	f.resolved = append(f.resolved, fmt.Sprint("dismiss ", id))
 	return faultrun.Record{ID: 1, State: faultrun.StateFailed, Dismissed: true}, f.resolve
 }
 
@@ -96,6 +101,17 @@ func TestInfraFaultStatusAndResolve(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, res.StatusCode)
 	res, _ = f.do(t, "POST", "/v1/infra-faults/dismiss", nil)
 	assert.Equal(t, http.StatusOK, res.StatusCode)
+	// 복구에 실패한 장애가 여럿이면 기록 번호로 고른다
+	res, _ = f.do(t, "POST", "/v1/infra-faults/retry?id=3", nil)
+	assert.Equal(t, http.StatusAccepted, res.StatusCode)
+	res, _ = f.do(t, "POST", "/v1/infra-faults/dismiss?id=4", nil)
+	assert.Equal(t, http.StatusOK, res.StatusCode)
+	assert.Equal(t, []string{"retry 0", "dismiss 0", "retry 3", "dismiss 4"}, infra.resolved)
+	for _, bad := range []string{"abc", "0", "-1", "1.5"} {
+		res, _ = f.do(t, "POST", "/v1/infra-faults/retry?id="+bad, nil)
+		assert.Equal(t, http.StatusBadRequest, res.StatusCode, bad)
+	}
+	assert.Len(t, infra.resolved, 4, "id가 틀리면 부르지 않는다")
 	infra.resolve = faultrun.ErrNothingToResolve
 	res, _ = f.do(t, "POST", "/v1/infra-faults/retry", nil)
 	assert.Equal(t, http.StatusConflict, res.StatusCode)

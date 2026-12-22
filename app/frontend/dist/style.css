@@ -210,6 +210,7 @@ input.narrow { width: 90px; }
 .badge:empty { display: none; }
 .infra-warn { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--red50); color: var(--red600); font-size: 13px; }
 .infra-warn p { margin: 0 0 8px; }
+.infra-warn .row + p { margin-top: 12px; }
 
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--grey200); }
 .seg button { height: 34px; padding: 0 14px; border-radius: 9px; background: transparent; color: var(--grey600); font-weight: 500; }

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"fmt"
 	"math"
 	"strings"
 )
@@ -65,9 +66,9 @@ const (
 )
 
 // MaxInfraFaultTargets는 인프라 장애 하나가 함께 내릴 수 있는 대상 수다. 장애 스크립트
-// (infra-fault/orbit-fault.sh)는 한 번에 대상 하나만 받고, 풀리지 않은 장애가 있으면 다음 장애를
-// 거부하므로 Step.MaxTargets와 계획이 고르는 대상 수는 이 값을 넘지 않는다. 안전 한도
-// (ParamMaxTargets)와 달리 설정으로 늘릴 수 없다.
+// (infra-fault/orbit-fault.sh)는 한 번 부를 때 대상 하나만 받으므로 Step.MaxTargets와 계획이 고르는
+// 대상 수는 이 값을 넘지 않는다. 안전 한도(ParamMaxTargets)와 달리 설정으로 늘릴 수 없다.
+// 장비가 다른 장애를 따로 불러 함께 넣는 것은 Target.Conflict가 정한다.
 const MaxInfraFaultTargets = 1
 
 var inf = math.Inf(1)
@@ -165,12 +166,42 @@ const (
 )
 
 // Target은 인프라 장애를 넣을 수 있는 대상이다. 같은 Pair의 Main과 Sub를 함께 내리면
-// 서비스가 끊기는데, 장애는 한 번에 대상 하나(MaxInfraFaultTargets)만 내리므로 둘이 함께 내려가지 않는다.
+// 서비스가 끊기므로 Conflict가 둘이 함께 내려가지 않게 막는다.
 type Target struct {
 	Name  string
 	Class TargetClass
 	Pair  string
 	Side  Side
+}
+
+// Slot은 장애를 하나만 받는 장비다. VM의 서비스는 그 VM이고(rp-cdn-2:nginx → rp-cdn-2), VM과 워크로드는
+// 이름 그대로다. 장애 스크립트의 target_slot과 같다.
+func (t Target) Slot() string {
+	if t.Class == TargetService {
+		if host, _, ok := strings.Cut(t.Name, ":"); ok {
+			return host
+		}
+	}
+	return t.Name
+}
+
+// Conflict는 o에 끝나지 않은 장애가 있을 때 t에 장애를 넣지 못하는 이유다. 장비마다 장애는 하나이고,
+// 같은 쌍의 반대쪽에는 앞 장애가 끝나야 넣는다. 함께 넣을 수 있으면 빈 문자열이다.
+// 장애 스크립트의 conflict와 같다(catalog/faultscript_test.go가 대조).
+func (t Target) Conflict(o Target) string {
+	switch {
+	case t.Slot() == o.Slot():
+		return fmt.Sprintf("같은 장비(%s)에 끝나지 않은 장애가 있습니다", t.Slot())
+	case t.Pair != "" && t.Pair == o.Pair && !t.SameSide(o):
+		return fmt.Sprintf("같은 쌍(%s)의 반대쪽(%s)에 끝나지 않은 장애가 있습니다", t.Pair, o.Name)
+	}
+	return ""
+}
+
+// SameSide는 t와 o가 같은 쌍의 같은 쪽인지다. 그런 대상은 감지 신호(쌍의 VIP 주인·노드, 클러스터의 파드 수)를
+// 함께 흔든다. 쌍이 없는 대상은 거짓이다.
+func (t Target) SameSide(o Target) bool {
+	return t.Pair != "" && t.Pair == o.Pair && t.Side == o.Side
 }
 
 // Untouchable은 장애를 넣지 않는 대상이다. 이름 앞부분이 같으면 막는다(vault-1, astra:nginx 등).

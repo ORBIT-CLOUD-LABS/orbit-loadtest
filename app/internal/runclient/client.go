@@ -141,7 +141,7 @@ func (c *Client) Fault(ctx context.Context, req runapi.FaultRequest) (runapi.Fau
 	return r, err
 }
 
-// InfraStatus는 지금 인프라 장애, 다음 장애를 막고 있는 장애, 최근 기록이다.
+// InfraStatus는 끝나지 않은 인프라 장애, 새 장애를 막고 있는 장애, 최근 기록이다.
 func (c *Client) InfraStatus(ctx context.Context) (faultrun.Status, error) {
 	var s faultrun.Status
 	err := c.do(ctx, http.MethodGet, "/v1/infra-faults", nil, &s)
@@ -155,18 +155,27 @@ func (c *Client) InjectInfra(ctx context.Context, req runapi.InfraFaultRequest) 
 	return r, err
 }
 
-// RetryInfra는 복구에 실패한 인프라 장애의 복구를 다시 부른다.
-func (c *Client) RetryInfra(ctx context.Context) (faultrun.Record, error) {
+// RetryInfra는 복구에 실패한 인프라 장애 id의 복구를 다시 부른다. id가 0이면 가장 나중에 넣은 것이다.
+func (c *Client) RetryInfra(ctx context.Context, id int64) (faultrun.Record, error) {
 	var r faultrun.Record
-	err := c.do(ctx, http.MethodPost, "/v1/infra-faults/retry", nil, &r)
+	err := c.do(ctx, http.MethodPost, "/v1/infra-faults/retry"+infraID(id), nil, &r)
 	return r, err
 }
 
-// DismissInfra는 복구에 실패한 인프라 장애를 확인 처리해 다음 장애를 다시 받게 한다.
-func (c *Client) DismissInfra(ctx context.Context) (faultrun.Record, error) {
+// DismissInfra는 복구에 실패한 인프라 장애 id를 확인 처리한다. id가 0이면 가장 나중에 넣은 것이다.
+// 복구에 실패한 장애가 더 없으면 서버가 새 장애를 다시 받는다.
+func (c *Client) DismissInfra(ctx context.Context, id int64) (faultrun.Record, error) {
 	var r faultrun.Record
-	err := c.do(ctx, http.MethodPost, "/v1/infra-faults/dismiss", nil, &r)
+	err := c.do(ctx, http.MethodPost, "/v1/infra-faults/dismiss"+infraID(id), nil, &r)
 	return r, err
+}
+
+// infraID는 다시 복구·확인할 장애를 고르는 조회 글이다. 0이면 고르지 않는다.
+func infraID(id int64) string {
+	if id == 0 {
+		return ""
+	}
+	return "?id=" + strconv.FormatInt(id, 10)
 }
 
 // InfraSheet는 장애 기록지 전체(넣은 순서)다. 표는 runreport.FaultSheetCSV·FaultSheetMarkdown으로 만든다.

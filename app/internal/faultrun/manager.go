@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/catalog"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
 )
@@ -32,9 +33,10 @@ const (
 )
 
 var (
-	// ErrBusy는 앞 장애가 아직 끝나지 않았을 때다. 장애 스크립트도 한 번에 하나만 받는다.
-	ErrBusy = errors.New("앞 인프라 장애가 아직 끝나지 않았습니다")
-	// ErrBlocked는 복구에 실패한 장애를 확인하지 않았을 때다.
+	// ErrBusy는 같은 장비나 같은 쌍의 반대쪽에 넣은 장애가 아직 끝나지 않았을 때다(catalog.Target.Conflict).
+	// 장애 스크립트도 같은 규칙으로 거부한다.
+	ErrBusy = errors.New("함께 넣을 수 없는 인프라 장애가 아직 끝나지 않았습니다")
+	// ErrBlocked는 복구에 실패한 장애를 확인하지 않았을 때다. 장비가 달라도 새 장애를 모두 막는다.
 	ErrBlocked = errors.New("복구에 실패한 인프라 장애가 있어 다음 장애를 넣지 않습니다. 대상을 확인한 뒤 다시 복구하거나 확인 처리해 주십시오")
 	// ErrNothingToResolve는 다시 복구·확인할 실패한 장애가 없을 때다.
 	ErrNothingToResolve = errors.New("복구에 실패한 인프라 장애가 없습니다")
@@ -52,7 +54,8 @@ type Injector interface {
 type PinFunc func(ctx context.Context, category, text string, at time.Time) error
 
 // Manager는 인프라 장애를 넣고, 길이가 지나면 복구 짝을 부르고, 감지·복구 시각을 기록한다.
-// 한 번에 장애 하나만 받는다. Open으로 기록을 읽고 끝나지 않은 장애를 이어 간 뒤 쓴다.
+// 장비마다 장애 하나를 받고, 장비가 다르면 함께 받는다(같은 쌍의 반대쪽은 앞 장애가 끝나야 받는다).
+// Open으로 기록을 읽고 끝나지 않은 장애를 이어 간 뒤 쓴다.
 type Manager struct {
 	Injector Injector
 	// Signals가 nil이면 감지·복구 끝을 신호로 재지 않는다(복구 짝이 끝난 시각을 복구 끝으로 적는다).
@@ -104,11 +107,22 @@ func (m *Manager) Open(ctx context.Context) error {
 // Inject는 장애를 넣는다. 넣기 전 감지 신호를 적어 두고, 넣으면 핀을 남기고 길이가 지나면 복구 짝을
 // 부르는 일을 뒤에서 이어 간다. 넣기만 기다리고 돌아온다. 장애 스크립트가 거부하면 들어가지 않은
 // 것이라 기록만 남긴다. 거부가 아닌 실패는 반쯤 들어갔을 수 있어 바로 복구 짝을 부른다.
-// 앞 장애가 끝나지 않았으면 ErrBusy, 복구에 실패한 장애가 있으면 ErrBlocked다.
+// 같은 장비나 같은 쌍 반대쪽의 장애가 끝나지 않았으면 ErrBusy, 복구에 실패한 장애가 있으면 ErrBlocked다.
 func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string) (Record, error) {
+	return m.inject(ctx, f, owner, false)
+}
+
+// InjectAlone은 끝나지 않은 장애가 하나도 없을 때만 넣는다. 장비가 달라도 앞 장애가 끝나지 않았으면 ErrBusy다.
+// 시나리오와 회차의 장애가 쓴다: 한 회차의 감지·복구 시각을 다른 장애와 섞이지 않게 재려고 한 번에 하나만 넣는다.
+// 넣을 때만 본다. 그 뒤 사람이 다른 장비에 넣는 장애(Inject)는 막지 않는다.
+func (m *Manager) InjectAlone(ctx context.Context, f faults.InfraFault, owner string) (Record, error) {
+	return m.inject(ctx, f, owner, true)
+}
+
+func (m *Manager) inject(ctx context.Context, f faults.InfraFault, owner string, alone bool) (Record, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), injectTimeout)
 	defer cancel()
-	id, err := m.reserve(f, owner)
+	id, err := m.reserve(f, owner, alone)
 	if err != nil {
 		return Record{}, err
 	}
@@ -124,7 +138,12 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 	} else {
 		baseline = &s
 	}
-	m.update(id, func(r *Record) { r.Baseline, r.Note, r.Called = baseline, note, true })
+	m.update(id, func(r *Record) {
+		r.Baseline, r.Called = baseline, true
+		if note != "" {
+			r.Note = joinNote(r.Note, note) // 예약할 때 적은 겹침 비고 뒤에 붙인다
+		}
+	})
 
 	out, err := m.Injector.StartInfra(ctx, f)
 	now := m.now()
@@ -142,6 +161,7 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 			r.Note = joinNote(r.Note, "넣기 실패로 바로 되돌림: "+err.Error())
 		}
 	})
+	m.noteOverlap(id)
 	m.pin(rec, f, "장애 넣음", "", now)
 	m.goDrive(id)
 	if err != nil {
@@ -150,19 +170,41 @@ func (m *Manager) Inject(ctx context.Context, f faults.InfraFault, owner string)
 	return rec, nil
 }
 
-// reserve는 앞 장애가 없고 막혀 있지 않으면 넣는 중인 기록을 만든다.
-func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
+// reserve는 막혀 있지 않고 함께 넣을 수 없는 장애가 없으면 넣는 중인 기록을 만든다.
+// alone이면 장비와 관계없이 끝나지 않은 장애가 있으면 만들지 않는다.
+func (m *Manager) reserve(f faults.InfraFault, owner string, alone bool) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.base == nil {
 		return 0, ErrNotOpen
 	}
+	// 복구에 실패한 장애가 있으면 장비가 달라도 넣지 않는다. 끝나지 않은 장애보다 먼저 본다.
 	for _, r := range m.recs {
-		switch {
-		case !r.State.Finished():
-			return 0, fmt.Errorf("%w: %s (%s)", ErrBusy, r.Label, r.State)
-		case r.Blocking():
+		if r.Blocking() {
 			return 0, fmt.Errorf("%w (%s: %s)", ErrBlocked, r.Label, r.Error)
+		}
+	}
+	// 같은 쌍 같은 쪽의 끝나지 않은 장애와는 감지 신호가 섞여 감지·복구 시각이 따로 넣을 때와 다를 수 있다.
+	// 이 기록의 비고에 앞 장애를 남긴다. 앞 장애의 비고에는 이 장애가 들어간 뒤에 남긴다(noteOverlap).
+	note := ""
+	for _, r := range m.recs {
+		if r.State.Finished() {
+			continue
+		}
+		// 목록에서 빠진 대상의 기록은 어느 장비인지 몰라 끝날 때까지 새 장애를 모두 막는다.
+		why := "끝나지 않은 장애의 대상이 목록에 없습니다"
+		o, ok := catalog.FindTarget(r.Target)
+		if ok {
+			why = f.Target.Conflict(o)
+		}
+		if why == "" && alone {
+			why = "한 번에 하나만 넣는 장애(시나리오·회차)라 앞 장애가 끝나야 넣습니다"
+		}
+		if why != "" {
+			return 0, fmt.Errorf("%w: %s: %s (%s)", ErrBusy, why, r.Label, r.State)
+		}
+		if f.Target.SameSide(o) {
+			note = joinNote(note, overlapNote(r.ID, r.Label))
 		}
 	}
 	var id int64 = 1
@@ -176,10 +218,61 @@ func (m *Manager) reserve(f faults.InfraFault, owner string) (int64, error) {
 	m.recs = append(m.recs, Record{
 		ID: id, RunID: run, Owner: owner,
 		Part: f.Part.ID, Recovery: f.Recovery.ID, Kind: f.Part.Name, Target: f.Target.Name,
-		Label: f.Label(), DurationSec: f.DurationSec, State: StateInjecting,
+		Label: f.Label(), DurationSec: f.DurationSec, State: StateInjecting, Note: note,
 	})
 	m.saveLocked()
 	return id, nil
+}
+
+// sameSide는 기록에 적힌 두 대상 이름이 같은 쌍의 같은 쪽인지다(catalog.Target.SameSide). 목록에 없는 대상은 거짓이다.
+func sameSide(a, b string) bool {
+	ta, ok := catalog.FindTarget(a)
+	if !ok {
+		return false
+	}
+	tb, ok := catalog.FindTarget(b)
+	return ok && ta.SameSide(tb)
+}
+
+func overlapNote(id int64, label string) string {
+	return fmt.Sprintf("같은 쌍 같은 쪽 장애와 겹침: #%d %s", id, label)
+}
+
+// noteOverlap은 장애 id가 들어간 뒤, 먼저 넣어 아직 끝나지 않은 같은 쌍 같은 쪽 장애의 비고에 id를 남긴다.
+// 장애 스크립트가 거부해 들어가지 않은 장애는 겹친 것이 아니므로 넣기 전(reserve)에는 남기지 않는다.
+// id보다 나중에 넣은 장애는 자기가 들어갈 때 id의 비고에 남긴다.
+func (m *Manager) noteOverlap(id int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(id)
+	if i < 0 {
+		return
+	}
+	me, noted := m.recs[i], false
+	for j := range m.recs {
+		if r := &m.recs[j]; r.ID < id && !r.State.Finished() && sameSide(r.Target, me.Target) {
+			r.Note = joinNote(r.Note, overlapNote(me.ID, me.Label))
+			noted = true
+		}
+	}
+	if noted {
+		m.saveLocked()
+	}
+}
+
+// overlapHeld는 기록 id와 같은 쌍 같은 쪽에, 아직 복구 짝이 끝나지 않은(대상이 내려가 있는) 다른 장애가 있는지다.
+// 그동안은 id의 복구 짝이 끝났어도 감지 신호가 넣기 전으로 돌아올 수 없다.
+func (m *Manager) overlapHeld(id int64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := m.index(id)
+	if i < 0 {
+		return false
+	}
+	return slices.ContainsFunc(m.recs, func(r Record) bool {
+		down := r.State == StateInjecting || r.State == StateInjected || r.State == StateRecovering
+		return r.ID != id && down && sameSide(r.Target, m.recs[i].Target)
+	})
 }
 
 func (m *Manager) goDrive(id int64) {
@@ -218,6 +311,7 @@ func (m *Manager) drive(id int64) {
 			r.State, r.RecoverAt = StateInjected, now
 			r.Note = joinNote(r.Note, "넣는 도중 실행 서버가 꺼져 바로 되돌림")
 		})
+		m.noteOverlap(id) // 들어갔을 수 있으므로 겹친 장애의 비고에도 남긴다
 	}
 
 	// 감지는 복구 짝이 끝날 때까지 따로 본다. 파드 강제 삭제처럼 바로 복구를 부르는 장애도 감지를 놓치지 않게
@@ -298,7 +392,8 @@ func (m *Manager) markDetected(id int64, f faults.InfraFault, s, base Snapshot, 
 }
 
 // settle은 복구 짝이 끝난 뒤 감지 신호가 넣기 전으로 돌아오기를 기다린다. 돌아온 시각을 복구 끝으로
-// 적는다. 넣기 전 신호가 없으면 복구 짝이 끝난 시각을 복구 끝으로 적는다.
+// 적는다. 넣기 전 신호가 없으면 복구 짝이 끝난 시각을 복구 끝으로 적는다. 같은 쌍 같은 쪽의 다른 장애가
+// 내려가 있는 동안은 기다리는 시간을 재지 않는다(overlapHeld).
 func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 	rec, _ := m.get(id)
 	// 핀을 먼저 남긴다. 기록이 끝나면 기다리던 쪽(Wait)이 바로 다음으로 넘어가기 때문이다.
@@ -355,6 +450,11 @@ func (m *Manager) settle(ctx context.Context, id int64, f faults.InfraFault) {
 		if ctx.Err() != nil {
 			return // 서버가 끝나는 중이다. 다시 뜨면 다시 기다린다.
 		}
+		// 같은 쌍 같은 쪽의 다른 장애가 아직 내려가 있으면 신호가 돌아올 수 없으므로, 그 장애의 복구 짝이
+		// 끝난 때부터 기다리는 시간을 다시 잰다.
+		if m.overlapHeld(id) {
+			deadline = at.Add(settle)
+		}
 		// 기다리는 시간이 끝날 때 주인이 자리 잡기를 기다리는 중이면 hold만큼 더 기다린다.
 		limit := deadline
 		if !since.IsZero() {
@@ -381,9 +481,10 @@ func (m *Manager) fail(id int64, msg string) {
 	m.update(id, func(r *Record) { r.State, r.Error = StateFailed, msg })
 }
 
-// Retry는 복구에 실패한 장애의 복구 짝을 다시 부르고 신호가 돌아오기를 다시 기다린다. 뒤에서 이어 간다.
-func (m *Manager) Retry() (Record, error) {
-	rec, err := m.resolve(func(r *Record) {
+// Retry는 복구에 실패한 장애 id의 복구 짝을 다시 부르고 신호가 돌아오기를 다시 기다린다. 뒤에서 이어 간다.
+// id가 0이면 복구에 실패한 장애 가운데 가장 나중에 넣은 것이다.
+func (m *Manager) Retry(id int64) (Record, error) {
+	rec, err := m.resolve(id, func(r *Record) {
 		r.Note = joinNote(r.Note, "다시 복구: "+r.Error)
 		r.State, r.Error = StateRecovering, ""
 	})
@@ -394,51 +495,67 @@ func (m *Manager) Retry() (Record, error) {
 	return rec, nil
 }
 
-// Dismiss는 복구에 실패한 장애를 사람이 확인한 것으로 두고 다음 장애를 다시 받는다. 대상은 손으로
-// 원래대로 돌려놓은 뒤 부른다.
-func (m *Manager) Dismiss() (Record, error) {
-	return m.resolve(func(r *Record) { r.Dismissed = true })
+// Dismiss는 복구에 실패한 장애 id를 사람이 확인한 것으로 둔다. 대상은 손으로 원래대로 돌려놓은 뒤 부른다.
+// id가 0이면 복구에 실패한 장애 가운데 가장 나중에 넣은 것이다. 복구에 실패한 장애가 더 남아 있으면
+// 그것도 풀어야 새 장애를 다시 받는다.
+func (m *Manager) Dismiss(id int64) (Record, error) {
+	return m.resolve(id, func(r *Record) { r.Dismissed = true })
 }
 
-func (m *Manager) resolve(change func(r *Record)) (Record, error) {
+// resolve는 복구에 실패한 장애 id(0이면 가장 나중에 넣은 것)를 change로 바꾼다. 그런 장애가 없으면
+// ErrNothingToResolve다.
+func (m *Manager) resolve(id int64, change func(r *Record)) (Record, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.base == nil {
 		return Record{}, ErrNotOpen
 	}
 	for i := len(m.recs) - 1; i >= 0; i-- {
-		if m.recs[i].Blocking() {
-			change(&m.recs[i])
+		if r := &m.recs[i]; r.Blocking() && (id == 0 || r.ID == id) {
+			change(r)
 			m.saveLocked()
-			return m.recs[i], nil
+			return *r, nil
 		}
+	}
+	if id != 0 {
+		return Record{}, fmt.Errorf("%w: 기록 %d", ErrNothingToResolve, id)
 	}
 	return Record{}, ErrNothingToResolve
 }
 
-// Status는 지금 장애, 다음 장애를 막고 있는 장애, 최근 기록(새것부터)이다.
+// Status는 끝나지 않은 장애, 새 장애를 막고 있는 장애, 최근 기록이다.
 type Status struct {
+	// Actives는 끝나지 않은 장애 모두(넣은 순서), Active는 그 가운데 가장 나중에 넣은 것이다.
 	Active  *Record  `json:"active,omitempty"`
-	Blocked *Record  `json:"blocked,omitempty"`
-	Recent  []Record `json:"recent"`
+	Actives []Record `json:"actives"`
+	// BlockedAll은 복구에 실패해 새 장애를 막고 있는 장애 모두(넣은 순서), Blocked는 그 가운데 가장 나중에 넣은 것이다.
+	Blocked    *Record  `json:"blocked,omitempty"`
+	BlockedAll []Record `json:"blockedAll"`
+	// Recent는 최근 기록이다(새것부터).
+	Recent []Record `json:"recent"`
 }
 
 // Status는 지금 상태를 읽는다.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := Status{Recent: []Record{}}
-	for i := len(m.recs) - 1; i >= 0; i-- {
-		r := m.recs[i]
-		if !r.State.Finished() && s.Active == nil {
-			s.Active = &r
+	s := Status{Actives: []Record{}, BlockedAll: []Record{}, Recent: []Record{}}
+	for _, r := range m.recs {
+		if !r.State.Finished() {
+			s.Actives = append(s.Actives, r)
 		}
-		if r.Blocking() && s.Blocked == nil {
-			s.Blocked = &r
+		if r.Blocking() {
+			s.BlockedAll = append(s.BlockedAll, r)
 		}
-		if len(s.Recent) < recentShown {
-			s.Recent = append(s.Recent, r)
-		}
+	}
+	for i := len(m.recs) - 1; i >= 0 && len(s.Recent) < recentShown; i-- {
+		s.Recent = append(s.Recent, m.recs[i])
+	}
+	if n := len(s.Actives); n > 0 {
+		s.Active = &s.Actives[n-1]
+	}
+	if n := len(s.BlockedAll); n > 0 {
+		s.Blocked = &s.BlockedAll[n-1]
 	}
 	return s
 }

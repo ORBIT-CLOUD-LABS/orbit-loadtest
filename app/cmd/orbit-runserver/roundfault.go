@@ -16,9 +16,10 @@ import (
 // faultCheck는 회차 장애를 넣을 때가 됐는지 다시 보는 간격이다.
 const faultCheck = 5 * time.Second
 
-// faultRuns는 인프라 장애 자동 복구다. *faultrun.Manager가 채운다.
+// faultRuns는 인프라 장애 자동 복구다. *faultrun.Manager가 채운다. 회차·시나리오 장애는 한 번에 하나만 넣으므로
+// 장비가 달라도 앞 장애가 끝나야 받는 InjectAlone으로 넣는다(사람이 넣는 장애는 장비가 다르면 함께 받는다).
 type faultRuns interface {
-	Inject(ctx context.Context, f faults.InfraFault, owner string) (faultrun.Record, error)
+	InjectAlone(ctx context.Context, f faults.InfraFault, owner string) (faultrun.Record, error)
 	Wait(ctx context.Context, id int64) (faultrun.Record, error)
 	Status() faultrun.Status
 }
@@ -49,7 +50,7 @@ func (r roundFaults) Run(ctx context.Context, runID string, f runserver.RoundFau
 			logf("회차가 끝나 장애 %s를 넣지 않음", fault.Label())
 			return nil
 		}
-		if rec, err = r.runs.Inject(ctx, fault, owner(runID)); err != nil {
+		if rec, err = r.runs.InjectAlone(ctx, fault, owner(runID)); err != nil {
 			return err
 		}
 		logf("인프라 장애 #%d 넣음: %s (%d초 뒤 자동 복구)", rec.ID, fault.Label(), fault.DurationSec)
@@ -144,7 +145,7 @@ func waitDone(ctx context.Context, runs faultRuns, id int64) (faultrun.Record, e
 type scenarioFaults struct{ runs faultRuns }
 
 func (s scenarioFaults) Inject(ctx context.Context, f faults.InfraFault, owner string) (int64, error) {
-	rec, err := s.runs.Inject(ctx, f, owner)
+	rec, err := s.runs.InjectAlone(ctx, f, owner)
 	return rec.ID, err
 }
 
