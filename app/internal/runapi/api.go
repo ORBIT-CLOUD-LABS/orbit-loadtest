@@ -1,5 +1,5 @@
 // Package runapi는 io 실행 서버의 HTTP API다. 작업 큐(넣기·취소·상태·로그·보고서), 돌고 있는
-// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황·띄우기, 장애 주입, 인프라 장애 자동 복구·기록지,
+// 시나리오의 일시 중지·다시 시작·다음 단계, io 차량 현황·띄우기, 펌웨어 만들기·서명·등록, 장애 주입, 인프라 장애 자동 복구·기록지,
 // 서버 안 일정(켜기·끄기·상태)을 JSON으로 연다.
 // 인증이 없으므로 io의 로컬 주소에만 열고, 바깥에서는 SSH 터널로 붙는다(cmd/orbit-runserver).
 package runapi
@@ -70,6 +70,8 @@ type Server struct {
 	Schedule Schedule
 	// Launcher는 io 차량 띄우기다. nil이면 POST /v1/fleet은 503이다.
 	Launcher FleetLauncher
+	// Firmware는 펌웨어 만들기·서명·등록이다. nil이면 POST /v1/firmware는 503이다.
+	Firmware FirmwareMaker
 	// Version은 실행 서버 버전이다. 앱이 맞는 서버인지 볼 때 쓴다.
 	Version string
 }
@@ -107,6 +109,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /v1/fleet", s.fleetStatus)
 	mux.HandleFunc("POST /v1/fleet", s.launchFleet)
+	mux.HandleFunc("POST /v1/firmware", s.makeFirmware)
 	mux.HandleFunc("POST /v1/faults", s.injectFault)
 	s.infraRoutes(mux)
 	mux.HandleFunc("GET /v1/schedule", s.scheduleStatus)

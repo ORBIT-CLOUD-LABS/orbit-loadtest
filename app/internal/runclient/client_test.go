@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/faults"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/fleet"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
@@ -211,6 +212,42 @@ func TestLaunchFleet(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusBadRequest, apiErr.Status)
 	assert.Contains(t, apiErr.Error(), "대수", "Spec을 받지 않은 이유를 그대로 보인다")
+}
+
+// echoFirmware는 받은 차종×버전을 등록한 것처럼 돌려주는 runapi.FirmwareMaker다.
+type echoFirmware struct{}
+
+func (echoFirmware) MakeFirmware(_ context.Context, r firmware.Request) ([]runserver.Registration, error) {
+	var out []runserver.Registration
+	for _, m := range r.Models {
+		for _, v := range r.Versions {
+			out = append(out, runserver.Registration{Name: firmware.FileName(m, v), Model: m, Version: v, State: runserver.FirmwareRegistered, ArtifactID: int64(len(out) + 1)})
+		}
+	}
+	return out, nil
+}
+
+func TestMakeFirmware(t *testing.T) {
+	q, err := runqueue.Open(t.TempDir(), &holdExec{started: make(chan int64, 1)})
+	require.NoError(t, err)
+	srv := httptest.NewServer((&runapi.Server{Queue: q, Firmware: echoFirmware{}}).Handler())
+	defer srv.Close()
+	c := &Client{BaseURL: srv.URL}
+	req := runapi.FirmwareRequest{Models: []string{"K6-A"}, Versions: []string{"1.0.1", "1.0.2"}, SizeMB: 2}
+
+	out, err := c.MakeFirmware(context.Background(), req)
+	require.NoError(t, err)
+	assert.Equal(t, []runserver.Registration{
+		{Name: "K6-A-1.0.1.bin", Model: "K6-A", Version: "1.0.1", State: runserver.FirmwareRegistered, ArtifactID: 1},
+		{Name: "K6-A-1.0.2.bin", Model: "K6-A", Version: "1.0.2", State: runserver.FirmwareRegistered, ArtifactID: 2},
+	}, out)
+
+	req.SizeMB = 0
+	_, err = c.MakeFirmware(context.Background(), req)
+	var apiErr *APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, http.StatusBadRequest, apiErr.Status)
+	assert.Contains(t, apiErr.Error(), "크기", "요청을 받지 않은 이유를 그대로 보인다")
 }
 
 func TestUnreachableServer(t *testing.T) {

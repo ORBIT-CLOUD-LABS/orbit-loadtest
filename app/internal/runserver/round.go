@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/firmware"
@@ -189,6 +190,10 @@ type Rounds struct {
 	// VersionWait는 준비할 때 켜진 차량이 지금 버전을 남기기를 기다리는 시간이다. 0이면 2분이다.
 	// VersionEvery는 그 사이 현황을 다시 읽는 주기다. 0이면 5초다.
 	VersionWait, VersionEvery time.Duration
+
+	// firmwareMu는 회차 밖 펌웨어 만들기(MakeFirmware)가 도는 동안 잡힌다. Prepare는 정리 대기 표시를
+	// 남길 때 잡아, 만들기가 끝난 뒤에야 회차 펌웨어를 등록한다.
+	firmwareMu sync.Mutex
 }
 
 // Ready면 자동 회차에 필요한 서명·Edge 확인·OTA 클라이언트가 모두 있다.
@@ -263,7 +268,12 @@ func (rs *Rounds) Prepare(ctx context.Context, runID string, s scenario.Scenario
 		return s, Round{}, err
 	}
 	// 서버에 무언가 만들기 전에 표시해 두어, 도중에 꺼져도 다음 회차가 남은 것 위에서 시작하지 않게 한다.
-	if err := os.WriteFile(rs.pendingPath(), []byte(runID+"\n"), 0o644); err != nil {
+	// 회차 밖 펌웨어 만들기(MakeFirmware)가 돌고 있으면 끝나기를 기다린 뒤 표시한다. 표시한 뒤에는
+	// MakeFirmware가 거절하므로 회차 펌웨어 등록과 겹치지 않는다.
+	rs.firmwareMu.Lock()
+	err = os.WriteFile(rs.pendingPath(), []byte(runID+"\n"), 0o644)
+	rs.firmwareMu.Unlock()
+	if err != nil {
 		return s, Round{}, err
 	}
 	for _, m := range r.Models {

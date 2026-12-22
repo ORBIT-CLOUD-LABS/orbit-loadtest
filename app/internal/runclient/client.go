@@ -1,5 +1,5 @@
 // Package runclient는 io 실행 서버 API(internal/runapi)를 부르는 클라이언트다. 관리 앱이 SSH 터널로
-// 실행 서버 소켓(RemoteSocket)을 전달한 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입·차량 띄우기를 요청한다.
+// 실행 서버 소켓(RemoteSocket)을 전달한 로컬 주소에 붙어 시나리오 작업을 넣고, 상태를 읽고, 일시 중지·다음 단계·취소·장애 주입·차량 띄우기·펌웨어 만들기를 요청한다.
 // 요청·응답은 runapi·runqueue 타입을 그대로 쓴다.
 package runclient
 
@@ -19,6 +19,7 @@ import (
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runapi"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runqueue"
 	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runreport"
+	"github.com/ORBIT-CLOUD-LABS/orbit-loadtest/app/internal/runserver"
 )
 
 // RemoteSocket은 io에서 본 실행 서버 API 소켓이다(runapi.SocketPath).
@@ -122,6 +123,15 @@ func (c *Client) LaunchFleet(ctx context.Context, spec fleet.Spec) (fleet.Progre
 	var p fleet.Progress
 	err := c.do(ctx, http.MethodPost, "/v1/fleet", spec, &p)
 	return p, err
+}
+
+// MakeFirmware는 실행 서버의 자격증명으로 차종×버전 펌웨어를 만들어 서명·등록하고 파일마다 결과를 돌려준다.
+// 이미 등록된 차종·버전은 skipped, 등록하지 못한 파일은 failed로 온다. 서버는 runapi.FirmwareTimeout까지
+// 쓰므로 ctx는 그보다 조금 길게 둔다.
+func (c *Client) MakeFirmware(ctx context.Context, req runapi.FirmwareRequest) ([]runserver.Registration, error) {
+	var out []runserver.Registration
+	err := c.do(ctx, http.MethodPost, "/v1/firmware", req, &out)
+	return out, err
 }
 
 // Fault는 io 차량에 장애를 걸거나 푼다.
