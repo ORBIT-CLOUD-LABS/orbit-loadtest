@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 112" width="880" height="112" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',Pretendard,sans-serif" role="img" aria-label="회차 진행 순서: 준비, 부하, 장애 주입, 복구, 판정, 정리">
+<title>회차 진행 순서: 준비, 부하, 장애 주입, 복구, 판정, 정리</title>
+<rect x="0.75" y="0.75" width="128.5" height="110.5" rx="12" fill="#ffffff" stroke="#5a3fd8" stroke-width="1.5"/>
+<text x="65.0" y="34" font-size="14.5" font-weight="700" fill="#1f2328" text-anchor="middle">준비</text>
+<text x="65.0" y="62" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">펌웨어 생성, 서명</text>
+<text x="65.0" y="81" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">차량 대기 상태 확인</text>
+<path d="M148.0 56.0L139.0 51.0L139.0 61.0Z" fill="#8c959f"/>
+<path d="M131.0 56.0L140.0 56.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round"/>
+<rect x="150.75" y="0.75" width="128.5" height="110.5" rx="12" fill="#ffffff" stroke="#2563eb" stroke-width="1.5"/>
+<text x="215.0" y="34" font-size="14.5" font-weight="700" fill="#1f2328" text-anchor="middle">부하</text>
+<text x="215.0" y="62" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">캠페인 등록</text>
+<text x="215.0" y="81" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">차량 업데이트 진행</text>
+<path d="M298.0 56.0L289.0 51.0L289.0 61.0Z" fill="#8c959f"/>
+<path d="M281.0 56.0L290.0 56.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round"/>
+<rect x="300.75" y="0.75" width="128.5" height="110.5" rx="12" fill="#ffffff" stroke="#cf222e" stroke-width="1.5"/>
+<text x="365.0" y="34" font-size="14.5" font-weight="700" fill="#1f2328" text-anchor="middle">장애 주입</text>
+<text x="365.0" y="62" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">정해진 시각에 주입</text>
+<text x="365.0" y="81" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">감지 시각 기록</text>
+<path d="M448.0 56.0L439.0 51.0L439.0 61.0Z" fill="#8c959f"/>
+<path d="M431.0 56.0L440.0 56.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round"/>
+<rect x="450.75" y="0.75" width="128.5" height="110.5" rx="12" fill="#ffffff" stroke="#12855a" stroke-width="1.5"/>
+<text x="515.0" y="34" font-size="14.5" font-weight="700" fill="#1f2328" text-anchor="middle">복구</text>
+<text x="515.0" y="62" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">지속 시간 경과 후</text>
+<text x="515.0" y="81" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">자동 복구</text>
+<path d="M598.0 56.0L589.0 51.0L589.0 61.0Z" fill="#8c959f"/>
+<path d="M581.0 56.0L590.0 56.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round"/>
+<rect x="600.75" y="0.75" width="128.5" height="110.5" rx="12" fill="#ffffff" stroke="#5a3fd8" stroke-width="1.5"/>
+<text x="665.0" y="34" font-size="14.5" font-weight="700" fill="#1f2328" text-anchor="middle">판정</text>
+<text x="665.0" y="62" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">합격 기준 비교</text>
+<text x="665.0" y="81" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">보고서 저장, 알림</text>
+<path d="M748.0 56.0L739.0 51.0L739.0 61.0Z" fill="#8c959f"/>
+<path d="M731.0 56.0L740.0 56.0" fill="none" stroke="#8c959f" stroke-width="2" stroke-linecap="round"/>
+<rect x="750.75" y="0.75" width="128.5" height="110.5" rx="12" fill="#ffffff" stroke="#8c959f" stroke-width="1.5"/>
+<text x="815.0" y="34" font-size="14.5" font-weight="700" fill="#1f2328" text-anchor="middle">정리</text>
+<text x="815.0" y="62" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">차량 버전 초기화</text>
+<text x="815.0" y="81" font-size="11.5" font-weight="400" fill="#59636e" text-anchor="middle">캠페인, 펌웨어 삭제</text>
+</svg>
