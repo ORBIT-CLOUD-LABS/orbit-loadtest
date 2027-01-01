@@ -1,5 +1,7 @@
 # Alertmanager (systemd)
 
+> Phase 1 모니터링 VM 기준의 기록이다. 지금 구성은 orbit-infrastructure `ansible/roles/lgtm`과 `docs/lgtm.md`에 있고, 이 폴더의 파일은 적용하지 않는다.
+
 모니터링 VM(192.168.100.107:9093)에 Docker Compose 없이 apt 패키지 + systemd로 설치한다.
 Prometheus·Loki·Grafana와 같은 방식이다.
 

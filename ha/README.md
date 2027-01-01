@@ -17,7 +17,7 @@
 
 - **차량 결과 CSV**: 관리 앱에서 시험한 묶음(또는 캠페인)의 결과 요약을 저장하면 Markdown 옆에 같은 이름의 `.csv` 가 생긴다. 한 줄이 업데이트 한 건이다(`vehicle_id`, `campaign_id`, `result`, `failure_reason`, `finished_at` 등). 같은 차량·캠페인이 여러 줄이면 `finished_at` 이 가장 늦은 줄을 쓴다(서버도 차량·캠페인마다 한 건을 덮어쓴다).
 - **캠페인을 지우지 않는다**: 캠페인을 지우면 서버 결과도 함께 지워져 집계할 수 없다. 시험 중에는 캠페인을 비활성으로 끝낸다. 서버에 없는 캠페인은 요약에 따로 적고, 그 캠페인의 차량 결과는 모두 유실로 센다.
-- **DB 접속**: `k6/scripts/cleanup.sh` 와 같다. `JUMP_HOST`(기본 `orbit-astra`, 빈 값이면 직접) 를 거쳐 `REMOTE_USER@DB_HOST`(기본 `orbit@192.168.100.106`) 에 ssh 로 들어가 `sudo mysql` 로 `DB_NAME`(기본 `vehicle`) 을 읽는다. 읽기(SELECT)만 한다.
+- **DB 접속**: `k6/scripts/cleanup.sh` 와 같다. `JUMP_HOST`(기본 `orbit-astra`, 빈 값이면 직접) 를 거쳐 `REMOTE_USER@DB_HOST`(기본 `orbit@192.168.100.106`) 에 ssh 로 들어가 `sudo mysql` 로 `DB_NAME`(기본 `vehicle`) 을 읽는다. 읽기(SELECT)만 한다. 이 기본값은 DB가 astra VM이던 Phase 1 것이다. 지금 DB는 RDS라 이 접속으로는 읽지 못한다. 아래 `--api-url`로 총계를 견주거나, 실행 서버 판정 보고서의 유실 집계를 본다(같은 통계 API를 쓴다).
 
 ### 실행
 
@@ -32,7 +32,7 @@ python3 ha/update_loss.py --run-id 20261214-ha --agent-csv results.csv --from 20
 python3 ha/update_loss.py --run-id 20261214-ha-again --agent-csv results.csv --campaign 31 --from-raw ha/runs/20261214-ha/server
 
 # DB 에 붙을 수 없으면 캠페인 통계 API 로 총계만 견준다. 토큰은 환경 변수로만 받는다
-ADMIN_TOKEN=... python3 ha/update_loss.py --run-id 20261214-ha --agent-csv results.csv --campaign 31 --api-url http://192.168.100.102:30080
+ADMIN_TOKEN=... python3 ha/update_loss.py --run-id 20261214-ha --agent-csv results.csv --campaign 31 --api-url https://ota.orbit-labs.space
 ```
 
 `--campaign` 이나 `--from`·`--to` 중 하나는 꼭 준다. 둘 다 주면 둘 다 맞는 결과만 센다.

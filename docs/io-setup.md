@@ -136,7 +136,7 @@ journalctl -u orbit-data-fstrim.service -n 5 -o short-iso
 
 **시험 중 TRIM이 쓰기를 막는지 본다.** Samsung 860은 SATA TRIM이 도는 동안 다른 I/O를 잠깐 막을 수 있다. 기준 시험 중 정각을 지난 뒤 Grafana에서 정각 전후 sdd 쓰기 하나 걸린 시간(`rate(node_disk_write_time_seconds_total{instance="10.10.10.207:9100",device="sdd"}[1m]) / rate(node_disk_writes_completed_total{...}[1m])`)과 journal의 TRIM 소요 시간(시작 `Starting`~`Finished` 줄)을 맞춰 본다. 1시간마다 잘라 내는 양은 수십 GB라 짧게 끝나는 것이 기대다. 정각마다 쓰기 지연이 튀어 회차 결과가 흔들리면 실행 서버 휴지 구간에만 돌게 바꾸는 것을 검토한다(이슈로 남긴다).
 
-쓰기가 다시 느려지면 metric VM Prometheus가 알린다(`IoDiskWriteLatencyHigh`: 쓰기 하나 20ms 초과 5분, `IoPressureHigh`: I/O 압력 50% 초과 5분, [모니터링 대상](monitoring-targets.md#알림-규칙)). 그때는 위 journal에서 TRIM이 밀렸거나 실패했는지 먼저 보고, 회차 사이에 `sudo systemctl start orbit-data-fstrim.service`로 한 번 돌린다.
+쓰기가 다시 느려지면 알리도록 만든 규칙이 `prometheus/rules/alerts.yml`에 있다(`IoDiskWriteLatencyHigh`: 쓰기 하나 20ms 초과 5분, `IoPressureHigh`: I/O 압력 50% 초과 5분). metric VM 규칙(orbit-infrastructure `ansible/roles/lgtm/files/rules`)에는 아직 없으므로, 그전에는 Grafana에서 io의 node-exporter 지표를 본다. 그때는 위 journal에서 TRIM이 밀렸거나 실패했는지 먼저 보고, 회차 사이에 `sudo systemctl start orbit-data-fstrim.service`로 한 번 돌린다.
 
 ## 확인
 
@@ -199,7 +199,7 @@ io에 상주하며 시나리오 작업을 큐로 받아 하나씩 끝까지 돌�
 | 유실 건수 | 차량·캠페인마다 마지막 결과를 센 차량 보고와 캠페인 통계 API 총계 대조(`ha/update_loss.py --api-url`과 같은 기준, 추정값) |
 | server·Edge 이미지 | `kube_pod_container_info`(namespace `ota`·`cdn`)의 `image_spec` label에서 `@sha256:` 뒤를 뗀 값(태그 없이 digest로만 고정했으면 digest 앞 12자리를 남긴다). 이미지를 digest로 고정하면 `image` label에는 이미지 ID만 남는다 |
 
-합격 기준 파일은 항목별 상한이다. 값은 기준 시험(#105)을 돌려 본 뒤 정하므로 저장소에 두지 않는다. 빠진 항목은 기준 미정이고, 모르는 키는 거부한다.
+합격 기준 파일은 항목별 상한이다. 기준 시험(#105)을 돌려 본 뒤 정했고([정한 값](install-checklist.md#5-정한-값과-남은-값)), 운영 파일은 io에만 둔다. 빠진 항목은 기준 미정이고, 모르는 키는 거부한다.
 
 ```json
 {

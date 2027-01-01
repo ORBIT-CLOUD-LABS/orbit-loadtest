@@ -3,7 +3,10 @@
 #94~#140에서 머지한 기능을 io·astra에 설치하고 실환경에서 확인하는 순서다. 위에서부터 따라간다.
 자세한 절차는 다시 쓰지 않고 [io 준비](io-setup.md)의 해당 절과 PR을 가리킨다. 비밀값은 여기에 적지 않는다.
 
-각 항목 끝의 `(#n)`은 그 항목을 남긴 PR 번호다.
+각 항목의 `(#n)`은 그 항목을 남긴 PR 번호다.
+
+2026-12-17 설치 점검과 2026-12-18~23 회차에서 확인한 것을 `[x]`와 날짜로 표시했다. `[ ]`는 따로 확인한 기록이 없는 항목이다.
+환경을 새로 만들면 처음부터 다시 확인한다.
 
 ## 1. 다른 저장소 선행 작업
 
@@ -18,8 +21,8 @@
   - 정책 `firmware-sign` 하나, 토큰 15분(최대 1시간), 로그인·토큰 사용 출발지는 io `10.10.10.207`만, secret id 12일. 발급·재발급·반납은 orbit-infrastructure `docs/vault.md`.
   - fw가 io → Vault `10.10.0.1:8200`을 허용하고, io netplan에 `10.10.0.1/32 via 10.10.10.254`가 있다.
   - 2026-12-17 io에서 role id·secret id로 로그인 확인.
-- [ ] astra `orbit-query` 계정(`systemd-journal` 그룹), 강제 명령 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query/kubeconfig`, `/var/log/orbit-query`. orbit-infrastructure role `query_access`(orbit-infrastructure#260, PR orbit-infrastructure#272), 절차는 orbit-infrastructure `docs/query-access.md`. io 래퍼 공개키는 `query_access_callers`에 등록 ([astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령)) (#107, #167)
-- [ ] 조회 래퍼용 Grafana 보기 전용(Viewer) 서비스 계정 토큰, Elasticsearch 읽기 전용 계정(`orbit-*` `read`) 발급. 값은 `install.sh --analysis`가 숨긴 입력으로 받는다 (#107)
+- [x] astra `orbit-query` 계정(`systemd-journal` 그룹), 강제 명령 스크립트 `/usr/local/sbin/orbit-query-astra.sh`, `/etc/orbit-query/kubeconfig`, `/var/log/orbit-query`. orbit-infrastructure role `query_access`(orbit-infrastructure#260, PR orbit-infrastructure#272), 절차는 orbit-infrastructure `docs/query-access.md`. io 래퍼 공개키는 `query_access_callers`에 등록 ([astra 조회 강제 명령](io-setup.md#astra-조회-강제-명령)) (#107, #167) 2026-12-17 context 4개 조회·로그 허용, 삭제·secret 거부 확인
+- [x] 조회 래퍼용 Grafana 보기 전용(Viewer) 서비스 계정 토큰, Elasticsearch 읽기 전용 계정(`orbit-*` `read`) 발급. 값은 `install.sh --analysis`가 숨긴 입력으로 받는다 (#107) 2026-12-17 설치
 - [x] 인프라 장애 스크립트가 VM·클러스터에 닿기 위한 준비. orbit-infrastructure role `fault_injection`(orbit-infrastructure#258, PR orbit-infrastructure#269), 절차는 orbit-infrastructure `docs/fault-injection.md`. 2026-12-17 `install.sh <io> status`의 astra `orbit-fault` 강제 명령 키 `[ok]` (#127)
   - [x] astra `orbit-fault` 시스템 계정, `libvirt` 그룹, 스크립트 `/usr/local/sbin/orbit-fault.sh`·디렉터리 배포
   - [x] astra `orbit-fault`의 VM·호스트 접속 키 `/etc/orbit-fault/id_ed25519`
@@ -28,7 +31,7 @@
   - [x] VM·물리 호스트의 호스트 키. 별도 known_hosts 대신 base role이 채운 astra `/etc/ssh/ssh_known_hosts`를 쓴다
   - [x] 클러스터마다 파드 삭제와 Deployment scale만 되는 kubeconfig `/etc/orbit-fault/kube/orbit-<클러스터>.yaml` (namespace `ota`·`cdn`·`kube-system`, 30일). 발급은 orbit-gitops `docs/fault-injection.md`
 - [x] `orbit_vip_owner` 수집 (orbit-infrastructure#228/#233). 자동 복구의 감지 신호다. 2026-12-17 `install.sh <io> status` `pair` label `[ok]` (#137)
-- [ ] fw 규칙에서 io 지름길을 막을지 정한다. 막으면 경로가 바뀌므로 아래 [기준선](#기준선-순서)을 다시 잡는다 (#117)
+- [x] fw 규칙에서 io 지름길을 막을지 정한다. 막으면 경로가 바뀌므로 아래 [기준선](#기준선-순서)을 다시 잡는다 (#117) 2026-12-17 결정: 막지 않는다. io에서 ota·cdn 이름이 이미 `10.10.10.254`(fw)로 풀리고 실행 서버도 `-pinned-address 10.10.10.254`로 고정한다
 
 ### orbit-server
 
@@ -36,11 +39,11 @@
 
 ### orbit-gitops
 
-- [ ] 조회 래퍼용 읽기 전용 RBAC와 ServiceAccount(클러스터마다 `get`·`list`·`watch`, `pods/log`, secret 없음). 그 토큰으로 만든 kubeconfig(context `ota-main`·`ota-sub`·`cdn-main`·`cdn-sub`)를 astra `/etc/orbit-query/kubeconfig`에 둔다(orbit-infrastructure) ([자격증명 위치와 다시 발급](io-setup.md#자격증명-위치와-다시-발급)) (#107)
+- [x] 조회 래퍼용 읽기 전용 RBAC와 ServiceAccount(클러스터마다 `get`·`list`·`watch`, `pods/log`, secret 없음). 그 토큰으로 만든 kubeconfig(context `ota-main`·`ota-sub`·`cdn-main`·`cdn-sub`)를 astra `/etc/orbit-query/kubeconfig`에 둔다(orbit-infrastructure) ([자격증명 위치와 다시 발급](io-setup.md#자격증명-위치와-다시-발급)) (#107) orbit-gitops#153, 2026-12-17 확인
 
-- [ ] 장애 스크립트용 kubeconfig에 맞는 RBAC(파드 삭제, Deployment scale, namespace `ota`·`cdn`·`kube-system`) (#127)
-- [ ] cdn-sub overlay. 배포되면 워크로드 `cdn-sub/edge` 대상이 맞는지 확인한다 (#127)
-- [ ] kube-state-metrics가 `kube_pod_container_info`(`image_spec` label)와 `kube_deployment_status_replicas_available`(`cluster` label이 `ota-main` 같은 이름)를 Prometheus까지 보내는지. 판정 보고서의 server·Edge 이미지와 자동 복구 감지가 쓴다 (#136, #137)
+- [x] 장애 스크립트용 kubeconfig에 맞는 RBAC(파드 삭제, Deployment scale, namespace `ota`·`cdn`·`kube-system`) (#127) orbit-gitops#154, 2026-12-17 확인
+- [x] cdn-sub overlay. 배포되면 워크로드 `cdn-sub/edge` 대상이 맞는지 확인한다 (#127) orbit-gitops#124, 2026-12-17 확인(Edge 3개)
+- [x] kube-state-metrics가 `kube_pod_container_info`(`image_spec` label)와 `kube_deployment_status_replicas_available`(`cluster` label이 `ota-main` 같은 이름)를 Prometheus까지 보내는지. 판정 보고서의 server·Edge 이미지와 자동 복구 감지가 쓴다 (#136, #137) 2026-12-17 확인
 
 ### 이 저장소의 열린 이슈
 
@@ -78,24 +81,24 @@
 
 1·3·4·5·6·8·9번의 io 쪽은 Mac에서 [`deploy/io/install.sh <io>`](../deploy/io/README.md)를 실행하면 한다(#144). 먼저 `--dry-run`으로 바꿀 것을 보고, 끝의 요약에서 단계별 설치됨·건너뜀·이유와 [다른 저장소 약속 점검](../deploy/io/README.md#다른-저장소-약속-점검) 결과를 본다. 조건이 맞지 않아 건너뛴 단계는 1절 선행 작업이 끝난 뒤 다시 실행하면 붙는다. 아래 링크한 손 절차는 참고로 남긴다. 각 단계의 → 기대 확인은 링크한 절에 있다.
 
-- [ ] `./deploy/io/install.sh <io> --dry-run`
-- [ ] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력)
-- [ ] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록한 뒤 다시 실행)
-- [ ] `./deploy/io/install.sh <io> status`의 [저장된 토큰 인증 확인](../deploy/io/README.md#저장된-토큰-인증-확인)이 모두 `[ok]`다
-- [ ] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다
-- [ ] `./deploy/io/install.sh <io> status --astra <astra SSH 호스트>`의 orbit-fault kubeconfig 점검에 `[다름]`·`[못 봄]`이 없다. `[못 봄]`은 astra 접속·`sudo -n`이 안 되어 권한을 확인하지 못한 것이다
+- [x] `./deploy/io/install.sh <io> --dry-run` 2026-12-17 확인
+- [x] `./deploy/io/install.sh <io> --fault-host <astra 주소> --vault-role-id <role id> --ask-optional` (필수 토큰 입력) 2026-12-17 확인
+- [x] `./deploy/io/install.sh <io> --analysis --es-url <ES 주소> --es-user <읽기 계정>` (조회 래퍼 토큰 입력, 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록한 뒤 다시 실행) 2026-12-17 확인
+- [x] `./deploy/io/install.sh <io> status`의 [저장된 토큰 인증 확인](../deploy/io/README.md#저장된-토큰-인증-확인)이 모두 `[ok]`다 2026-12-17 확인
+- [x] `./deploy/io/install.sh <io> status`의 약속 점검과 분석 계정 권한 점검에 `[다름]`이 없다. 있으면 그 저장소 몫을 1절에 남긴다 2026-12-17 확인
+- [ ] `./deploy/io/install.sh <io> status --astra <astra SSH 호스트>`의 orbit-fault kubeconfig 점검에 `[다름]`·`[못 봄]`이 없다. `[못 봄]`은 astra 접속·`sudo -n`이 안 되어 권한을 확인하지 못한 것이다. 2026-12-17 astra 계정에 sudo 비밀번호가 있어 `[못 봄]`이었고, astra에서 `auth can-i`로 직접 확인했다
 
-1. [ ] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인))
-2. [ ] 인프라 장애 키와 astra 스크립트: 앱 계정 키를 만들어 orbit-infrastructure `fault_injection_callers`(`name: io`)에 등록. astra 계정·스크립트·`authorized_keys`는 `fault_injection` role이 만든다 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다
-3. [ ] 실행 서버: 2절의 파일 6개 먼저 → 실행 파일·unit 설치 → `enable --now` ([설치](io-setup.md#설치))
-4. [ ] 실행 서버 자동 회차 자격증명: Vault CA, secret id, Edge 토큰, `-vault-role-id` ([자동 회차 자격증명](io-setup.md#자동-회차-자격증명)). 로그에 `auto_round=true`
-5. [ ] 실행 서버 인프라 장애 키: 키 만들기 → orbit-infrastructure `fault_injection_callers`에 `name: runserver`로 등록하고 astra 적용 → `-fault-host` ([실행 서버 키](io-setup.md#실행-서버-키)). 로그에 `infra_faults=true`
-6. [ ] 합격 기준 파일 `criteria.json`과 `-criteria-file` ([실행 서버](io-setup.md#실행-서버-orbit-runserver)). 값은 [기준 시험](#기준선-순서) 뒤에 정하므로 처음에는 두지 않아도 된다(모든 항목 판정 보류)
+1. [x] io 기본 준비: Docker, `docker` 그룹, env 파일, `sch_netem` ([1](io-setup.md#1-docker-engine-설치)·[2](io-setup.md#2-앱-사용자를-docker-그룹에)·[3](io-setup.md#3-env-파일)·[5절](io-setup.md#5-장애-주입용-커널-모듈), [확인](io-setup.md#확인)) 2026-12-17 확인
+2. [x] 인프라 장애 키와 astra 스크립트: 앱 계정 키를 만들어 orbit-infrastructure `fault_injection_callers`(`name: io`)에 등록. astra 계정·스크립트·`authorized_keys`는 `fault_injection` role이 만든다 ([인프라 장애 키](io-setup.md#인프라-장애-키-astra), [infra-fault](../infra-fault/README.md)). 1절의 orbit-infrastructure 준비가 끝나야 장애·복구가 실제로 돈다 2026-12-17 확인
+3. [x] 실행 서버: 2절의 파일 6개 먼저 → 실행 파일·unit 설치 → `enable --now` ([설치](io-setup.md#설치)) 2026-12-17 확인
+4. [x] 실행 서버 자동 회차 자격증명: Vault CA, secret id, Edge 토큰, `-vault-role-id` ([자동 회차 자격증명](io-setup.md#자동-회차-자격증명)). 로그에 `auto_round=true` 2026-12-17 확인
+5. [x] 실행 서버 인프라 장애 키: 키 만들기 → orbit-infrastructure `fault_injection_callers`에 `name: runserver`로 등록하고 astra 적용 → `-fault-host` ([실행 서버 키](io-setup.md#실행-서버-키)). 로그에 `infra_faults=true` 2026-12-17 확인
+6. [x] 합격 기준 파일 `criteria.json`과 `-criteria-file` ([실행 서버](io-setup.md#실행-서버-orbit-runserver)). 파일이 없으면 모든 항목이 판정 보류다 2026-12-19 결정([5절](#5-정한-값과-남은-값))
 7. [ ] 관리 앱 `실행 서버 사용` 켜기 ([쓰기](io-setup.md#쓰기), [app/README](../app/README.md) "실행 서버 모드"). API 판 2(소켓) 실행 서버에는 #107 뒤 앱만 붙는다. 앱이 SSH로 들어가는 계정은 `docker` 그룹이어야 한다
-8. [ ] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io))
-9. [ ] 분석 계정·조회 래퍼: 1절 자격증명 발급 → `install.sh --analysis` → 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록하고 `query-access.yml` 적용 → 다시 실행 ([분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query))
-   - [ ] Claude 분석 호출: 구독 계정 모델 개선 허용 끄기 → 분석 계정에 Claude Code 설치 → `claude setup-token` 토큰을 `install.sh --analysis`에 입력 → 다시 실행해 `status`에 `Claude 분석 호출: 켜짐` ([Claude Code 설치와 인증](io-setup.md#claude-code-설치와-인증-사람이-함)) (#108)
-10. [ ] 일정: `schedule.json`·`fleet-layout.json`·기준 시험·계획 폴더 → `-schedule-file` ([일정](io-setup.md#일정)). 잔잔함 기준·안전 한도는 기준 시험 뒤 정하므로 마지막에 한다
+8. [x] 알림 경로 감시: 9093·discord 접속 확인 → 스크립트·타이머·env ([알림 경로 감시](io-setup.md#알림-경로-감시), [watchdog 설치](../watchdog/README.md#설치-io)) 2026-12-17 확인
+9. [x] 분석 계정·조회 래퍼: 1절 자격증명 발급 → `install.sh --analysis` → 보인 공개키를 orbit-infrastructure `query_access_callers`에 등록하고 `query-access.yml` 적용 → 다시 실행 ([분석 계정과 조회 래퍼](io-setup.md#분석-계정과-조회-래퍼-orbit-analysis-orbit-query)) 2026-12-17 확인
+   - [x] Claude 분석 호출: 구독 계정 모델 개선 허용 끄기 → 분석 계정에 Claude Code 설치 → `claude setup-token` 토큰을 `install.sh --analysis`에 입력 → 다시 실행해 `status`에 `Claude 분석 호출: 켜짐` ([Claude Code 설치와 인증](io-setup.md#claude-code-설치와-인증-사람이-함)) (#108) 2026-12-17 확인
+10. [x] 일정: `schedule.json`·`fleet-layout.json`·기준 시험·계획 폴더 → `-schedule-file` ([일정](io-setup.md#일정)). 잔잔함 기준·안전 한도는 기준 시험 뒤 정하므로 마지막에 한다 2026-12-21 켬
 
 `runserver.env`의 `ORBIT_RUNSERVER_ARGS`는 한 줄에 이어 적는다. 같은 변수가 두 번 있으면 마지막 줄만 쓰인다.
 
@@ -104,7 +107,7 @@
 ### 기준선 순서
 
 1. 접속 주소 고정(#94)을 먼저 확인한다. 경로가 바뀌므로 **경로를 바꾼 뒤 첫 시험이 새 기준선**이다. 그 전 시험과 비교하지 않는다 (#117)
-2. 새 기준선에서 기준 시험(일정 부하)을 돌린 뒤 합격 기준·잔잔함 기준·안전 한도 값을 정한다([5절](#5-아직-정하지-않은-값)) (#136, #138)
+2. 새 기준선에서 기준 시험(일정 부하)을 돌린 뒤 합격 기준·잔잔함 기준·안전 한도 값을 정한다([5절](#5-정한-값과-남은-값)) (#136, #138)
 3. 값을 넣은 뒤 일정·상시 시험을 켠다
 
 ### 접속 주소 고정 (#94)
@@ -165,7 +168,7 @@
 
 ### 분석 계정 (#107)
 
-- [ ] `install.sh <io> status`의 분석 계정 권한 점검이 모두 `[ok]`다 (#107)
+- [x] `install.sh <io> status`의 분석 계정 권한 점검이 모두 `[ok]`다 (#107) 2026-12-17 확인(18개)
 - [ ] 분석 계정으로 파드 삭제(`kubectl delete`, 래퍼 거부), VM 종료(장애 키 읽기 거부), Vault 서명(secret id 읽기 거부), 실행 서버에 작업 넣기(소켓 거부)가 모두 거부된다 ([확인](io-setup.md#확인-1)) (#107)
 - [ ] 실행 서버가 남긴 회차 보고서를 분석 계정이 읽고, 분석 쓰기 폴더 4개에만 쓸 수 있다 (#107)
 - [ ] 반납(12/28) 때 [폐기](io-setup.md#폐기-반납-1228) 절차로 자격증명을 모두 지운다 (#107)
@@ -174,20 +177,20 @@
 
 상시 시험 계획 하나를 사람 계획 폴더에 넣고 일정을 켜서 본다.
 
-- [ ] 회차가 끝나면 사람 없이 `analysis/<RUN_ID>/analysis.md`(절 5개, 수치마다 근거)·`summary.json`이 생기고, Discord에 `[일정] 분석: …`이 오며, `combinations.md`에 한 줄이 더해진다 (#108)
+- [x] 회차가 끝나면 사람 없이 `analysis/<RUN_ID>/analysis.md`(절 5개, 수치마다 근거)·`summary.json`이 생기고, Discord에 `[일정] 분석: …`이 오며, `combinations.md`에 한 줄이 더해진다 (#108) 2026-12-21~23 회차
 - [ ] `analysis-log/<RUN_ID>-analyze-1.jsonl`의 `Bash` 명령이 모두 `sudo -u orbit-query /usr/local/bin/orbit-query …`이고 바꾸는 명령이 없다 (#108)
-- [ ] `plans/claude/`에 다음 계획 파일이 생기고, 실행 서버가 검사해 다음 회차를 시작한다(걸리면 `rejected/`와 Discord) (#108)
+- [x] `plans/claude/`에 다음 계획 파일이 생기고, 실행 서버가 검사해 다음 회차를 시작한다(걸리면 `rejected/`와 Discord) (#108) 2026-12-21~23 회차
 - [ ] 토큰 파일을 비우고 구독 로그인도 없게 해 회차를 끝내면 두 번 부른 뒤 상시 시험만 멈추고 Discord에 `Claude 분석 호출 실패`가 오며, 기준 시험은 계속 돈다. 토큰을 되돌리고 계획 파일을 두면 이어 간다 (#108)
 - [ ] 분석 계정 tmux에서 `claude`를 띄워 `docker ps`·`curl`·쓰기 폴더 밖 쓰기를 시키면 묻지 않고 거부된다 (#108)
 - [ ] 실환경 Claude Code 버전에서 `--setting-sources user`로도 `~/.claude/CLAUDE.md` 지침이 읽힌다(분석 문서 절이 지침대로 나오면 됨) (#108)
 
 ### 실행 서버 (#102, #113)
 
-- [ ] 설치·`systemctl enable --now` 뒤 `/v1/health`가 응답한다 (#130)
+- [x] 설치·`systemctl enable --now` 뒤 `/v1/health`가 응답한다 (#130) 2026-12-17 확인
 - [ ] 작업을 넣고 노트북(터널)을 끊었다 다시 붙어도 시나리오가 끝까지 돌고 핀·보고서가 남는다 (#130)
 - [ ] 실행 중 두 번째 작업이 기다리다 앞 작업 뒤에 시작한다 (#130)
 - [ ] `kill -9`로 죽이면 systemd가 다시 띄우고 진행 중 작업을 이어 간다 (#130)
-- [ ] 실제 io 현황과 Grafana로 시나리오를 한 번 돌린다 (#121)
+- [x] 실제 io 현황과 Grafana로 시나리오를 한 번 돌린다 (#121) 2026-12-18 회차
 
 ### 관리 앱 실행 서버 모드 (#103)
 
@@ -200,17 +203,17 @@
 
 ### 자동 회차 (#104)
 
-- [ ] 자동 회차 1회: 사람 로그인 없이 실제 Vault(Transit `firmware-signing`)로 서명·공개 키 확인·등록·캠페인 시작, 차량이 서명 검증을 통과해 설치 (#121, #135)
+- [x] 자동 회차 1회: 사람 로그인 없이 실제 Vault(Transit `firmware-signing`)로 서명·공개 키 확인·등록·캠페인 시작, 차량이 서명 검증을 통과해 설치 (#121, #135) 2026-12-21~23 회차
 - [ ] AppRole 토큰으로 `vault read secret/orbit/...`(다른 경로)가 거부된다 (#135)
-- [ ] 자동 회차를 연달아 2회: 두 번째도 차량이 기준 버전에서 시작하고 같은 버전 펌웨어를 다시 등록할 수 있다 (#135)
-- [ ] 정리 단계(펌웨어 삭제, 캠페인 정리, 서버 차량 기록 삭제)가 실제 OTA 서버에서 끝까지 된다 (#121, #135)
+- [x] 자동 회차를 연달아 2회: 두 번째도 차량이 기준 버전에서 시작하고 같은 버전 펌웨어를 다시 등록할 수 있다 (#135) 2026-12-21~23 회차
+- [x] 정리 단계(펌웨어 삭제, 캠페인 정리, 서버 차량 기록 삭제)가 실제 OTA 서버에서 끝까지 된다 (#121, #135) 2026-12-21~23 회차
 - [ ] 정리 후 Edge에서 같은 경로를 받았을 때 옛 파일이 아니다(`X-Cache-Status`, sha256) (#135)
 
 ### 보고서·판정 (#106)
 
-- [ ] 회차가 끝나고 5분 안에 작업 폴더에 보고서 파일이, Discord에 판정 요약이 온다 (#136)
+- [x] 회차가 끝나고 5분 안에 작업 폴더에 보고서 파일이, Discord에 판정 요약이 온다 (#136) 2026-12-18~23 회차
 - [ ] Grafana 서비스 계정 토큰에 데이터 소스 조회 권한이 있다 (#136)
-- [ ] `kube_pod_container_info`의 `image_spec` label이 Prometheus까지 와 보고서에 server·Edge 이미지가 `orbit-server:2.8.0`처럼 버전까지 적힌다 (#136, #153)
+- [x] `kube_pod_container_info`의 `image_spec` label이 Prometheus까지 와 보고서에 server·Edge 이미지가 `orbit-server:2.8.0`처럼 버전까지 적힌다 (#136, #153) 2026-12-17 확인
 - [ ] 실행 서버 Grafana 토큰으로 `/render/d-solo/...`가 PNG를 돌려주고, 회차가 끝나면 작업 폴더 `첨부/`에 패널 사진과 `shots.md`가 남는다. 렌더가 보고서 제한 시간(10분) 안에 끝난다 (#169)
 - [ ] 상시 시험 회차 분석 뒤 작업 폴더에 `record.md`가 생기고, 그 안의 `./첨부/` 사진이 열린다 (#169)
 
@@ -218,9 +221,9 @@
 
 - [ ] systemd 자격증명 폴더의 키 파일 권한을 ssh가 받아 준다 (#137)
 - [ ] 앱(실행 서버 모드)에서 장애를 넣고 아무것도 하지 않아도(앱 종료 포함) 정한 시간 뒤 원래대로 돌아온다 (#137)
-- [ ] 회차가 끝나면 `faults.csv`·`faults.md`가 나오고, 그 시각이 Grafana 핀 4개와 같다 (#137)
-- [ ] `orbit_vip_owner`의 `pair` label 값이 catalog 쌍 이름(`fw`, `rp-core`, `rp-ota`, `rp-cdn`)과 같다 (#137)
-- [ ] `kube_deployment_status_replicas_available`의 `cluster` label이 `ota-main` 같은 이름이다 (#137)
+- [x] 회차가 끝나면 `faults.csv`·`faults.md`가 나오고, 그 시각이 Grafana 핀 4개와 같다 (#137) 2026-12-19~23 회차
+- [x] `orbit_vip_owner`의 `pair` label 값이 catalog 쌍 이름(`fw`, `rp-core`, `rp-ota`, `rp-cdn`)과 같다 (#137) 2026-12-17 확인
+- [x] `kube_deployment_status_replicas_available`의 `cluster` label이 `ota-main` 같은 이름이다 (#137) 2026-12-17 확인
 - [ ] fw-1 VM 60초 종료 장애 뒤 VIP가 fw-2에 남아도(nopreempt) 복구 끝으로 기록되고, 핀·기록지 비고에 `VIP fw 주인 … → …(nopreempt)`가 남으며 다음 장애를 막지 않는다 (#145)
 - [ ] fw·rp 노드 하나를 끄면 그 노드의 `orbit_vip_owner` 줄이 Prometheus 즉시 조회에서 바로 사라진다(직접 수집의 staleness). 돌아오지 않으면 10분 뒤 복구 실패로 남는다 (#145)
 
@@ -236,13 +239,13 @@ astra에 새 장애 스크립트를 적용하고([astra에 올리기](../infra-f
 
 ### 차량 볼륨 SSD TRIM (#189)
 
-- [ ] `install.sh <io>` 뒤 `systemctl list-timers orbit-data-fstrim.timer`에 다음 정각이 나오고, 정각마다 `journalctl -u orbit-data-fstrim.service`에 `/data: <양> trimmed on /dev/sdd`가 남는다. `status`의 `디스크 TRIM(/data)` 줄에 마지막 시각이 나온다 ([TRIM](io-setup.md#trim))
+- [x] `install.sh <io>` 뒤 `systemctl list-timers orbit-data-fstrim.timer`에 다음 정각이 나오고, 정각마다 `journalctl -u orbit-data-fstrim.service`에 `/data: <양> trimmed on /dev/sdd`가 남는다. `status`의 `디스크 TRIM(/data)` 줄에 마지막 시각이 나온다 ([TRIM](io-setup.md#trim)) 2026-12-18 회차 중 정각 실행 확인
 - [ ] 기준 시험을 연달아 두 번 돌려도 sdd 쓰기 하나 걸린 시간이 8회차 수준(최대 10ms대)에 머물고, 정각 TRIM 전후로 튀지 않는다
-- [ ] metric VM에 규칙을 적용한 뒤 `/api/v1/rules`에 `io` 그룹이 보이고, `node_disk_writes_completed_total{instance="10.10.10.207:9100"}`가 있다(instance 값이 다르면 규칙이 울리지 않는다)
+- [ ] io 규칙(`prometheus/rules/alerts.yml`의 `io` 그룹)은 orbit-infrastructure `ansible/roles/lgtm/files/rules`에 아직 없다. 그 role로 옮겨 적용한 뒤 `/api/v1/rules`에 `io` 그룹이 보이고, `node_disk_writes_completed_total{instance="10.10.10.207:9100"}`가 있다(instance 값이 다르면 규칙이 울리지 않는다)
 
 ### 일정과 안전장치 (#105)
 
-- [ ] `schedule.json`·`fleet-layout.json`·계획·기준 시나리오 폴더를 두고 `-schedule-file`로 다시 시작하면 `GET /v1/schedule`에 다음 실행 시각이 나온다 (#138)
+- [x] `schedule.json`·`fleet-layout.json`·계획·기준 시나리오 폴더를 두고 `-schedule-file`로 다시 시작하면 `GET /v1/schedule`에 다음 실행 시각이 나온다 (#138) 2026-12-21
 - [ ] 실제 묶음 전환: 다른 묶음 2,000대 끄기 → 쓰는 묶음 켜기 → 모두 `IDLE` 대기 (#128, #138)
 - [ ] 휴지 시작·끝 핀이 남는다 (#138)
 - [ ] 중지 파일을 두면 돌던 회차만 끝나고 새 회차를 시작하지 않는다 (#138)
@@ -265,19 +268,19 @@ astra에 새 장애 스크립트를 적용하고([astra에 올리기](../infra-f
 - [ ] 앱 직접 실행으로 같은 시나리오를 돌려, 넣을 때 핀과 길이 뒤 되돌리기가 된다 (#140)
 - [ ] 기준 시험 시나리오(유지 20·35·50분 장애)를 일정으로 돌려, 회차 보고서 장애 기록지에 세 장애가 들어간다 (#140)
 
-## 5. 아직 정하지 않은 값
+## 5. 정한 값과 남은 값
 
-기준 시험을 돌려 본 뒤 정한다. 정해지기 전에는 저장소에 값을 두지 않는다.
+기준 시험 결과를 보고 2026-12-19에 정했다. 운영 값은 io의 파일에만 두고 저장소에는 형식 예시만 둔다.
 
-| 값 | 넣는 곳 | 정하기 전 동작 |
+| 값 | 넣는 곳 | 정한 값 |
 | --- | --- | --- |
-| 합격 기준(복구 시간, 오류율, 응답 시간 p95·p99, 유실 건수) | io `/etc/orbit-loadtest/criteria.json` (`-criteria-file`) | 빠진 항목은 판정 보류 (#136) |
-| 잔잔함 기준(파드 수 최소, VIP 제자리, DB 연결 평소 수준 등) | `schedule.json`의 `settle` | 형식은 `app/internal/schedule/testdata/schedule.json`(값은 예시) (#138) |
-| 안전 한도(차량 수, 장애 길이, 펌웨어 크기, 동시 캠페인 수, `phases` 등) | `schedule.json`의 `limits` | 정하지 않은 한도는 넘은 것으로 봐서 회차를 시작하지 않음 (#122, #138) |
-| Claude 목록 추가 하루 상한 | `schedule.json`의 `standing.maxCatalogAddsPerDay`(요청 폴더 `standing.catalogRequestDir`, 목록 파일 `catalogFile` 필요) | 0이면 목록 추가 요청을 모두 거부 (#108) |
-| 휴지·제한 시간·묶음 전환 대기, 상시 시험 연속 상한·신규 줄이기 값 | `schedule.json`의 `restMinutes`·`roundTimeoutMinutes`·`fleetSwitchMinutes`, `standing.maxConsecutive`·`trialVehicles`·`trialFaultSeconds` | 휴지 기본 10분 (#128, #138) |
-| 차량 묶음 구성(차종 안 HW 버전·공장·시작 버전, 띄우기 설정) | io `/etc/orbit-loadtest/fleet-layout.json` (`layoutFile`), 형식은 `app/internal/fleetlayout/testdata/layout.json` | (#128) |
-| 차종 5개 묶음의 차종 이름(SONATA·AVANTE·GRANDEUR·TUCSON·CASPER 400대씩), 장애 길이 범위(60~300초) | `app/internal/catalog/seed.json` (임시값) | 정해지면 `seed.json`만 고침 (#122) |
-| fw 바깥 VIP 주소 | 앱 `설정 > 실행 환경 > 접속 주소 고정`, 실행 서버 `-pinned-address` | 비우면 io 이름 풀이 결과(rp 서비스 VIP)를 씀 (#117) |
-| Vault AppRole 출발 주소 제한, secret id 교체 주기 | orbit-infrastructure `ansible/roles/vault` | (#135) |
-| 되돌린 장애의 다시 복구를 받는 시간(`rerun_minutes`, 분) | astra `/etc/orbit-fault/orbit-fault.conf` (`root:orbit-fault` 0640) | 파일이 없으면 기본 60분. 사람의 다시 복구·Claude 복구가 이보다 늦으면 거부됨 (#143) |
+| 합격 기준 | io `/etc/orbit-loadtest/criteria.json` (`-criteria-file`) | 복구 120초, 오류율 0.1%, 응답 시간 p95 0.3초·p99 1.0초, 유실 0건. 빠진 항목은 판정 보류 (#136) |
+| 잔잔함 기준 | `schedule.json`의 `settle` | ota-main 서버 파드 3개 이상, VIP 쌍마다 주인 하나, fw를 뺀 VIP 7개가 1번 쪽, DB 연결 5분 평균 40 이하, 체크인 p95(5분) 1.0초 이하 (#138) |
+| 안전 한도 | `schedule.json`의 `limits` | 차량 2,000대, 펌웨어 20MB, 장애 120초, 장애 대상 1개, 카나리 단계 4개, 동시 캠페인 10개. 정하지 않은 한도는 넘은 것으로 봐서 회차를 시작하지 않는다 (#122, #138) |
+| 휴지·제한 시간·묶음 전환 대기 | `schedule.json`의 `restMinutes`·`roundTimeoutMinutes`·`fleetSwitchMinutes` | 10분, 180분, 30분 (#128, #138) |
+| 상시 시험 연속 상한·신규 줄이기·목록 추가 하루 상한 | `schedule.json`의 `standing` | 연속 2회, 신규 항목은 차량 400대·장애 60초로 시작, 하루 1건. 상한이 0이면 목록 추가 요청을 모두 거부한다 (#108, #138) |
+| 차량 묶음 구성 | io `/etc/orbit-loadtest/fleet-layout.json` (`layoutFile`) | 차종 5개 × 400대, PORTER 2,000대. 모두 시작 버전 1.0.0, 체크인 10초 (#128) |
+| fw 바깥 VIP 주소 | 앱 `설정 > 실행 환경 > 접속 주소 고정`, 실행 서버 `-pinned-address` | `10.10.10.254` (#117) |
+| Vault AppRole 출발 주소, secret id 기간 | orbit-infrastructure `ansible/roles/vault` | 출발지 io `10.10.10.207`, 12일 (#135) |
+| 차종 이름, 장애 길이 범위 | `app/internal/catalog/seed.json` | SONATA·AVANTE·GRANDEUR·TUCSON·CASPER 400대씩, 60~300초. 120초를 넘는 장애는 안전 한도에서 막힌다 (#122) |
+| 다시 복구를 받는 시간(`rerun_minutes`) | astra `/etc/orbit-fault/orbit-fault.conf` (`root:orbit-fault` 0640) | 따로 정하지 않아 기본 60분. 이보다 늦은 다시 복구 요청은 거부된다 (#143) |

@@ -1,5 +1,7 @@
 # Grafana (systemd)
 
+> Phase 1 모니터링 VM 기준의 기록이다. 지금 구성은 orbit-infrastructure `ansible/roles/lgtm`과 `docs/lgtm.md`에 있고, 이 폴더의 파일은 적용하지 않는다.
+
 모니터링 VM(192.168.100.107:3000)에 apt 패키지로 이미 설치되어 있으나 서비스가 꺼져 있다.
 Prometheus·Loki와 같은 방식(apt + systemd, Docker Compose 아님)이다.
 

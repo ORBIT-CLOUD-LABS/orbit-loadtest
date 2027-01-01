@@ -1,6 +1,8 @@
 # k6 부하 실험
 
-Phase1 서버 HPA·복구 실험(ORBIT-CLOUD-LABS/orbit#23), CDN 캐시·Edge 실험(ORBIT-CLOUD-LABS/orbit#24)과 OTA 전체 흐름 확인에 쓰는 k6 스크립트다. 실험 기준은 [docs/requirements.md](../docs/requirements.md) §k6 부하 실험을 따른다.
+> Phase 1 환경(NodePort, NFS) 기준의 스크립트다. 지금 부하 시험은 실제 차량 에이전트로 하며 [관리 앱](../app/README.md)과 [io 준비](../docs/io-setup.md)를 따른다.
+
+Phase1 서버 HPA·복구 실험(ORBIT-CLOUD-LABS/orbit#23), CDN 캐시·Edge 실험(ORBIT-CLOUD-LABS/orbit#24)과 OTA 전체 흐름 확인에 쓰는 k6 스크립트다. 실험 기준은 `docs/requirements.md`의 이전 커밋에 있다.
 
 ## 구성
 

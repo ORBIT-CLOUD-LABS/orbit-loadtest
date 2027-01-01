@@ -1,5 +1,9 @@
 # Prometheus (systemd)
 
+> Phase 1 모니터링 VM 기준의 기록이다. 지금 구성은 orbit-infrastructure `ansible/roles/lgtm`과 `docs/lgtm.md`에 있고, 이 폴더의 파일은 적용하지 않는다.
+
+> `prometheus/rules/alerts.yml`의 `io` 그룹만 Phase 2 때 더한 규칙이다.
+
 모니터링 VM(192.168.100.107)에 Docker Compose 없이 apt 패키지 + systemd로 직접 설치한다.
 Loki도 같은 방식(systemd)으로 이미 구성되어 있다.
 
